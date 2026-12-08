@@ -14,6 +14,8 @@ pub enum Colormap {
     RdBu,
     Spectral,
     BrBG,
+    /// Diverging, in the colors of the logo: blue below, cream in the middle, orange above.
+    Kingfisher,
     /// A map loaded from a file: slot `0..MAX_CUSTOM`, kept by the renderer.
     Custom(u8),
 }
@@ -61,6 +63,24 @@ const BRBG: [[u8; 3]; 11] = [
     [0x35, 0x97, 0x8f],
     [0x01, 0x66, 0x5e],
     [0x00, 0x3c, 0x30],
+];
+
+// The logo's colors (assets/icons/kingfisher.svg), low to high, moved so that lightness changes by equal
+// steps and alike on both sides of the middle.
+const KINGFISHER: [[u8; 3]; 13] = [
+    [0x10, 0x23, 0x51],
+    [0x19, 0x3e, 0x90],
+    [0x24, 0x60, 0xc6],
+    [0x31, 0x88, 0xe6],
+    [0x46, 0xb6, 0xe6],
+    [0x98, 0xda, 0xf4],
+    [0xf1, 0xfa, 0xee],
+    [0xfa, 0xc7, 0x91],
+    [0xf1, 0x94, 0x5c],
+    [0xd9, 0x62, 0x47],
+    [0xaf, 0x3e, 0x2b],
+    [0x7e, 0x24, 0x18],
+    [0x4a, 0x11, 0x0f],
 ];
 
 /// Linear interpolation along evenly spaced colour stops, `t` in [0, 1].
@@ -179,7 +199,7 @@ fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
 
 impl Colormap {
     /// The built-in colormaps.
-    pub const ALL: [Colormap; 9] = [
+    pub const ALL: [Colormap; 10] = [
         Colormap::Viridis,
         Colormap::Plasma,
         Colormap::Inferno,
@@ -189,6 +209,7 @@ impl Colormap {
         Colormap::RdBu,
         Colormap::Spectral,
         Colormap::BrBG,
+        Colormap::Kingfisher,
     ];
 
     pub fn name(self) -> &'static str {
@@ -202,6 +223,7 @@ impl Colormap {
             Colormap::RdBu => "Red-blue",
             Colormap::Spectral => "Spectral",
             Colormap::BrBG => "Brown-teal",
+            Colormap::Kingfisher => "Kingfisher",
             Colormap::Custom(_) => "Custom",
         }
     }
@@ -230,6 +252,7 @@ impl Colormap {
             Colormap::RdBu => return sample_stops(&RDBU, t).map(|v| v as f32 / 255.0),
             Colormap::Spectral => return sample_stops(&SPECTRAL, t).map(|v| v as f32 / 255.0),
             Colormap::BrBG => return sample_stops(&BRBG, t).map(|v| v as f32 / 255.0),
+            Colormap::Kingfisher => return sample_stops(&KINGFISHER, t).map(|v| v as f32 / 255.0),
             Colormap::Custom(_) => [0.5; 3], // the renderer holds the data of loaded maps
         };
         rgb.map(|v| v.clamp(0.0, 1.0))
@@ -307,6 +330,20 @@ mod tests {
         assert_eq!(Colormap::RdBu.sample(1.0), [0x05, 0x30, 0x61]);
         assert_eq!(Colormap::RdBu.sample(0.5), [0xf7, 0xf7, 0xf7], "light middle");
         assert_eq!(sample_stops(&[[0, 0, 0], [200, 100, 50]], 0.5), [100, 50, 25]);
+    }
+
+    #[test]
+    fn kingfisher_is_balanced_around_a_light_middle() {
+        // Brightness as the eye weighs it: rising to the middle, then falling, and alike at equal distances.
+        let light = |t: f32| {
+            let [r, g, b] = Colormap::Kingfisher.sample_f32(t).map(|v| v.powf(2.2));
+            (0.2126 * r + 0.7152 * g + 0.0722 * b).cbrt()
+        };
+        for i in 0..6 {
+            let (a, b) = (i as f32 / 12.0, (i + 1) as f32 / 12.0);
+            assert!(light(b) > light(a) && light(1.0 - b) > light(1.0 - a), "step {i}");
+            assert!((light(a) - light(1.0 - a)).abs() < 0.03, "sides differ at {a}");
+        }
     }
 
     #[test]
