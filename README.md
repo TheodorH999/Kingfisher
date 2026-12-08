@@ -147,6 +147,8 @@ cargo clippy --all-targets
 cargo fmt --all
 ```
 
+With `KF_REQUIRE_GPU=1` a missing GPU is a failure instead; the [CI workflow](.github/workflows/ci.yml) sets it and runs on Linux and Windows.
+
 Run the tests in release mode; some interface tests trip debug assertions inside egui.
 
 ## License

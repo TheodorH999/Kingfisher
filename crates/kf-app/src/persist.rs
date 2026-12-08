@@ -602,13 +602,17 @@ pub fn session_path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("KF_SESSION_FILE") {
         return Some(PathBuf::from(p));
     }
-    let home = PathBuf::from(std::env::var_os("HOME")?);
-    let dir = if cfg!(target_os = "macos") {
-        home.join("Library/Application Support/Kingfisher")
-    } else {
-        std::env::var_os("XDG_CONFIG_HOME").map_or(home.join(".config"), PathBuf::from).join("kingfisher")
-    };
-    Some(dir.join("session.json"))
+    Some(config_dir(std::env::consts::OS, |name| std::env::var_os(name))?.join("session.json"))
+}
+
+/// The folder for what the program keeps between runs, on the system `os`, with `var` reading the environment.
+fn config_dir(os: &str, var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
+    let dir = |name: &str| var(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    Some(match os {
+        "windows" => dir("APPDATA")?.join("Kingfisher"),
+        "macos" => dir("HOME")?.join("Library/Application Support/Kingfisher"),
+        _ => dir("XDG_CONFIG_HOME").or_else(|| Some(dir("HOME")?.join(".config")))?.join("kingfisher"),
+    })
 }
 
 /// Whether a dropped or chosen file is a session file rather than data (a `.json` file).
@@ -635,6 +639,18 @@ pub fn load(path: &std::path::Path) -> Result<SavedSession, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_system_has_its_own_config_folder() {
+        let env = |set: &'static [(&str, &str)]| move |name: &str| set.iter().find(|v| v.0 == name).map(|v| v.1.into());
+        // Windows usually has no HOME.
+        assert_eq!(config_dir("windows", env(&[("APPDATA", "roaming")])), Some(PathBuf::from("roaming").join("Kingfisher")));
+        assert_eq!(config_dir("macos", env(&[("HOME", "/h")])), Some(PathBuf::from("/h/Library/Application Support/Kingfisher")));
+        assert_eq!(config_dir("linux", env(&[("HOME", "/h")])), Some(PathBuf::from("/h/.config/kingfisher")));
+        assert_eq!(config_dir("linux", env(&[("HOME", "/h"), ("XDG_CONFIG_HOME", "/c")])), Some(PathBuf::from("/c/kingfisher")));
+        assert_eq!(config_dir("linux", env(&[("HOME", "/h"), ("XDG_CONFIG_HOME", "")])), Some(PathBuf::from("/h/.config/kingfisher")));
+        assert_eq!(config_dir("windows", env(&[("HOME", "/h")])), None);
+    }
 
     fn sample() -> SavedSession {
         SavedSession {
