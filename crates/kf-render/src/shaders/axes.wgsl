@@ -15,8 +15,9 @@ struct AxesOut {
         out.color = vec3<f32>(0.0);
         return out;
     }
-    var dir = vec3<f32>(0.0);
-    dir[axis] = select(1.0, -1.0, half == 1u);
+    // (Not `dir[axis] = ...`: the Direct3D compiler cannot write at an index found at run time.)
+    let unit = vec3<f32>(f32(axis == 0u), f32(axis == 1u), f32(axis == 2u));
+    let dir = unit * select(1.0, -1.0, half == 1u);
     let p = select(vec3<f32>(0.0), dir * g.axes_far, far_end);
     out.clip = g.view_proj * vec4<f32>(p, 1.0);
     var colors = array<vec3<f32>, 3>(vec3<f32>(0.90, 0.31, 0.31), vec3<f32>(0.43, 0.78, 0.35), vec3<f32>(0.35, 0.55, 0.94));
