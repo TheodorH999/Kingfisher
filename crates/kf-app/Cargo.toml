@@ -1,0 +1,33 @@
+[package]
+name = "kf-app"
+version = "1.0.0"
+edition = "2024"
+description = "A viewer for meshes, point clouds and numbered file sequences"
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+# The executable's file name is what macOS shows in the Dock tooltip, Cmd-Tab and the menu bar,
+# so the program is called "Kingfisher" even though the crate is named kf-app.
+[[bin]]
+name = "Kingfisher"
+path = "src/main.rs"
+
+[dependencies]
+eframe.workspace = true
+glam.workspace = true
+bytemuck.workspace = true
+kf-core = { path = "../kf-core" }
+kf-io = { path = "../kf-io" }
+kf-render = { path = "../kf-render" }
+rfd = "0.18"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+png = "0.18.1"
+ab_glyph = "0.2.32"
+epaint_default_fonts = "0.38"
+openh264 = "0.9.10"
+minimp4 = "0.1.2"
+
+[dev-dependencies]
+pollster = "1.0.3"

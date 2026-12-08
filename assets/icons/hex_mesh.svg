@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#8cc4ff" stroke-linejoin="round" stroke-linecap="round">
+  <!-- faces: top light, left mid, right dark -->
+  <polygon points="12,3 20,7.5 12,12 4,7.5" fill="#8cc4ff" fill-opacity="0.38" stroke-width="1.4"/>
+  <polygon points="4,7.5 12,12 12,21 4,16.5" fill="#8cc4ff" fill-opacity="0.22" stroke-width="1.4"/>
+  <polygon points="12,12 20,7.5 20,16.5 12,21" fill="#8cc4ff" fill-opacity="0.10" stroke-width="1.4"/>
+  <!-- 2x2x2 subdivision -->
+  <g stroke-width="0.9" stroke-opacity="0.85">
+    <line x1="16" y1="5.25" x2="8" y2="9.75"/>
+    <line x1="8" y1="5.25" x2="16" y2="9.75"/>
+    <line x1="8" y1="9.75" x2="8" y2="18.75"/>
+    <line x1="4" y1="12" x2="12" y2="16.5"/>
+    <line x1="16" y1="9.75" x2="16" y2="18.75"/>
+    <line x1="12" y1="16.5" x2="20" y2="12"/>
+  </g>
+</svg>

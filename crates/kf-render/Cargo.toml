@@ -1,0 +1,19 @@
+[package]
+name = "kf-render"
+version = "1.0.0"
+edition = "2024"
+description = "The wgpu renderer of Kingfisher"
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+kf-core = { path = "../kf-core" }
+glam.workspace = true
+bytemuck.workspace = true
+eframe.workspace = true
+
+[dev-dependencies]
+kf-io = { path = "../kf-io" }
+png = "0.18.1"
+pollster = "1.0.3"

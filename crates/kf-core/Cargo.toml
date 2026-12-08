@@ -1,0 +1,12 @@
+[package]
+name = "kf-core"
+version = "1.0.0"
+edition = "2024"
+description = "Geometry types, volume cells, expressions and measurements of Kingfisher"
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+rustc-hash = "2.1.3"

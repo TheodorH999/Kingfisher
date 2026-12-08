@@ -1,0 +1,651 @@
+//! VTK XML reader (`.vtu` unstructured grids and `.vtp` polydata).
+//!
+//! Data may be written as text (`ascii`), as base64 inside the element (`binary`) or after the XML in an
+//! `AppendedData` block (raw or base64); zlib compression is understood. Like the legacy reader, volume cells are
+//! shown by their outer surface (and kept for cutting), surface cells as they are, and a file without any surface
+//! becomes a point cloud. Vectors become three attributes `name_x`, `name_y`, `name_z`.
+//! Several pieces are joined into one mesh. Image data, rectilinear and structured grids are not read.
+use crate::LoadError;
+use crate::vtk::{Cells, Section, build, push_components};
+use glam::Vec3;
+use kf_core::Geometry;
+use std::path::Path;
+
+fn err<T>(s: impl Into<String>) -> Result<T, LoadError> {
+    Err(LoadError::Format(format!("VTK XML: {}", s.into())))
+}
+
+/// An element: its attributes, the elements inside it, and the text up to the first tag inside or after it.
+#[derive(Default, Debug)]
+struct Node {
+    name: String,
+    attrs: Vec<(String, String)>,
+    children: Vec<Node>,
+    text: std::ops::Range<usize>,
+}
+
+impl Node {
+    fn attr(&self, key: &str) -> Option<&str> {
+        self.attrs.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+    }
+    fn child(&self, name: &str) -> Option<&Node> {
+        self.children.iter().find(|c| c.name == name)
+    }
+    fn number(&self, key: &str) -> Result<usize, LoadError> {
+        let Some(v) = self.attr(key) else { return err(format!("<{}> has no {key}", self.name)) };
+        v.trim().parse().or_else(|_| err(format!("{key}=\"{v}\" is no number")))
+    }
+}
+
+fn unescape(s: &str) -> String {
+    if !s.contains('&') {
+        return s.to_string();
+    }
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+}
+
+/// The `name="value"` pairs of a tag's inside (after its name).
+fn attributes(mut s: &str) -> Vec<(String, String)> {
+    let mut out = vec![];
+    loop {
+        s = s.trim_start();
+        let Some(eq) = s.find('=') else { return out };
+        let key = s[..eq].trim().to_string();
+        let rest = s[eq + 1..].trim_start();
+        let Some(quote) = rest.chars().next().filter(|c| *c == '"' || *c == '\'') else { return out };
+        let Some(end) = rest[1..].find(quote) else { return out };
+        out.push((key, unescape(&rest[1..1 + end])));
+        s = &rest[end + 2..];
+    }
+}
+
+/// Read the elements of `bytes` (which may stop anywhere: what is open is closed).
+fn parse(bytes: &[u8]) -> Result<Node, LoadError> {
+    let mut stack: Vec<Node> = vec![Node::default()];
+    let mut i = 0;
+    while i < bytes.len() {
+        let Some(lt) = bytes[i..].iter().position(|&b| b == b'<').map(|p| p + i) else { break };
+        let rest = &bytes[lt..];
+        // Comments, declarations and doctypes.
+        if rest.starts_with(b"<!--") {
+            let Some(end) = find(rest, b"-->") else { break };
+            i = lt + end + 3;
+            continue;
+        }
+        if rest.starts_with(b"<?") || rest.starts_with(b"<!") {
+            let Some(end) = rest.iter().position(|&b| b == b'>') else { break };
+            i = lt + end + 1;
+            continue;
+        }
+        // A tag runs to the next '>' outside quotes.
+        let (mut end, mut quote) = (None, None);
+        for (k, &b) in rest.iter().enumerate().skip(1) {
+            match (quote, b) {
+                (Some(q), b) if b == q => quote = None,
+                (Some(_), _) => {}
+                (None, b'"' | b'\'') => quote = Some(b),
+                (None, b'>') => {
+                    end = Some(k);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let Some(end) = end else { break };
+        let Ok(inside) = std::str::from_utf8(&rest[1..end]) else { return err("a tag is no text") };
+        i = lt + end + 1;
+        if let Some(name) = inside.strip_prefix('/') {
+            let Some(done) = stack.pop().filter(|_| !stack.is_empty()) else { return err("a closing tag has no opening tag") };
+            if done.name != name.trim() {
+                return err(format!("<{}> is closed by </{}>", done.name, name.trim()));
+            }
+            stack.last_mut().expect("the root stays").children.push(done);
+            continue;
+        }
+        let empty = inside.ends_with('/');
+        let inside = inside.trim_end_matches('/');
+        let (name, attrs) = match inside.find(|c: char| c.is_whitespace()) {
+            Some(k) => (&inside[..k], attributes(&inside[k..])),
+            None => (inside, vec![]),
+        };
+        let text_end = bytes[i..].iter().position(|&b| b == b'<').map_or(bytes.len(), |p| p + i);
+        let node = Node { name: name.to_string(), attrs, children: vec![], text: i..text_end };
+        if empty {
+            stack.last_mut().expect("the root stays").children.push(node);
+        } else {
+            stack.push(node);
+        }
+    }
+    // Close what is still open (the file was cut before the appended data).
+    while stack.len() > 1 {
+        let done = stack.pop().expect("more than one");
+        stack.last_mut().expect("the root stays").children.push(done);
+    }
+    Ok(stack.pop().expect("the root"))
+}
+
+fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+/// What the file says about how its numbers are stored.
+struct Format<'a> {
+    bytes: &'a [u8],
+    big_endian: bool,
+    /// Bytes of the size fields in front of binary data.
+    header: usize,
+    compressed: bool,
+    /// Where the appended data begins (after its underscore) and whether it is base64.
+    appended: Option<(usize, bool)>,
+}
+
+fn base64_value(c: u8) -> Option<u32> {
+    Some(match c {
+        b'A'..=b'Z' => c - b'A',
+        b'a'..=b'z' => c - b'a' + 26,
+        b'0'..=b'9' => c - b'0' + 52,
+        b'+' => 62,
+        b'/' => 63,
+        _ => return None,
+    } as u32)
+}
+
+/// `n` bytes of base64 text from `pos` (without the white space in it), and where the text goes on.
+fn base64_take(s: &[u8], mut pos: usize, n: usize) -> Result<(Vec<u8>, usize), LoadError> {
+    let wanted = n.div_ceil(3) * 4;
+    let mut out = Vec::with_capacity(n + 3);
+    let (mut acc, mut bits, mut seen) = (0u32, 0, 0);
+    while seen < wanted {
+        let Some(&c) = s.get(pos) else { return err("binary data ends too soon") };
+        pos += 1;
+        if c.is_ascii_whitespace() {
+            continue;
+        }
+        seen += 1;
+        if c == b'=' {
+            continue;
+        }
+        let Some(v) = base64_value(c) else { return err("binary data is no base64") };
+        acc = acc << 6 | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    out.truncate(n);
+    Ok((out, pos))
+}
+
+fn raw_take(s: &[u8], pos: usize, n: usize) -> Result<(Vec<u8>, usize), LoadError> {
+    match pos.checked_add(n).and_then(|end| s.get(pos..end)) {
+        Some(b) => Ok((b.to_vec(), pos + n)),
+        None => err("binary data ends too soon"),
+    }
+}
+
+impl Format<'_> {
+    fn size_field(&self, b: &[u8]) -> usize {
+        match (self.header, self.big_endian) {
+            (8, false) => u64::from_le_bytes(b[..8].try_into().unwrap()) as usize,
+            (8, true) => u64::from_be_bytes(b[..8].try_into().unwrap()) as usize,
+            (_, false) => u32::from_le_bytes(b[..4].try_into().unwrap()) as usize,
+            (_, true) => u32::from_be_bytes(b[..4].try_into().unwrap()) as usize,
+        }
+    }
+
+    /// The bytes of one binary data block that starts at `pos` of `s`, uncompressed.
+    fn block(&self, s: &[u8], pos: usize, base64: bool) -> Result<Vec<u8>, LoadError> {
+        let take = |pos: usize, n: usize| if base64 { base64_take(s, pos, n) } else { raw_take(s, pos, n) };
+        let hs = self.header;
+        if !self.compressed {
+            let (head, next) = take(pos, hs)?;
+            let n = self.size_field(&head);
+            return Ok(take(next, n)?.0);
+        }
+        // The header: block count, block size, size of the last block, then the compressed size of every block.
+        let (head, _) = take(pos, 3 * hs)?;
+        let blocks = self.size_field(&head);
+        if blocks > s.len() {
+            return err("more compressed blocks than the file has bytes");
+        }
+        let (head, next) = take(pos, (3 + blocks) * hs)?;
+        let sizes: Vec<usize> = (0..blocks).map(|k| self.size_field(&head[(3 + k) * hs..])).collect();
+        let (data, _) = take(next, sizes.iter().sum())?;
+        let (mut out, mut at) = (vec![], 0);
+        for size in sizes {
+            let part = miniz_oxide::inflate::decompress_to_vec_zlib(&data[at..at + size])
+                .or_else(|e| err(format!("a compressed block is broken ({:?})", e.status)))?;
+            out.extend(part);
+            at += size;
+        }
+        Ok(out)
+    }
+
+    /// The numbers of a `DataArray`, each converted by `f`.
+    fn array<T>(&self, node: &Node, f: impl Fn(f64) -> T) -> Result<Vec<T>, LoadError> {
+        let ty = node.attr("type").unwrap_or("Float32");
+        let name = node.attr("Name").unwrap_or("");
+        let text = &self.bytes[node.text.clone()];
+        let bytes = match node.attr("format").unwrap_or("ascii") {
+            "ascii" => {
+                let Ok(text) = std::str::from_utf8(text) else { return err(format!("'{name}' is no text")) };
+                return text.split_ascii_whitespace().map(|w| w.parse::<f64>().map(&f).or_else(|_| err(format!("'{w}' in '{name}' is no number")))).collect();
+            }
+            "binary" => self.block(text, 0, true)?,
+            "appended" => {
+                let Some((start, base64)) = self.appended else { return err(format!("'{name}' is appended, but the file has no appended data")) };
+                let offset = node.number("offset")?;
+                self.block(&self.bytes[start..], offset, base64)?
+            }
+            other => return err(format!("data format '{other}' of '{name}' is not supported")),
+        };
+        let be = self.big_endian;
+        macro_rules! each {
+            ($t:ty) => {
+                bytes
+                    .chunks_exact(size_of::<$t>())
+                    .map(|c| f(if be { <$t>::from_be_bytes(c.try_into().unwrap()) } else { <$t>::from_le_bytes(c.try_into().unwrap()) } as f64))
+                    .collect()
+            };
+        }
+        Ok(match ty {
+            "Int8" => each!(i8),
+            "UInt8" => each!(u8),
+            "Int16" => each!(i16),
+            "UInt16" => each!(u16),
+            "Int32" => each!(i32),
+            "UInt32" => each!(u32),
+            "Int64" => each!(i64),
+            "UInt64" => each!(u64),
+            "Float32" => each!(f32),
+            "Float64" => each!(f64),
+            other => return err(format!("data type '{other}' of '{name}' is not supported")),
+        })
+    }
+}
+
+fn array_named<'a>(parent: &'a Node, name: &str) -> Result<&'a Node, LoadError> {
+    match parent.children.iter().find(|c| c.name == "DataArray" && c.attr("Name") == Some(name)) {
+        Some(n) => Ok(n),
+        None => err(format!("<{}> has no array '{name}'", parent.name)),
+    }
+}
+
+/// Cells given by their connectivity and the offsets where they end.
+fn cells_of(fmt: &Format, parent: &Node, types: Option<&Node>, fixed: u8) -> Result<Cells, LoadError> {
+    let conn = fmt.array(array_named(parent, "connectivity")?, |v| v as u32)?;
+    let ends = fmt.array(array_named(parent, "offsets")?, |v| v as usize)?;
+    if ends.windows(2).any(|w| w[0] > w[1]) || ends.last().is_some_and(|&e| e > conn.len()) {
+        return err("inconsistent cell offsets");
+    }
+    let types = match types {
+        Some(t) => fmt.array(t, |v| v as u8)?,
+        None => vec![fixed; ends.len()],
+    };
+    if types.len() != ends.len() {
+        return err("the cell types do not match the cells");
+    }
+    let mut offsets = Vec::with_capacity(ends.len() + 1);
+    offsets.push(0);
+    offsets.extend(ends);
+    Ok(Cells { types, offsets, conn })
+}
+
+/// The points, cells and data of one `Piece`.
+fn piece(fmt: &Format, piece: &Node, polydata: bool) -> Result<(Vec<Vec3>, Cells, Section), LoadError> {
+    let npts = piece.number("NumberOfPoints")?;
+    let Some(coords) = piece.child("Points").and_then(|p| p.child("DataArray")) else { return err("a piece has no points") };
+    let c = fmt.array(coords, |v| v as f32)?;
+    if c.len() != npts * 3 {
+        return err(format!("{} coordinates for {npts} points", c.len()));
+    }
+    let points: Vec<Vec3> = c.as_chunks::<3>().0.iter().map(|c| Vec3::new(c[0], c[1], c[2])).collect();
+
+    let mut cells = Cells::default();
+    if polydata {
+        // The cells come in this order, and so does their data.
+        for (name, ty) in [("Verts", 1), ("Lines", 4), ("Strips", 6), ("Polys", 7)] {
+            if let Some(part) = piece.child(name) {
+                cells.append(cells_of(fmt, part, None, ty)?);
+            }
+        }
+    } else if let Some(part) = piece.child("Cells") {
+        cells = cells_of(fmt, part, Some(array_named(part, "types")?), 0)?;
+    }
+    if cells.offsets.is_empty() {
+        cells.offsets.push(0);
+    }
+
+    let mut data = Section { point: vec![], cell: vec![] };
+    for (tag, count, out) in [("PointData", npts, &mut data.point), ("CellData", cells.len(), &mut data.cell)] {
+        for array in piece.child(tag).map_or(&[][..], |n| &n.children[..]).iter().filter(|a| a.name == "DataArray") {
+            // (Text arrays are of no use here.)
+            if array.attr("type") == Some("String") {
+                continue;
+            }
+            let name = array.attr("Name").unwrap_or("data");
+            let ncomp = array.attr("NumberOfComponents").and_then(|n| n.trim().parse().ok()).unwrap_or(1usize).max(1);
+            let values = fmt.array(array, |v| v as f32)?;
+            if values.len() != count * ncomp {
+                return err(format!("'{name}' has {} values for {count} {}", values.len(), if tag == "PointData" { "points" } else { "cells" }));
+            }
+            push_components(out, name, ncomp, values);
+        }
+    }
+    Ok((points, cells, data))
+}
+
+pub fn load(path: &Path) -> Result<Geometry, LoadError> {
+    let bytes = std::fs::read(path)?;
+    // The appended data is not XML: it begins after an underscore and may hold anything.
+    let appended_tag = find(&bytes, b"<AppendedData");
+    let xml = parse(&bytes[..appended_tag.unwrap_or(bytes.len())])?;
+    let Some(file) = xml.child("VTKFile") else { return err("not a VTK XML file") };
+    let polydata = match file.attr("type") {
+        Some("UnstructuredGrid") => false,
+        Some("PolyData") => true,
+        Some(other) => return err(format!("data set type {other} is not supported (unstructured grids and polydata are)")),
+        None => return err("the file has no type"),
+    };
+    let compressed = match file.attr("compressor") {
+        None => false,
+        Some("vtkZLibDataCompressor") => true,
+        Some(other) => return err(format!("compressor {other} is not supported (zlib is)")),
+    };
+    let appended = match appended_tag {
+        None => None,
+        Some(at) => {
+            let Some(close) = bytes[at..].iter().position(|&b| b == b'>').map(|p| p + at) else { return err("the appended data is cut off") };
+            let tag = String::from_utf8_lossy(&bytes[at + "<AppendedData".len()..close]).into_owned();
+            let base64 = attributes(&tag).iter().any(|(k, v)| k == "encoding" && v == "base64");
+            let Some(under) = bytes[close..].iter().position(|&b| b == b'_').map(|p| p + close) else { return err("the appended data has no start mark") };
+            Some((under + 1, base64))
+        }
+    };
+    let fmt = Format {
+        bytes: &bytes,
+        big_endian: file.attr("byte_order") == Some("BigEndian"),
+        header: if file.attr("header_type") == Some("UInt64") { 8 } else { 4 },
+        compressed,
+        appended,
+    };
+    let grid = match file.children.iter().find(|c| c.name == "UnstructuredGrid" || c.name == "PolyData") {
+        Some(g) => g,
+        None => return err("the file holds no data set"),
+    };
+
+    // Pieces are joined one after the other.
+    let (mut points, mut cells, mut data): (Vec<Vec3>, Cells, Option<Section>) = (vec![], Cells::default(), None);
+    for p in grid.children.iter().filter(|c| c.name == "Piece") {
+        let (pts, mut cs, d) = piece(&fmt, p, polydata)?;
+        let base = points.len() as u32;
+        cs.conn.iter_mut().for_each(|i| *i += base);
+        points.extend(pts);
+        cells.append(cs);
+        match &mut data {
+            None => data = Some(d),
+            Some(all) => {
+                let same = |a: &[(String, Vec<f32>)], b: &[(String, Vec<f32>)]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.0 == y.0);
+                if !same(&all.point, &d.point) || !same(&all.cell, &d.cell) {
+                    return err("the pieces do not have the same data");
+                }
+                for (a, b) in all.point.iter_mut().zip(d.point).chain(all.cell.iter_mut().zip(d.cell)) {
+                    a.1.extend(b.1);
+                }
+            }
+        }
+    }
+    let Some(data) = data else { return err("the file has no piece") };
+    if points.is_empty() {
+        return err("the file has no points");
+    }
+    if cells.offsets.is_empty() {
+        cells.offsets.push(0);
+    }
+    Ok(build(points, &cells, data))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kf_core::{Geometry, TriMesh};
+
+    fn write(name: &str, bytes: &[u8]) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("kf_vtu_{}_{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join(name);
+        std::fs::write(&p, bytes).unwrap();
+        p
+    }
+
+    fn base64(b: &[u8]) -> String {
+        const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut s = String::new();
+        for c in b.chunks(3) {
+            let v = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+            for k in 0..4 {
+                if k <= c.len() {
+                    s.push(A[(v >> (18 - 6 * k) & 63) as usize] as char);
+                } else {
+                    s.push('=');
+                }
+            }
+        }
+        s
+    }
+
+    /// Two tetrahedra that share a face, with a vector and a scalar at the points and a value per cell.
+    const POINTS: [f32; 15] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+    const CONN: [i32; 8] = [0, 1, 2, 3, 1, 2, 3, 4];
+    const VELOCITY: [f32; 15] = [0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0, 3.0, 0.0, 0.0, 4.0, 3.0, 4.0, 0.0];
+    const PRESSURE: [f32; 5] = [10.0, 11.0, 12.0, 13.0, 14.0];
+
+    fn le<T: Copy, const N: usize>(v: &[T], f: impl Fn(T) -> [u8; N]) -> Vec<u8> {
+        v.iter().flat_map(|&x| f(x)).collect()
+    }
+    fn f32s(v: &[f32]) -> Vec<u8> {
+        le(v, f32::to_le_bytes)
+    }
+    fn i32s(v: &[i32]) -> Vec<u8> {
+        le(v, i32::to_le_bytes)
+    }
+
+    /// The arrays of the file as (type, name, components, bytes).
+    fn arrays() -> Vec<(&'static str, &'static str, usize, Vec<u8>)> {
+        vec![
+            ("Float32", "velocity", 3, f32s(&VELOCITY)),
+            ("Float32", "pressure", 1, f32s(&PRESSURE)),
+            ("Float32", "", 3, f32s(&POINTS)),
+            ("Int32", "connectivity", 1, i32s(&CONN)),
+            ("Int32", "offsets", 1, i32s(&[4, 8])),
+            ("UInt8", "types", 1, vec![10, 10]),
+            ("Float32", "temperature", 1, f32s(&[100.0, 200.0])),
+        ]
+    }
+
+    /// The file as text, with the data stored by `store(bytes) -> (attributes, content)`.
+    fn xml(extra: &str, mut store: impl FnMut(&[u8]) -> (String, String)) -> String {
+        let mut a = arrays().into_iter().map(|(ty, name, nc, bytes)| {
+            let (attrs, content) = store(&bytes);
+            let name = if name.is_empty() { String::new() } else { format!(" Name=\"{name}\"") };
+            format!("<DataArray type=\"{ty}\"{name} NumberOfComponents=\"{nc}\" {attrs}>{content}</DataArray>")
+        });
+        let (velocity, pressure, points, conn, offsets, types, temperature) =
+            (a.next().unwrap(), a.next().unwrap(), a.next().unwrap(), a.next().unwrap(), a.next().unwrap(), a.next().unwrap(), a.next().unwrap());
+        format!(
+            "<?xml version=\"1.0\"?>\n<VTKFile type=\"UnstructuredGrid\" version=\"1.0\" {extra}>\n<UnstructuredGrid><Piece NumberOfPoints=\"5\" NumberOfCells=\"2\">\n<PointData Vectors=\"velocity\">{velocity}{pressure}</PointData>\n<CellData>{temperature}</CellData>\n<Points>{points}</Points>\n<Cells>{conn}{offsets}{types}</Cells>\n</Piece></UnstructuredGrid>\n</VTKFile>\n"
+        )
+    }
+
+    /// ASCII text for each array, by its type.
+    fn ascii_file() -> String {
+        let all: Vec<String> = arrays()
+            .into_iter()
+            .map(|(ty, _, _, bytes)| {
+                let n = match ty {
+                    "Float32" | "Int32" => 4,
+                    _ => 1,
+                };
+                let nums: Vec<String> = bytes
+                    .chunks(n)
+                    .map(|c| match ty {
+                        "Float32" => f32::from_le_bytes(c.try_into().unwrap()).to_string(),
+                        "Int32" => i32::from_le_bytes(c.try_into().unwrap()).to_string(),
+                        _ => c[0].to_string(),
+                    })
+                    .collect();
+                nums.join(" ")
+            })
+            .collect();
+        let mut it = all.into_iter();
+        xml("", move |_| ("format=\"ascii\"".into(), it.next().unwrap()))
+    }
+
+    fn mesh(g: Geometry) -> TriMesh {
+        match g {
+            Geometry::Mesh(m) => m,
+            _ => panic!("expected a mesh"),
+        }
+    }
+
+    fn check(g: Geometry) {
+        let m = mesh(g);
+        // Two tetrahedra sharing a face have six faces on the outside.
+        assert_eq!(m.indices.len() / 3, 6);
+        let names: Vec<_> = m.attrs.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["velocity_x", "velocity_y", "velocity_z", "pressure", "temperature", "velocity magnitude"]);
+        let pressure = m.attrs.iter().find(|a| a.name == "pressure").unwrap();
+        assert!(pressure.values.iter().all(|v| PRESSURE.contains(v)));
+        let temperature = m.attrs.iter().find(|a| a.name == "temperature").unwrap();
+        assert!(temperature.values.iter().all(|&v| v == 100.0 || v == 200.0));
+        let volume = m.volume.as_ref().expect("the cells are kept");
+        assert_eq!(volume.cell_count(), 2);
+        assert_eq!(volume.positions.len(), 5);
+    }
+
+    #[test]
+    fn text_data_is_read_as_a_volume_mesh() {
+        let p = write("ascii.vtu", ascii_file().as_bytes());
+        let g = crate::load(&p).unwrap();
+        check(g);
+    }
+
+    #[test]
+    fn data_in_base64_with_and_without_compression_reads_the_same() {
+        let reference = mesh(crate::load(&write("ref.vtu", ascii_file().as_bytes())).unwrap());
+        let same = |g: Geometry| {
+            let m = mesh(g);
+            assert_eq!(m.positions, reference.positions);
+            assert_eq!(m.indices, reference.indices);
+            assert_eq!(m.attrs.iter().map(|a| a.values.clone()).collect::<Vec<_>>(), reference.attrs.iter().map(|a| a.values.clone()).collect::<Vec<_>>());
+        };
+        // Plain: a size, then the data, each in base64 of its own.
+        let plain = xml("byte_order=\"LittleEndian\"", |b| ("format=\"binary\"".into(), format!("{}{}", base64(&(b.len() as u32).to_le_bytes()), base64(b))));
+        same(crate::load(&write("plain.vtu", plain.as_bytes())).unwrap());
+        // Compressed in blocks of 8 bytes: a header of the counts and sizes, then the blocks.
+        let zlib = |b: &[u8]| -> String {
+            let blocks: Vec<Vec<u8>> = b.chunks(8).map(|c| miniz_oxide::deflate::compress_to_vec_zlib(c, 6)).collect();
+            let last = b.len() - (b.len() - 1) / 8 * 8;
+            let head: Vec<u8> = [blocks.len() as u32, 8, last as u32]
+                .iter()
+                .chain(blocks.iter().map(|c| c.len() as u32).collect::<Vec<_>>().iter())
+                .flat_map(|v| v.to_le_bytes())
+                .collect();
+            format!("{}{}", base64(&head), base64(&blocks.concat()))
+        };
+        let compressed = xml("byte_order=\"LittleEndian\" compressor=\"vtkZLibDataCompressor\"", |b| ("format=\"binary\"".into(), zlib(b)));
+        same(crate::load(&write("zlib.vtu", compressed.as_bytes())).unwrap());
+    }
+
+    #[test]
+    fn appended_data_raw_or_base64_is_found_by_its_offsets() {
+        let reference = mesh(crate::load(&write("ref2.vtu", ascii_file().as_bytes())).unwrap());
+        for base64_encoded in [false, true] {
+            let mut blob: Vec<u8> = vec![];
+            let text = xml("byte_order=\"LittleEndian\" header_type=\"UInt64\"", |b| {
+                let at = blob.len();
+                let mut piece = (b.len() as u64).to_le_bytes().to_vec();
+                if base64_encoded {
+                    blob.extend(format!("{}{}", base64(&piece), base64(b)).bytes());
+                } else {
+                    piece.extend(b);
+                    blob.extend(piece);
+                }
+                (format!("format=\"appended\" offset=\"{at}\""), String::new())
+            });
+            let mut file = text
+                .trim_end()
+                .replace("</VTKFile>", &format!("<AppendedData encoding=\"{}\">\n_", if base64_encoded { "base64" } else { "raw" }))
+                .into_bytes();
+            file.extend(&blob);
+            file.extend(b"\n</AppendedData>\n</VTKFile>\n");
+            let loaded = crate::load(&write(&format!("appended{base64_encoded}.vtu"), &file));
+            let m = mesh(loaded.unwrap_or_else(|e| panic!("base64 {base64_encoded}: {e}")));
+            assert_eq!((m.positions.clone(), m.indices.clone()), (reference.positions.clone(), reference.indices.clone()));
+        }
+    }
+
+    #[test]
+    fn big_endian_data_is_swapped() {
+        let swapped = xml("byte_order=\"BigEndian\"", |b| {
+            // Every array here is made of 4-byte numbers or single bytes; swap the 4-byte ones.
+            let four = b.len() % 4 == 0;
+            let data: Vec<u8> = if four { b.chunks(4).flat_map(|c| c.iter().rev().copied().collect::<Vec<_>>()).collect() } else { b.to_vec() };
+            ("format=\"binary\"".into(), format!("{}{}", base64(&(b.len() as u32).to_be_bytes()), base64(&data)))
+        });
+        // The 'types' array is two bytes, which is not a multiple of four, and is left as it is.
+        let m = mesh(crate::load(&write("big.vtu", swapped.as_bytes())).unwrap());
+        assert_eq!(m.indices.len() / 3, 6);
+        assert!(m.positions.iter().all(|p| p.max_element() <= 1.0));
+    }
+
+    #[test]
+    fn polydata_triangles_and_quads_are_a_surface_and_lines_alone_are_points() {
+        let tri = "<?xml version=\"1.0\"?><VTKFile type=\"PolyData\" version=\"0.1\"><PolyData><Piece NumberOfPoints=\"4\" NumberOfCells=\"2\">\
+            <CellData><DataArray type=\"Float32\" Name=\"id\" format=\"ascii\">7 8</DataArray></CellData>\
+            <Points><DataArray type=\"Float32\" NumberOfComponents=\"3\" format=\"ascii\">0 0 0 1 0 0 1 1 0 0 1 0</DataArray></Points>\
+            <Polys><DataArray type=\"Int64\" Name=\"connectivity\" format=\"ascii\">0 1 2 0 2 3</DataArray><DataArray type=\"Int64\" Name=\"offsets\" format=\"ascii\">3 6</DataArray></Polys>\
+            </Piece></PolyData></VTKFile>";
+        let m = mesh(crate::load(&write("tri.vtp", tri.as_bytes())).unwrap());
+        assert_eq!(m.indices.len(), 6);
+        assert!(m.volume.is_none());
+        let id = m.attrs.iter().find(|a| a.name == "id").unwrap();
+        assert!(id.values.contains(&7.0) && id.values.contains(&8.0));
+        let lines = tri.replace("Polys", "Lines");
+        assert!(matches!(crate::load(&write("lines.vtp", lines.as_bytes())).unwrap(), Geometry::Points(_)));
+    }
+
+    #[test]
+    fn pieces_are_joined_and_broken_files_are_reported() {
+        let one = ascii_file();
+        let (head, rest) = one.split_once("<Piece").unwrap();
+        let (piece, tail) = rest.split_once("</Piece>").unwrap();
+        let two = format!("{head}<Piece{piece}</Piece><Piece{piece}</Piece>{tail}");
+        let m = mesh(crate::load(&write("two.vtu", two.as_bytes())).unwrap());
+        assert_eq!(m.volume.as_ref().unwrap().cell_count(), 4);
+        assert_eq!(m.volume.as_ref().unwrap().positions.len(), 10);
+        for (name, text) in [
+            ("grid.vti", one.replace("UnstructuredGrid", "ImageData")),
+            ("cut.vtu", one[..one.len() / 2].to_string()),
+            ("lz4.vtu", one.replace("version=\"1.0\"", "version=\"1.0\" compressor=\"vtkLZ4DataCompressor\"")),
+            ("count.vtu", one.replace("NumberOfPoints=\"5\"", "NumberOfPoints=\"6\"")),
+        ] {
+            assert!(crate::load(&write(name, text.as_bytes())).is_err(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_sequence_may_change_its_mesh_from_frame_to_frame() {
+        let a = write("seq_0001.vtu", ascii_file().as_bytes());
+        let b = write("seq_0002.vtu", ascii_file().replace("0 1 2 3 1 2 3 4", "0 1 2 3 0 1 2 4").as_bytes());
+        let first = crate::load(&a).unwrap();
+        let topology = kf_core::Topology::of(&first);
+        let frame = crate::load_frame(&b, &topology).unwrap();
+        let mesh = frame.mesh.expect("the frame brings its connectivity");
+        assert_ne!(mesh.indices, topology.indices.clone().unwrap());
+        // A format with a fixed mesh still has to keep it.
+        assert!(!crate::meshes_may_change(Path::new("x.ply")) && crate::meshes_may_change(Path::new("x.VTU")));
+    }
+}

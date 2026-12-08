@@ -1,0 +1,156 @@
+# Kingfisher
+
+A desktop viewer for meshes, point clouds and numbered file sequences, built for looking at simulation results such as SPH particle data or structural analyses. It borrows from ParaView (data, attributes, a stack of modifiers) and Blender (viewport navigation and shortcuts). It is written in Rust with [wgpu](https://wgpu.rs) and [egui](https://github.com/emilk/egui).
+
+![Kingfisher showing an SPH simulation of 640,000 particles, colored by velocity magnitude, with the dataset panel and timeline](docs/images/screenshot.png)
+
+## Build and run
+
+You need a recent stable Rust (1.95 or newer) and a C++ compiler for the H.264 encoder (on macOS: the Xcode command line tools).
+
+```sh
+cargo run --release                          # start with the welcome window
+cargo run --release -- result.vtk            # open files
+cargo run --release -- path/to/frames/       # open every supported file in a folder
+```
+
+The program ends up at `target/release/Kingfisher`. Files, folders and session files can also be dropped on the window.
+
+Use release builds: debug builds are much slower with large data.
+
+## Data
+
+| Format | What is read |
+| --- | --- |
+| PLY | ASCII and binary (little and big endian): points or faces, vertex colors, any further vertex properties as attributes |
+| STL | ASCII and binary |
+| VTK (legacy `.vtk`) | ASCII and binary unstructured grids and polydata: surface cells and volume cells (tetrahedra, hexahedra, voxels, wedges, pyramids), point and cell data |
+| VTK XML (`.vtu`, `.vtp`) | Unstructured grids and polydata, with the data as text, base64 or appended (raw or base64), zlib-compressed or not, in one or several pieces |
+
+- **Sequences:** files that differ only in a trailing number (`frame_0001.ply`, `frame_0002.ply`, ...) open as one animated dataset. A point cloud may change its number of points. STL and PLY meshes must keep their connectivity; VTK and VTK XML meshes may change completely from frame to frame (a solver that remeshes).
+- **Tensors:** components named `stress_xx`, `stress_xy`, ... or numbered `stress_0` ... (as VTK files load) are understood by the calculator's `von_mises` (symmetric or full) and `q_criterion` (a velocity gradient with all 9; it is not derived from the velocity).
+- **Vectors:** three attributes ending in `x`, `y`, `z` (`vx vy vz`, `force_x force_y force_z`) are treated as one vector and get a magnitude.
+
+## Features
+
+**Viewing**
+- Color by any attribute or coordinate, with built-in or custom colormaps, log and reversed scales, a histogram and a movable color bar
+- Points drawn as discs, outlined discs or spheres; meshes with edges and flat or smooth shading; transparency
+- Volume rendering of volume meshes (representation "Volume"): the colored value as see-through fog, with density, an opacity ramp over the color range and a choice of grid resolution
+- Several datasets at once, arranged in groups
+- Copy the display settings of one dataset and paste them on others
+- Timeline with playback for sequences
+
+**Modifiers** (press `M`; only those that fit the selected data are offered. On a group, what fits any member is offered, and it acts on the members that can use it. They can be copied and pasted on other datasets and groups)
+
+| Modifier | What it does |
+| --- | --- |
+| Axes | A box with numbered ticks around the data and a scale bar, also in renders |
+| Clip | Cuts away one side of a plane, what is outside a box, or what is outside a closed mesh |
+| Slice | The line where a plane cuts a surface, or the cut face of a volume mesh |
+| Transform | Translates, rotates and scales |
+| Displace | Moves points by a vector times a factor, e.g. a structural displacement |
+| Threshold | Keeps only what has an attribute value in a range |
+| Glyphs | Arrows for a vector attribute |
+| Calculator | New attributes from expressions such as ``sqrt(vx^2 + vy^2)`` or `` `v magnitude` * 2 ``, with `von_mises(stress)` and `q_criterion(grad_u)` for tensors |
+| Face orientation | Shows which side of each triangle you see |
+| Size | Bounding box, area, volume and element sizes |
+| Pathlines | The recent paths of some particles |
+| Streaklines | Lines for the particles that pass through a box |
+| Outliers | Marks broken values, stray particles and too fast ones |
+
+**Analysis**
+- Click a particle of the selected dataset to read its values, and plot them over time
+- Click a volume mesh to read the cell you see (on its surface, a cut face or a slice): its data, the average over its points, and the values at the nearest point
+- Click a surface mesh to read a triangle: area, edge lengths, normal, the average over its corners, and the values at the nearest one
+- Plot the minimum, mean, maximum, sum and quantiles of an attribute over a whole sequence
+- Save the plotted curves as a CSV table
+- Rulers for measuring distances, and protractors for angles
+
+**Output and workflow**
+- PNG screenshots at any size, optionally with a transparent background
+- Text on renders and videos: frame number, time, own labels and the color bar (drag it to move it, drag its corner to resize it), previewed in the view
+- Export of a sequence as PNG frames or as an MP4 video
+- Reload (`R`) files that were written again (settings and modifiers stay), pick up the new frames of sequences and new files in opened folders
+- Sessions: save and reopen the whole setup; the last session is saved automatically
+- Undo and redo of changes to datasets, groups and modifiers, with a history list to jump to any step
+- Recently opened files
+
+## Controls
+
+| Mouse | |
+| --- | --- |
+| Drag | Orbit |
+| Right or middle drag, `Shift` + drag | Pan |
+| Scroll, pinch | Zoom |
+| `Shift` + scroll | Pan |
+| Click | Select a dataset; on the selected one, pick the particle (point cloud), cell (volume mesh) or triangle (surface mesh) |
+| Double click | Fit everything in view |
+
+Floating windows (Render, shortcuts, background, history, the add menus) close on a click anywhere else; dragging leaves them open, so you can turn the view with the Render window up.
+
+| Key | |
+| --- | --- |
+| `↑` `↓` | Select the previous or next row of the list |
+| `A` | Add data, a ruler or a protractor |
+| `R` | Reload everything that changed on disk |
+| `M` | Add a modifier |
+| `H` | Hide or show the selection |
+| `X`, `Delete` | Remove the selection |
+| `Space` | Play or pause |
+| `←` `→` | Previous or next frame (with `Shift`: first or last) |
+| `1` `2` `3` | View along the Z, Y or X axis; press again for the opposite side |
+| `5` | Switch between perspective and orthographic view |
+| `.` | Zoom to the picked particle, cell or triangle, else to the selection |
+| `?`, `F1` | Show all shortcuts |
+| `Cmd/Ctrl` + `C`, `V` | Copy the selected modifier, paste it on the selected dataset or group |
+| `Esc` | Close the last window or menu, then let go of the picked particle |
+| `Cmd/Ctrl` + `S` | Save the session |
+| `Cmd/Ctrl` + `Z` | Undo |
+| `Cmd/Ctrl` + `Shift` + `Z`, `Cmd/Ctrl` + `Y` | Redo |
+
+## Status and limits
+
+- Developed and tried only on macOS. Linux and Windows are untested.
+- Pathlines and streaklines follow a particle by its place in the file, so all frames must list the particles in the same order.
+- Clipping to a mesh needs a closed surface, and samples it on a 128³ grid.
+- Volume rendering samples the cells on a regular grid (256 along the longest side by default), so smaller cells are lost; every new frame of a sequence is sampled again. Translucent surfaces and overlapping volumes do not blend exactly with it, and a click picks the cell on the outer surface.
+- There is no HDF5 support yet, and of the VTK XML family only `.vtu` and `.vtp` are read (no image data, structured grids or parallel `.pvtu`; LZ4 and LZMA compression are not understood).
+
+## Development
+
+| Crate | Contents |
+| --- | --- |
+| [`kf-core`](crates/kf-core) | Geometry types, volume cells, expressions, measurements |
+| [`kf-io`](crates/kf-io) | File loaders and sequence detection |
+| [`kf-render`](crates/kf-render) | The wgpu renderer and camera |
+| [`kf-app`](crates/kf-app) | The application: interface, modifiers, sessions, export |
+
+Inside `kf-app/src`:
+
+| Where | Contents |
+| --- | --- |
+| `main.rs` | Startup |
+| `app.rs`, `app/` | The application's state and frame loop, the 3D view, keyboard, floating windows, sessions and undo |
+| `ui.rs`, `ui/` | The side panel, the list, modifier panels, the probe and plot panels, overlays, icons and small widgets |
+| `session.rs`, `session/` | The open data apart from the interface: datasets, modifiers, frames, probing, plotting, saving |
+| `session/sync/` | Keeping what is drawn in step with the modifiers |
+| `probe.rs`, `plot.rs`, `streaks.rs`, `outliers.rs`, `displace.rs`, ... | The calculations behind those, on their own |
+| `tests.rs`, `tests/`, `session/tests/` | Tests of the interface and of the session |
+
+Many tests need sample data and a GPU, and pass without doing anything if either is missing. Generate the data (about 750 MB) and point `KF_TESTDATA` at it:
+
+```sh
+cargo run --release -p kf-io --example gen_testdata -- /tmp/kf-testdata
+KF_TESTDATA=/tmp/kf-testdata cargo test --release --workspace
+cargo clippy --all-targets
+cargo fmt --all
+```
+
+Run the tests in release mode; some interface tests trip debug assertions inside egui.
+
+## License
+
+[MIT](LICENSE). Some colormaps come from others and keep their own terms: see [THIRD_PARTY.md](THIRD_PARTY.md).
+
+Video export compiles the OpenH264 encoder from source. H.264 is covered by patents, and Cisco's patent license applies only to the binaries Cisco itself distributes.

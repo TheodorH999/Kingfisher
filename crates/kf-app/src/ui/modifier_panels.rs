@@ -1,0 +1,962 @@
+//! The properties of each modifier, and which modifiers there are to add.
+use super::*;
+
+#[cfg(test)]
+thread_local! {
+    /// The palette buttons of the last frame: what each stands for and its rectangle (tests click them).
+    pub(crate) static PALETTE: std::cell::RefCell<Vec<(String, egui::Rect)>> = const { std::cell::RefCell::new(vec![]) };
+}
+
+/// Put `insert` in `text` in place of the characters `from..to` (character positions, not bytes).
+pub(crate) fn splice(text: &str, from: usize, to: usize, insert: &str) -> String {
+    let (from, to) = (from.min(to), from.max(to));
+    let mut chars = text.chars();
+    let before: String = chars.by_ref().take(from).collect();
+    let after: String = chars.skip(to - from).collect();
+    format!("{before}{insert}{after}")
+}
+
+/// How a variable is written in an expression: names with spaces or other odd characters go in backticks.
+pub(crate) fn variable_text(name: &str) -> String {
+    let plain = name.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_') && name.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.');
+    if plain { name.to_string() } else { format!("`{name}`") }
+}
+
+/// What a palette button puts into the expression: the text, and how many characters back from its end
+/// the cursor goes (to sit inside the brackets of a function).
+pub(crate) struct Insert {
+    pub(crate) text: String,
+    pub(crate) back: usize,
+}
+
+/// A small palette button. Records itself for tests.
+pub(crate) fn palette_button(ui: &mut egui::Ui, label: &str, hint: &str) -> bool {
+    named_palette_button(ui, label, label, hint)
+}
+
+/// A palette button whose label says less than what it stands for (a part of a vector); tests find it by `_name`.
+pub(crate) fn named_palette_button(ui: &mut egui::Ui, label: &str, _name: &str, hint: &str) -> bool {
+    let r = ui.add(egui::Button::new(egui::RichText::new(label).monospace().size(11.5)).small()).on_hover_text(hint);
+    #[cfg(test)]
+    PALETTE.with(|p| p.borrow_mut().push((_name.to_string(), r.rect)));
+    r.clicked()
+}
+
+/// The variables, constants, operators and functions the calculator offers, as buttons; the one
+/// clicked says what to put into the expression. `attrs` are the data's attributes (not this
+/// calculator's own).
+pub(crate) fn calculator_palette(ui: &mut egui::Ui, attrs: &[String], functions_open: bool) -> Option<Insert> {
+    #[cfg(test)]
+    PALETTE.with(|p| p.borrow_mut().clear());
+    let mut pick = None;
+    let mut put = |text: String, back: usize| pick = Some(Insert { text, back });
+    egui::CollapsingHeader::new("Variables").default_open(true).show(ui, |ui| {
+        ui.weak("Attributes of the data (also the ones other calculators made), and the position of each point.");
+        // The position of each point can be used too, unless the data has attributes of those names.
+        let mut names = attrs.to_vec();
+        for c in session::COORDINATES {
+            if !names.iter().any(|n| n == c) {
+                names.push(c.to_string());
+            }
+        }
+        let hint = |n: &str| match session::COORDINATES.iter().find(|c| **c == n) {
+            Some(c) if !attrs.iter().any(|a| a == n) => format!("{c} coordinate of the point"),
+            _ => format!("attribute {n}"),
+        };
+        // First the vectors, a row each: the coordinates, then every vector with its magnitude and components.
+        let groups = attribute_groups(&names);
+        egui::Grid::new("calculator-vectors").num_columns(2).show(ui, |ui| {
+            for (group, parts) in &groups {
+                ui.label(group);
+                ui.horizontal_wrapped(|ui| {
+                    for (part, n) in parts {
+                        if named_palette_button(ui, &part.to_lowercase(), n, &hint(n)) {
+                            put(variable_text(n), 0);
+                        }
+                    }
+                });
+                ui.end_row();
+            }
+        });
+        // The tensors, to go inside the functions that take one.
+        let tensors = kf_core::tensors(attrs);
+        if !tensors.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("tensors");
+                for (name, full) in &tensors {
+                    if named_palette_button(
+                        ui,
+                        name,
+                        name,
+                        if *full { "All 9 components: for von_mises() or q_criterion()" } else { "A symmetric tensor: for von_mises()" },
+                    ) {
+                        put(variable_text(name), 0);
+                    }
+                }
+            });
+        }
+        // Then the scalars.
+        let scalars: Vec<&String> = names.iter().filter(|n| !groups.iter().any(|(_, parts)| parts.iter().any(|p| p.1 == **n))).collect();
+        if scalars.is_empty() {
+            return;
+        }
+        if !groups.is_empty() {
+            ui.separator();
+        }
+        ui.horizontal_wrapped(|ui| {
+            for n in scalars {
+                if palette_button(ui, n, &hint(n)) {
+                    put(variable_text(n), 0);
+                }
+            }
+        });
+    });
+    egui::CollapsingHeader::new("Constants and operators").default_open(true).show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            for (name, _, hint) in kf_core::CONSTANTS {
+                if palette_button(ui, name, hint) {
+                    put(name.to_string(), 0);
+                }
+            }
+            ui.separator();
+            for (op, hint) in kf_core::OPERATORS {
+                if op == "( )" {
+                    if palette_button(ui, "(", "open a bracket") {
+                        put("(".into(), 0);
+                    }
+                    if palette_button(ui, ")", "close a bracket") {
+                        put(")".into(), 0);
+                    }
+                    if palette_button(ui, ",", "separates the arguments of a function") {
+                        put(", ".into(), 0);
+                    }
+                } else if palette_button(ui, op, hint) {
+                    // "-" also negates, so it goes in without the spaces.
+                    put(if op == "-" { " - ".into() } else { format!(" {op} ") }, 0);
+                }
+            }
+        });
+    });
+    egui::CollapsingHeader::new("Functions").default_open(functions_open).show(ui, |ui| {
+        let all = kf_core::functions();
+        let mut groups: Vec<&str> = vec![];
+        for f in &all {
+            if !groups.contains(&f.group) {
+                groups.push(f.group);
+            }
+        }
+        for group in groups {
+            ui.label(egui::RichText::new(group).strong());
+            ui.horizontal_wrapped(|ui| {
+                for f in all.iter().filter(|f| f.group == group) {
+                    // The brackets come with it, the cursor lands inside them.
+                    if palette_button(ui, f.name, f.help) {
+                        put(format!("{}()", f.name), 1);
+                    }
+                }
+            });
+        }
+    });
+    pick
+}
+
+/// Properties of a calculator modifier: a new attribute from an expression of the existing ones.
+/// The name and expression are typed into a draft and take effect with "Apply" (or Enter), so the
+/// data is not recomputed for every key press. Like ParaView's calculator, buttons list what can be
+/// used and put it into the expression.
+pub(crate) fn calculator_panel(
+    ui: &mut egui::Ui,
+    modifier: u64,
+    enabled: &mut bool,
+    c: &mut Calculator,
+    attrs: &[(String, (f32, f32))],
+    errors: &[(String, String)],
+) {
+    enabled_row(ui, "Calculator", enabled, "Adds an attribute computed from the others. Color by it, filter by it or draw it as arrows like any other.");
+    // The draft remembers what it was started from, so a change made elsewhere (undo) replaces it.
+    let key = ui.make_persistent_id(("calculator-draft", modifier));
+    let mut draft: (String, String, String, String) = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+    if (draft.0.as_str(), draft.1.as_str()) != (c.name.as_str(), c.expr.as_str()) {
+        draft = (c.name.clone(), c.expr.clone(), c.name.clone(), c.expr.clone());
+    }
+    ui.label("Name of the new attribute");
+    let name = ui.add(egui::TextEdit::singleline(&mut draft.2).desired_width(f32::INFINITY));
+    ui.label("Expression");
+    let expr_id = ui.make_persistent_id(("calculator-expression", modifier));
+    let expr = ui.add(egui::TextEdit::singleline(&mut draft.3).id(expr_id).hint_text("e.g. sqrt(vx^2 + vy^2)").desired_width(f32::INFINITY));
+    let enter = (name.lost_focus() || expr.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+
+    // What can be used: this data's attributes, without the one this calculator makes itself.
+    let available: Vec<String> = attrs.iter().map(|a| a.0.clone()).filter(|n| *n != c.name).collect();
+    let parsed = kf_core::Expr::parse(&draft.3);
+    match &parsed {
+        Err(e) if !draft.3.trim().is_empty() => {
+            ui.colored_label(egui::Color32::LIGHT_RED, e);
+        }
+        Err(_) => {}
+        Ok(e) => {
+            let unknown: Vec<&String> = e.variables().iter().filter(|v| !available.contains(v) && !["x", "y", "z"].contains(&v.as_str())).collect();
+            let tensor_problem = e.tensors().iter().find_map(|t| session::tensor_problem(t, kf_core::tensor_components(&available, &t.name).map(|f| f.1)));
+            if let Some(problem) = tensor_problem {
+                ui.colored_label(egui::Color32::from_rgb(240, 180, 90), problem);
+            } else if unknown.is_empty() {
+                let used: Vec<&str> = e.variables().iter().map(String::as_str).chain(e.tensors().iter().map(|t| t.name.as_str())).collect();
+                ui.weak(format!("uses {}", if used.is_empty() { "no variables".to_string() } else { used.join(", ") }));
+            } else {
+                let list = unknown.iter().map(|u| u.as_str()).collect::<Vec<_>>().join(", ");
+                ui.colored_label(egui::Color32::from_rgb(240, 180, 90), format!("not available here: {list}. Pick from the variables below."));
+            }
+        }
+    }
+
+    let changed = (draft.2.trim(), draft.3.trim()) != (c.name.as_str(), c.expr.as_str());
+    let mut problem = None;
+    ui.horizontal(|ui| {
+        if ui.add_enabled(changed, egui::Button::new("Apply")).clicked() || (enter && changed) {
+            let new_name = draft.2.trim().to_string();
+            match parsed {
+                _ if new_name.is_empty() => problem = Some("give the new attribute a name".to_string()),
+                Err(e) => problem = Some(e),
+                Ok(_) => {
+                    c.name = new_name;
+                    c.expr = draft.3.trim().to_string();
+                    draft = (c.name.clone(), c.expr.clone(), c.name.clone(), c.expr.clone());
+                }
+            }
+        }
+        if changed && ui.button("Revert").clicked() {
+            draft = (c.name.clone(), c.expr.clone(), c.name.clone(), c.expr.clone());
+        }
+        if !draft.3.is_empty() && ui.button("Clear").on_hover_text("Empty the expression").clicked() {
+            draft.3.clear();
+        }
+    });
+    if let Some(p) = &problem {
+        ui.colored_label(egui::Color32::LIGHT_RED, p);
+    }
+    // What went wrong when computing it, for each dataset it acts on.
+    for (dataset, e) in errors {
+        ui.colored_label(egui::Color32::LIGHT_RED, format!("{dataset}: {e}"));
+    }
+
+    // The palette: a click puts its text into the expression at the cursor (over the selection, if any).
+    ui.separator();
+    // It scrolls by itself, so that the expression stays in view above it.
+    let palette = egui::ScrollArea::vertical().id_salt(("calculator-palette", modifier)).auto_shrink([false, false]);
+    if let Some(ins) = palette.show(ui, |ui| calculator_palette(ui, &available, false)).inner {
+        let state = egui::TextEdit::load_state(ui.ctx(), expr_id);
+        let len = draft.3.chars().count();
+        let (from, to) = state
+            .as_ref()
+            .and_then(|s| s.cursor.char_range())
+            .map_or((len, len), |r| (usize::from(r.primary.index).min(len), usize::from(r.secondary.index).min(len)));
+        draft.3 = splice(&draft.3, from, to, &ins.text);
+        let at = from.min(to) + ins.text.chars().count() - ins.back;
+        let mut state = state.unwrap_or_default();
+        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(at))));
+        state.store(ui.ctx(), expr_id);
+        ui.memory_mut(|m| m.request_focus(expr_id));
+    }
+    ui.data_mut(|d| d.insert_temp(key, draft));
+}
+
+/// Properties of a face orientation modifier.
+/// What a size modifier found: totals and the sizes of single elements. `scale` is how much the data is shown
+/// larger than it was loaded (a transform), which lengths follow, areas square and volumes cube.
+pub(crate) fn size_panel(ui: &mut egui::Ui, enabled: &mut bool, size: Option<(std::sync::Arc<kf_core::SizeReport>, f32)>) {
+    use kf_core::SizeKind;
+    enabled_row(
+        ui,
+        "Size",
+        enabled,
+        "Measures the data: its bounding box (extent, corners and center), surface area and (for a closed surface or a volume mesh) volume, and the sizes of the single elements. Volume meshes also get the volume and the shortest and longest edge of every cell as data: color by them, or threshold on them. Measured in the units of the coordinates.",
+    );
+    let Some((r, k)) = size else {
+        ui.weak("Nothing measured yet.");
+        return;
+    };
+    let (len, area, vol) = (k, k * k, k * k * k);
+    let row = |ui: &mut egui::Ui, name: &str, value: String| {
+        ui.horizontal(|ui| {
+            ui.label(name);
+            ui.strong(value);
+        });
+    };
+    let vector = |v: glam::Vec3| format!("({}, {}, {}) {UNIT}", fmt_value(v.x * len), fmt_value(v.y * len), fmt_value(v.z * len));
+    row(ui, "Extent", format!("{} × {} × {} {UNIT}", fmt_value(r.extent.x * len), fmt_value(r.extent.y * len), fmt_value(r.extent.z * len)));
+    row(ui, "Box min", vector(r.min));
+    row(ui, "Box max", vector(r.max));
+    row(ui, "Box center", vector((r.min + r.max) * 0.5));
+    match r.kind {
+        SizeKind::Points => row(ui, "Points", r.count.to_string()),
+        SizeKind::Surface { closed } => {
+            row(ui, "Triangles", r.count.to_string());
+            row(ui, "Surface area", area_text(r.area * area));
+            match r.volume {
+                Some(v) if closed => row(ui, "Volume", volume_text(v * vol)),
+                _ => {
+                    ui.weak("Open surface: it encloses no volume.");
+                }
+            }
+        }
+        SizeKind::Cells => {
+            row(ui, "Cells", r.count.to_string());
+            row(ui, "Surface area", area_text(r.area * area));
+            if let Some(v) = r.volume {
+                row(ui, "Volume", volume_text(v * vol));
+            }
+        }
+    }
+    if let Some(s) = r.cell_volume {
+        row(ui, "Cell volume", format!("{} / {} / {} {UNIT}³", fmt_value(s.min * vol), fmt_value(s.mean * vol), fmt_value(s.max * vol)));
+        ui.weak("smallest / average / largest");
+    }
+    if let Some(s) = r.triangle_area {
+        row(ui, "Triangle area", format!("{} / {} / {} {UNIT}²", fmt_value(s.min * area), fmt_value(s.mean * area), fmt_value(s.max * area)));
+        ui.weak("smallest / average / largest");
+    }
+    if let (Some(lo), Some(hi)) = (r.shortest_edge, r.longest_edge) {
+        row(ui, "Edge length", format!("{} … {} {UNIT}", fmt_value(lo * len), fmt_value(hi * len)));
+        ui.weak("shortest to longest of all");
+    }
+    if r.kind == SizeKind::Cells {
+        ui.weak("Per cell: \"cell volume\", \"cell min edge\" and \"cell max edge\" are in the color list and the threshold, and can be picked below.");
+    }
+}
+
+pub(crate) fn axes_panel(ui: &mut egui::Ui, enabled: &mut bool, a: &mut session::Axes, bounds: Option<Bounds>) {
+    enabled_row(
+        ui,
+        "Axes",
+        enabled,
+        "A box around the data with numbered ticks, and a scale bar in the lower left corner. They are part of pictures and videos too.",
+    );
+    ui.checkbox(&mut a.box_lines, "Box").on_hover_text("The edges of the box around the data (those behind it are left out)");
+    ui.checkbox(&mut a.ticks, "Ticks and numbers");
+    ui.checkbox(&mut a.scale_bar, "Scale bar").on_hover_text(
+        "A round length. In a perspective view it holds at the middle of the data; press 5 for an orthographic view, where it holds everywhere.",
+    );
+    ui.horizontal(|ui| {
+        ui.label("Unit");
+        ui.add(egui::TextEdit::singleline(&mut a.unit).desired_width(48.0).hint_text("none"))
+            .on_hover_text("Written after the numbers; the coordinates are not converted. Leave it empty for none.");
+    });
+    ui.horizontal(|ui| {
+        ui.add(egui::Slider::new(&mut a.size, 0.5..=4.0).text("size"));
+        ui.color_edit_button_srgb(&mut a.color).on_hover_text("Color of the lines");
+    });
+    if let Some(b) = bounds {
+        let d = b.max - b.min;
+        ui.weak(format!("Extent {} × {} × {}", probe::exact(d.x), probe::exact(d.y), probe::exact(d.z)));
+    }
+}
+
+pub(crate) fn face_orientation_panel(ui: &mut egui::Ui, enabled: &mut bool) {
+    enabled_row(
+        ui,
+        "Face orientation",
+        enabled,
+        "Triangles seen from the front are green, seen from behind red. Handy for finding flipped faces and wrongly wound meshes.",
+    );
+}
+
+/// Properties of a glyphs modifier: arrows for a vector attribute (`vx vy vz` and the like).
+pub(crate) fn streaklines_panel(ui: &mut egui::Ui, enabled: &mut bool, s: &mut Streaklines, bounds: Option<Bounds>, animated: bool) {
+    enabled_row(
+        ui,
+        "Streaklines",
+        enabled,
+        "The particles that are inside the box get a line from the moment they were first in it, following them for the frames chosen. New particles take the place of the ones whose lines ran out, so the box keeps releasing lines. A particle is followed by its place in the file, so the files must keep their particles in the same order. Only the first active streaklines modifier of a dataset is drawn.",
+    );
+    if !animated {
+        ui.label("Streaklines follow particles from frame to frame, so they need a sequence.");
+    }
+    ui.label("Box");
+    if let ClipShape::Box { center, size } = &mut s.region.shape {
+        box_panel(ui, &mut s.region.show_widget, center, size, bounds);
+    }
+    ui.horizontal(|ui| {
+        ui.add(egui::DragValue::new(&mut s.count).range(1..=100_000).speed(1.0).prefix("lines ")).on_hover_text("At most this many lines at a time");
+        ui.add(egui::DragValue::new(&mut s.length).range(1..=10_000).speed(0.5).prefix("stay ").suffix(" frames"))
+            .on_hover_text("How many frames a line stays, counted from the frame its particle was first in the box");
+    });
+    ui.horizontal(|ui| {
+        ui.color_edit_button_rgb(&mut s.color);
+        ui.label("color");
+    });
+    ui.checkbox(&mut s.show_particles, "Show particles").on_hover_text("Off: only the lines are drawn");
+    ui.weak("A frame with another number of points starts the lines again.");
+}
+
+pub(crate) fn outliers_panel(ui: &mut egui::Ui, enabled: &mut bool, o: &mut Outliers, bounds: Option<Bounds>, attrs: &[(String, (f32, f32))]) {
+    enabled_row(
+        ui,
+        "Outliers",
+        enabled,
+        "Marks the points of a cloud that look wrong, in the frame shown. All points are checked, also those that clips and thresholds hide. The marks are not part of renders and videos. Only the first active outliers modifier of a dataset is used.",
+    );
+    ui.checkbox(&mut o.broken, "Not a number").on_hover_text("A coordinate or a value is NaN or infinite");
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut o.far, "Far from the rest").on_hover_text("Where the rest is: the box around all but the outermost 0.5 % along each axis. It is found anew in every frame, so a spreading flow takes it along.");
+        ui.add_enabled(o.far, egui::DragValue::new(&mut o.reach).range(0.0..=1000.0).speed(0.01).suffix(" x its size")).on_hover_text("How far away a point has to be, in longest sides of that box");
+    });
+    let names: Vec<String> = attrs.iter().map(|a| a.0.clone()).collect();
+    let vectors: Vec<String> = kf_core::vector_groups(&names).into_iter().map(|g| g.0).collect();
+    ui.add_enabled_ui(!vectors.is_empty(), |ui| {
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut o.fast, "Faster than").on_hover_text("The length of a vector attribute is above a limit");
+            ui.add_enabled(o.fast, egui::DragValue::new(&mut o.limit).range(0.0..=f32::MAX).speed(0.1));
+        });
+        if o.fast {
+            egui::ComboBox::from_label("speed").selected_text(o.vector.clone().unwrap_or_else(|| "(choose)".into())).show_ui(ui, |ui| {
+                for v in &vectors {
+                    ui.selectable_value(&mut o.vector, Some(v.clone()), v);
+                }
+            });
+        }
+    });
+    ui.checkbox(&mut o.outside, "Outside a box").on_hover_text("For a tank or domain whose size you know");
+    if o.outside
+        && let ClipShape::Box { center, size } = &mut o.region.shape
+    {
+        box_panel(ui, &mut o.region.show_widget, center, size, bounds);
+    }
+}
+
+/// What the panel of an outliers modifier was asked to do.
+pub(crate) enum OutlierAction {
+    FindFirst(u64),
+    Stop(u64),
+    Probe(u64, usize),
+    Frame(Bounds),
+}
+
+/// How many of the points found are listed.
+pub(crate) const LISTED_OUTLIERS: usize = 8;
+
+/// What an outliers modifier found in one dataset.
+pub(crate) fn outlier_results(ui: &mut egui::Ui, info: &session::OutlierInfo, named: bool) -> Option<OutlierAction> {
+    let mut action = None;
+    let r = &info.report;
+    ui.separator();
+    if named {
+        ui.strong(&info.name);
+    }
+    if r.total == 0 {
+        ui.label("None in this frame.");
+    } else {
+        ui.colored_label(egui::Color32::from_rgb(240, 110, 100), format!("{} outlier(s) in this frame", r.total));
+    }
+    let counts: Vec<String> = [(r.broken, "not a number"), (r.far, "far away"), (r.outside, "outside the box"), (r.fast, "too fast")]
+        .iter()
+        .filter(|c| c.0 > 0)
+        .map(|c| format!("{} {}", c.0, c.1))
+        .collect();
+    if !counts.is_empty() {
+        ui.weak(counts.join(", "));
+    }
+    if let Some(v) = r.fastest {
+        ui.weak(format!("fastest: {}", fmt_value(v)));
+    }
+    for f in r.found.iter().take(LISTED_OUTLIERS) {
+        if ui.link(format!("#{}  {}", f.index, outliers::reasons(f.why))).on_hover_text("Probe this point").clicked() {
+            action = Some(OutlierAction::Probe(info.dataset, f.index as usize));
+        }
+    }
+    if r.total > LISTED_OUTLIERS {
+        ui.weak(format!("and {} more", r.total - LISTED_OUTLIERS));
+    }
+    if r.total > r.found.len() {
+        ui.weak(format!("The first {} are marked in the view.", r.found.len()));
+    }
+    if !r.bounds.is_empty() && ui.button("Frame them").on_hover_text("Turn the view to the outliers").clicked() {
+        action = Some(OutlierAction::Frame(r.bounds.transformed(&info.model)));
+    }
+    if info.animated {
+        match info.searching {
+            Some((done, total)) => {
+                ui.add(egui::ProgressBar::new(done as f32 / total.max(1) as f32).text(format!("{done} of {total} frames")));
+                if ui.button("Stop").clicked() {
+                    action = Some(OutlierAction::Stop(info.dataset));
+                }
+            }
+            None => {
+                if ui
+                    .button("Jump to first frame with outliers")
+                    .on_hover_text("Reads the sequence from the start until a frame has one. Calculator attributes are not looked at.")
+                    .clicked()
+                {
+                    action = Some(OutlierAction::FindFirst(info.dataset));
+                }
+                if let Some(text) = &info.searched {
+                    ui.weak(text);
+                }
+            }
+        }
+    }
+    action
+}
+
+pub(crate) fn displace_panel(ui: &mut egui::Ui, enabled: &mut bool, x: &mut Displace, bounds: Option<Bounds>, attrs: &[(String, (f32, f32))]) {
+    enabled_row(
+        ui,
+        "Displace",
+        enabled,
+        "Moves every point by its value of a vector, such as the displacement of a structural analysis, times a factor. Clips, slices, glyphs, sizes and probing work on the moved shape. Calculators keep seeing the points as loaded. Volume meshes need a vector at their points.",
+    );
+    let names: Vec<String> = attrs.iter().map(|a| a.0.clone()).collect();
+    let groups = kf_core::vector_groups(&names);
+    if groups.is_empty() {
+        ui.label("There is no vector attribute here (three attributes like ux, uy, uz).");
+        return;
+    }
+    egui::ComboBox::from_label("vector").selected_text(x.vector.clone().unwrap_or_else(|| "(choose)".to_string())).show_ui(ui, |ui| {
+        for (name, _) in &groups {
+            ui.selectable_value(&mut x.vector, Some(name.clone()), name);
+        }
+    });
+    let speed = (x.factor.abs() * 0.01).max(0.01);
+    ui.horizontal(|ui| {
+        ui.add(egui::DragValue::new(&mut x.factor).speed(speed).prefix("factor ").max_decimals(4));
+        if ui.button("True size").on_hover_text("Factor 1: the shape as it really is").clicked() {
+            x.factor = 1.0;
+        }
+        // The longest vector, from the ranges of its length or else of its components.
+        let longest = x.vector.as_ref().and_then(|v| {
+            let range = |n: &str| attrs.iter().find(|a| a.0 == n).map(|a| a.1.0.abs().max(a.1.1.abs()));
+            range(&kf_core::magnitude_name(v))
+                .or_else(|| groups.iter().find(|g| g.0 == *v).and_then(|g| g.1.iter().filter_map(|&i| range(&names[i])).reduce(f32::max)))
+        });
+        let size = bounds.filter(|b| !b.is_empty()).map(|b| (b.max - b.min).length());
+        let visible = longest.zip(size).filter(|(l, s)| *l > 0.0 && *s > 0.0).map(|(l, s)| round_factor(0.1 * s / l));
+        if ui
+            .add_enabled(visible.is_some(), egui::Button::new("Exaggerate"))
+            .on_hover_text("A factor that makes the largest movement about a tenth of the size of the data")
+            .clicked()
+            && let Some(f) = visible
+        {
+            x.factor = f;
+        }
+    });
+}
+
+/// `f` to two significant digits, as one would type it.
+pub(crate) fn round_factor(f: f32) -> f32 {
+    if !(f.is_finite() && f > 0.0) {
+        return 1.0;
+    }
+    let unit = 10f32.powi(f.log10().floor() as i32 - 1);
+    if unit >= 1.0 { (f / unit).round() * unit } else { (f / unit).round() / (1.0 / unit).round() }
+}
+
+pub(crate) fn pathlines_panel(ui: &mut egui::Ui, enabled: &mut bool, p: &mut Pathlines, animated: bool) {
+    enabled_row(
+        ui,
+        "Pathlines",
+        enabled,
+        "A line through the positions that some particles had in the last frames, up to the frame shown. A particle is followed by its place in the file, so the files must keep their particles in the same order. Only the first active pathlines modifier of a dataset is drawn.",
+    );
+    if !animated {
+        ui.label("Pathlines follow particles from frame to frame, so they need a sequence.");
+    }
+    ui.horizontal(|ui| {
+        ui.add(egui::DragValue::new(&mut p.count).range(1..=100_000).speed(1.0).prefix("particles "))
+            .on_hover_text("How many particles get a path; they are spread evenly through the data");
+        ui.add(egui::DragValue::new(&mut p.length).range(1..=10_000).speed(0.5).prefix("length ").suffix(" frames"))
+            .on_hover_text("How many frames a path stays: the line reaches this far back from the frame shown");
+    });
+    ui.horizontal(|ui| {
+        ui.color_edit_button_rgb(&mut p.color);
+        ui.label("color");
+    });
+    ui.checkbox(&mut p.show_particles, "Show particles").on_hover_text("Off: only the lines are drawn");
+    ui.weak("A frame with another number of points breaks the paths.");
+}
+
+pub(crate) fn glyphs_panel(ui: &mut egui::Ui, enabled: &mut bool, g: &mut Glyphs, attrs: &[(String, (f32, f32))], has_mesh: bool) {
+    enabled_row(
+        ui,
+        "Glyphs",
+        enabled,
+        "An arrow at every point or vertex for a vector attribute, colored by its length. Only the first active glyphs modifier of a dataset is drawn.",
+    );
+    let names: Vec<String> = attrs.iter().map(|a| a.0.clone()).collect();
+    let groups = kf_core::vector_groups(&names);
+    if groups.is_empty() && !has_mesh {
+        ui.label("There is no vector attribute here (three attributes like vx, vy, vz) and no mesh whose surface normals could be shown.");
+        return;
+    }
+    let shown = |v: &str| if v == session::SURFACE_NORMAL { "Surface normal".to_string() } else { v.to_string() };
+    egui::ComboBox::from_label("vector").selected_text(g.vector.as_deref().map_or("(choose)".to_string(), shown)).show_ui(ui, |ui| {
+        for (name, _) in &groups {
+            ui.selectable_value(&mut g.vector, Some(name.clone()), name);
+        }
+        if has_mesh {
+            ui.selectable_value(&mut g.vector, Some(session::SURFACE_NORMAL.to_string()), "Surface normal")
+                .on_hover_text("An arrow along the surface normal at every vertex of a mesh");
+        }
+    });
+    ui.add(egui::Slider::new(&mut g.scale, 0.005..=0.5).logarithmic(true).text("length"));
+    ui.checkbox(&mut g.normalize, "Same length for all").on_hover_text("Ignore the vector's length for the arrow's size; color still shows it");
+    ui.add(egui::DragValue::new(&mut g.max_count).range(100..=500_000).speed(100.0).prefix("at most ").suffix(" arrows"));
+    ui.checkbox(&mut g.show_data, if has_mesh { "Show mesh" } else { "Show particles" }).on_hover_text("Off: only the arrows are drawn");
+}
+
+/// Put a new modifier on the selection: on the selected modifier if there is one (so it works on that
+/// one's result), else on `target`, a dataset or group. The new modifier becomes the selected one. `false` if it could not be added.
+pub(crate) fn add_to_selection(session: &mut Session, target: impl Into<ModOwner>, selected_mod: &mut Option<(ModOwner, u64)>, which: NewModifier) -> bool {
+    // Next to the selected modifier's owner, and only a slice goes onto a slice.
+    let (owner, parent) = match *selected_mod {
+        Some((owner, m)) => {
+            let on_slice = which == NewModifier::Slice
+                && session.modifiers_of(owner).is_some_and(|ms| ms.iter().any(|x| x.id == m && matches!(x.kind, ModifierKind::Slice(_))));
+            (owner, on_slice.then_some(m))
+        }
+        None => (target.into(), None),
+    };
+    match session.add_modifier(owner, parent, which) {
+        Some(m) => {
+            *selected_mod = Some((owner, m));
+            true
+        }
+        None => false,
+    }
+}
+
+/// The modifiers in the order they are offered.
+pub(crate) const MODIFIERS: [NewModifier; 13] = [
+    NewModifier::ClipPlane,
+    NewModifier::Transform,
+    NewModifier::Displace,
+    NewModifier::Slice,
+    NewModifier::Threshold,
+    NewModifier::Glyphs,
+    NewModifier::Calculator,
+    NewModifier::FaceOrientation,
+    NewModifier::Size,
+    NewModifier::Axes,
+    NewModifier::Pathlines,
+    NewModifier::Streaklines,
+    NewModifier::Outliers,
+];
+
+/// Whether what was typed narrows down to this modifier.
+#[cfg(test)]
+pub(crate) fn modifier_matches(query: &str, which: NewModifier) -> bool {
+    let (label, hint) = modifier_text(which);
+    pick_matches(query, label, hint)
+}
+
+/// The name of a modifier and what it does.
+pub(crate) fn modifier_text(which: NewModifier) -> (&'static str, &'static str) {
+    match which {
+        NewModifier::Axes => ("Axes", "A box with numbered ticks around the data, and a scale bar"),
+        NewModifier::ClipPlane => ("Clip", "Cut away everything on one side of a plane, or outside a box"),
+        NewModifier::Slice => ("Slice", "Draw the line where a plane cuts the surface (the face, for a volume)"),
+        NewModifier::Transform => ("Transform", "Translate, rotate and scale"),
+        NewModifier::Threshold => ("Threshold", "Keep only what has an attribute value in a range"),
+        NewModifier::Glyphs => ("Glyphs", "Arrows for a vector attribute"),
+        NewModifier::Calculator => ("Calculator", "A new attribute computed from the others"),
+        NewModifier::FaceOrientation => ("Face orientation", "Triangles seen from the front green, from behind red"),
+        NewModifier::Size => ("Size", "Area, volume and the size of every element (cells get it as data to color by)"),
+        NewModifier::Pathlines => ("Pathlines", "Lines through the places some points had in the last frames"),
+        NewModifier::Displace => ("Displace", "Move the points by a vector, such as a displacement"),
+        NewModifier::Streaklines => ("Streaklines", "Lines for the points that pass through a box"),
+        NewModifier::Outliers => ("Outliers", "Mark the points with broken values, far from the rest or too fast"),
+    }
+}
+
+/// Properties of the selected modifier. `bounds` is the dataset's extent (for the position slider).
+/// What the properties of a modifier need to know about the data it works on.
+pub(crate) struct PanelEnv {
+    /// Extent of the data (for the position slider of a clip plane).
+    pub(crate) bounds: Option<Bounds>,
+    /// The direction the camera looks in (for "View" on a clip plane's normal).
+    pub(crate) view_dir: Vec3,
+    /// The data's attributes with their value ranges.
+    pub(crate) attrs: Vec<(String, (f32, f32))>,
+    /// Histogram of the attribute a threshold filters by.
+    pub(crate) hist: Option<session::ThresholdHistogram>,
+    /// Why a calculator could not be computed: (dataset, message).
+    pub(crate) calc_errors: Vec<(String, String)>,
+    /// There is a mesh in the data (so surface normals can be shown).
+    pub(crate) has_mesh: bool,
+    /// What a size modifier measured, and the scale the data is shown at.
+    pub(crate) size: Option<(std::sync::Arc<kf_core::SizeReport>, f32)>,
+    /// The other datasets a clip can cut with: closed meshes, as (id, name).
+    pub(crate) meshes: Vec<(u64, String)>,
+    /// The data is a sequence (pathlines need one).
+    pub(crate) animated: bool,
+}
+
+pub(crate) fn modifier_panel(ui: &mut egui::Ui, m: &mut Modifier, env: PanelEnv) {
+    let PanelEnv { bounds, view_dir, attrs, hist, calc_errors, has_mesh, size, meshes, animated } = env;
+    let meshes = &meshes[..];
+    let (attrs, calc_errors) = (&attrs[..], &calc_errors[..]);
+    let slice = matches!(m.kind, ModifierKind::Slice(_));
+    let c = match &mut m.kind {
+        ModifierKind::ClipPlane(c) | ModifierKind::Slice(c) => c,
+        ModifierKind::Axes(a) => return axes_panel(ui, &mut m.enabled, a, bounds),
+        ModifierKind::Transform(t) => return transform_panel(ui, &mut m.enabled, t, bounds),
+        ModifierKind::Threshold(t) => return threshold_panel(ui, &mut m.enabled, t, attrs, hist),
+        ModifierKind::Glyphs(g) => return glyphs_panel(ui, &mut m.enabled, g, attrs, has_mesh),
+        ModifierKind::Calculator(c) => return calculator_panel(ui, m.id, &mut m.enabled, c, attrs, calc_errors),
+        ModifierKind::FaceOrientation => return face_orientation_panel(ui, &mut m.enabled),
+        ModifierKind::Size => return size_panel(ui, &mut m.enabled, size),
+        ModifierKind::Pathlines(p) => return pathlines_panel(ui, &mut m.enabled, p, animated),
+        ModifierKind::Displace(x) => return displace_panel(ui, &mut m.enabled, x, bounds, attrs),
+        ModifierKind::Streaklines(s) => return streaklines_panel(ui, &mut m.enabled, s, bounds, animated),
+        ModifierKind::Outliers(o) => return outliers_panel(ui, &mut m.enabled, o, bounds, attrs),
+    };
+    enabled_row(
+        ui,
+        if slice { "Slice" } else { "Clip" },
+        &mut m.enabled,
+        if slice {
+            "Draws the line where the plane cuts the surface. Clips on the same dataset limit the line to what they keep."
+        } else {
+            "Cuts away the part of the data on the far side of a plane, or outside a box. The data itself is unchanged."
+        },
+    );
+    if !slice {
+        // 0 plane, 1 box, 2 mesh
+        let kind = |s: &ClipShape| match s {
+            ClipShape::Plane => 0,
+            ClipShape::Box { .. } => 1,
+            ClipShape::Mesh { .. } => 2,
+        };
+        let (before, mut shape) = (kind(&c.shape), kind(&c.shape));
+        ui.horizontal(|ui| {
+            ui.label("Shape");
+            ui.selectable_value(&mut shape, 0, "Plane").on_hover_text("Keeps one side of a plane");
+            ui.selectable_value(&mut shape, 1, "Box").on_hover_text("Keeps what is inside a box lined up with the axes");
+            ui.add_enabled_ui(!meshes.is_empty(), |ui| {
+                ui.selectable_value(&mut shape, 2, "Mesh").on_hover_text("Keeps what is inside another dataset (a closed surface)");
+            });
+        });
+        if shape != before {
+            c.shape = match shape {
+                1 => {
+                    let (center, size) = bounds.map_or((c.origin, Vec3::ONE), |b| (b.center(), b.max - b.min));
+                    ClipShape::Box { center, size }
+                }
+                2 => ClipShape::Mesh { dataset: meshes.first().map(|m| m.0), file: None },
+                _ => ClipShape::Plane,
+            };
+        }
+        if let ClipShape::Box { center, size } = &mut c.shape {
+            return box_panel(ui, &mut c.show_widget, center, size, bounds);
+        }
+        if let ClipShape::Mesh { dataset, file } = &mut c.shape {
+            return mesh_clip_panel(ui, dataset, file, &mut c.invert, meshes);
+        }
+    }
+    ui.horizontal(|ui| {
+        ui.label("Normal");
+        for (name, axis) in [("X", Vec3::X), ("Y", Vec3::Y), ("Z", Vec3::Z)] {
+            if ui.button(name).on_hover_text(format!("Plane perpendicular to the {name} axis")).clicked() {
+                c.normal = axis;
+            }
+        }
+        if ui.button("View").on_hover_text("Normal along the current view direction, pointing away from the camera").clicked() {
+            c.normal = view_dir;
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.add(egui::DragValue::new(&mut c.normal.x).speed(0.01).prefix("x "));
+        ui.add(egui::DragValue::new(&mut c.normal.y).speed(0.01).prefix("y "));
+        ui.add(egui::DragValue::new(&mut c.normal.z).speed(0.01).prefix("z "));
+    });
+    if !slice {
+        ui.checkbox(&mut c.invert, "Flip (keep the other side)");
+    }
+    if let Some(b) = bounds {
+        // Position along the normal, over the extent of the dataset.
+        let n = c.normal.try_normalize().unwrap_or(Vec3::X);
+        let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+        for corner in (0..8).map(|i| {
+            Vec3::new(if i & 1 == 0 { b.min.x } else { b.max.x }, if i & 2 == 0 { b.min.y } else { b.max.y }, if i & 4 == 0 { b.min.z } else { b.max.z })
+        }) {
+            lo = lo.min(n.dot(corner));
+            hi = hi.max(n.dot(corner));
+        }
+        if hi > lo {
+            let before = n.dot(c.origin);
+            let mut at = before;
+            if ui.add(egui::Slider::new(&mut at, lo..=hi).text("offset")).changed() {
+                c.origin += n * (at - before);
+            }
+        }
+        if ui.button("Center on dataset").clicked() {
+            c.origin = b.center();
+        }
+    }
+    ui.checkbox(&mut c.show_widget, "Show plane in viewport");
+    if !slice {
+        ui.checkbox(&mut c.crinkle, "Crinkle clip")
+            .on_hover_text("Volume meshes: keep every cell the plane touches whole, with a stepped surface, instead of cutting through the cells.");
+    }
+}
+
+/// The part of a clip's panel that is about a mesh: which dataset, and which side to keep.
+pub(crate) fn mesh_clip_panel(ui: &mut egui::Ui, dataset: &mut Option<u64>, file: &mut Option<std::path::PathBuf>, flip: &mut bool, meshes: &[(u64, String)]) {
+    let shown = dataset.and_then(|id| meshes.iter().find(|m| m.0 == id)).map_or_else(|| "(choose)".to_string(), |m| m.1.clone());
+    egui::ComboBox::from_label("mesh").selected_text(shown).show_ui(ui, |ui| {
+        for (id, name) in meshes {
+            if ui.selectable_label(*dataset == Some(*id), name).clicked() {
+                *dataset = Some(*id);
+                *file = None;
+            }
+        }
+    });
+    ui.checkbox(flip, "Flip (keep what is outside)");
+    ui.weak("The mesh must be a closed surface, else the inside is not told right. It is sampled on a 128 x 128 x 128 grid, so edges are as exact as that, and it follows the mesh when that moves.");
+}
+
+/// The part of a clip's panel that is about a box: where it is and how big, and the handles in the viewport.
+pub(crate) fn box_panel(ui: &mut egui::Ui, show_widget: &mut bool, center: &mut Vec3, size: &mut Vec3, bounds: Option<Bounds>) {
+    ui.label("Center");
+    ui.horizontal(|ui| {
+        ui.add(egui::DragValue::new(&mut center.x).speed(0.01).prefix("x "));
+        ui.add(egui::DragValue::new(&mut center.y).speed(0.01).prefix("y "));
+        ui.add(egui::DragValue::new(&mut center.z).speed(0.01).prefix("z "));
+    });
+    ui.label("Size");
+    ui.horizontal(|ui| {
+        ui.add(egui::DragValue::new(&mut size.x).speed(0.01).range(0.0..=f32::MAX).prefix("x "));
+        ui.add(egui::DragValue::new(&mut size.y).speed(0.01).range(0.0..=f32::MAX).prefix("y "));
+        ui.add(egui::DragValue::new(&mut size.z).speed(0.01).range(0.0..=f32::MAX).prefix("z "));
+    });
+    if let Some(b) = bounds
+        && ui.button("Fit to dataset").on_hover_text("As big as the data").clicked()
+    {
+        (*center, *size) = (b.center(), b.max - b.min);
+    }
+    ui.checkbox(show_widget, "Show box in viewport").on_hover_text("Drag the dots on its faces to resize it");
+}
+
+/// Properties of a transform: the numbers behind the handles in the viewport.
+pub(crate) fn transform_panel(ui: &mut egui::Ui, enabled: &mut bool, t: &mut Transform, bounds: Option<Bounds>) {
+    enabled_row(
+        ui,
+        "Transform",
+        enabled,
+        "Translates, rotates and scales the data, which itself is unchanged. In the viewport: drag an arrow to translate along its axis, a colored ring to rotate around that axis, the white circle to scale. Clip planes and slices work in the world, after the transform.",
+    );
+    ui.label("Translate");
+    ui.horizontal(|ui| {
+        ui.add(egui::DragValue::new(&mut t.translate.x).speed(0.01).prefix("x "));
+        ui.add(egui::DragValue::new(&mut t.translate.y).speed(0.01).prefix("y "));
+        ui.add(egui::DragValue::new(&mut t.translate.z).speed(0.01).prefix("z "));
+    });
+    ui.label("Rotate (degrees)");
+    let mut e = t.euler_degrees();
+    let before = e;
+    ui.horizontal(|ui| {
+        ui.add(egui::DragValue::new(&mut e.x).speed(0.5).prefix("x "));
+        ui.add(egui::DragValue::new(&mut e.y).speed(0.5).prefix("y "));
+        ui.add(egui::DragValue::new(&mut e.z).speed(0.5).prefix("z "));
+    });
+    if e != before {
+        t.set_euler_degrees(e);
+    }
+    ui.horizontal(|ui| {
+        ui.label("Scale");
+        ui.add(egui::DragValue::new(&mut t.scale).speed(0.005).range(1e-4..=1e4).max_decimals(4));
+    });
+    ui.horizontal(|ui| {
+        if ui.button("Reset").on_hover_text("No translation, no rotation, scale 1").clicked() {
+            (t.translate, t.rotation, t.scale) = (Vec3::ZERO, glam::Quat::IDENTITY, 1.0);
+        }
+        if let Some(b) = bounds
+            && ui.button("Pivot at the middle").on_hover_text("Turn and scale around the middle of the data").clicked()
+        {
+            let c = b.center();
+            // Keep everything where it is on screen: the point that was at the pivot stays at the handles.
+            let m = t.matrix();
+            t.pivot = c;
+            t.translate = m.transform_point3(c) - c;
+        }
+    });
+    ui.checkbox(&mut t.show_widget, "Show handles in viewport");
+}
+
+/// Properties of a threshold. `attrs` lists the dataset's attributes with their value ranges.
+pub(crate) fn threshold_panel(
+    ui: &mut egui::Ui,
+    enabled: &mut bool,
+    t: &mut Threshold,
+    attrs: &[(String, (f32, f32))],
+    hist: Option<session::ThresholdHistogram>,
+) {
+    enabled_row(
+        ui,
+        "Threshold",
+        enabled,
+        "Keeps only what has an attribute value inside the range; on surfaces the cut follows the values between vertices. Only the first active threshold of a dataset is applied.",
+    );
+    if attrs.is_empty() {
+        ui.label("This dataset has no attributes to filter by.");
+        return;
+    }
+    let names: Vec<String> = attrs.iter().map(|a| a.0.clone()).collect();
+    let before = t.attribute.clone();
+    ui.horizontal(|ui| {
+        attribute_picker(ui, "threshold attribute", &names, &mut t.attribute);
+        ui.label("attribute");
+    });
+    if t.attribute != before
+        && let Some((_, range)) = attrs.iter().find(|(n, _)| Some(n) == t.attribute.as_ref())
+    {
+        (t.lo, t.hi) = *range; // a range typed for one quantity means nothing for another
+    }
+    if let Some((_, (lo, hi))) = attrs.iter().find(|(n, _)| Some(n) == t.attribute.as_ref()) {
+        if let Some(h) = &hist {
+            let mut r = [t.lo, t.hi];
+            if hist::show(ui, "threshold-hist", &h.counts, h.axis, &mut r, h.log) {
+                // The left end of a log axis stands for the lowest value, also where that is zero or below.
+                if h.log && r[0] != t.lo && r[0] <= h.axis[0] {
+                    r[0] = *lo;
+                }
+                (t.lo, t.hi) = (r[0], r[1]);
+            }
+            if h.below > 0 {
+                ui.weak(format!("{} at or below zero, not in the histogram", h.below));
+            }
+        }
+        let log = hist.as_ref().filter(|h| h.log).map(|h| h.axis[0]);
+        ui.horizontal(|ui| {
+            for (value, prefix) in [(&mut t.lo, "from "), (&mut t.hi, "to ")] {
+                match log {
+                    // Steps in proportion to the value, written with the digits small values need.
+                    Some(smallest) => {
+                        let speed = (value.abs().max(smallest) * 0.02).max(f32::MIN_POSITIVE);
+                        ui.add(
+                            egui::DragValue::new(value)
+                                .speed(speed)
+                                .prefix(prefix)
+                                .update_while_editing(false)
+                                .max_decimals(45)
+                                .custom_formatter(|v, _| fmt_value(v as f32)),
+                        );
+                    }
+                    None => {
+                        committed_drag(ui, value, ((*hi - *lo) * 0.01).max(1e-6), prefix);
+                    }
+                }
+            }
+            if ui.small_button("Whole range").clicked() {
+                (t.lo, t.hi) = (*lo, *hi);
+            }
+        });
+        // Only where there is a histogram to stretch, and something above zero to put on it.
+        if hist.is_some() {
+            ui.add_enabled(*hi > 0.0, egui::Checkbox::new(&mut t.log, "Log scale"))
+                .on_hover_text("Spreads the histogram and its handles over the orders of magnitude. What passes the threshold does not change.")
+                .on_disabled_hover_text("Needs values above zero");
+        }
+        if t.lo > t.hi {
+            ui.weak("from is above to: nothing passes");
+        }
+    }
+}

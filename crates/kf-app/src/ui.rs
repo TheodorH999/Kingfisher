@@ -1,0 +1,16 @@
+//! What the application's panels, lists and overlays are made of.
+use super::*;
+
+mod display;
+mod icons;
+mod inspect;
+mod list;
+mod modifier_panels;
+mod viewport;
+mod widgets;
+pub(crate) use icons::*;
+pub(crate) use inspect::*;
+pub(crate) use list::*;
+pub(crate) use modifier_panels::*;
+pub(crate) use viewport::*;
+pub(crate) use widgets::*;

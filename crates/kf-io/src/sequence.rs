@@ -1,0 +1,146 @@
+//! Detecting numbered file sequences (`frame_0001.ply`, `frame_0002.ply`, ...).
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FrameFile {
+    /// The number parsed from the file name (0 for standalone files).
+    pub number: i64,
+    pub path: PathBuf,
+}
+
+#[derive(Clone, Debug)]
+pub struct Group {
+    pub name: String,
+    /// Sorted by number. A standalone file is a group of one.
+    pub frames: Vec<FrameFile>,
+}
+
+pub fn is_supported(p: &Path) -> bool {
+    matches!(p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(), Some("stl" | "ply" | "vtk" | "vtu" | "vtp"))
+}
+
+/// Replace directories by the supported files they contain.
+pub fn expand_dirs(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut out = vec![];
+    for p in paths {
+        if p.is_dir() {
+            let mut files: Vec<PathBuf> = std::fs::read_dir(&p)
+                .map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.is_file() && is_supported(p)).collect())
+                .unwrap_or_default();
+            files.sort();
+            out.extend(files);
+        } else {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// Split the stem into (prefix, trailing number).
+fn split_number(stem: &str) -> Option<(&str, i64)> {
+    let digits = stem.bytes().rev().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        return None;
+    }
+    let (prefix, num) = stem.split_at(stem.len() - digits);
+    Some((prefix, num.parse().ok()?))
+}
+
+type Key = (PathBuf, String, String); // (dir, prefix, extension)
+
+fn key_of(path: &Path) -> Option<(Key, i64)> {
+    let stem = path.file_stem()?.to_str()?;
+    let (prefix, n) = split_number(stem)?;
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    Some(((path.parent()?.to_path_buf(), prefix.to_string(), ext), n))
+}
+
+fn group_name(prefix: &str, fallback: &Path) -> String {
+    let p = prefix.trim_end_matches(['_', '-', '.', ' ']);
+    if p.is_empty() { fallback.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() } else { p.to_string() }
+}
+
+/// Group files into sequences; files without a trailing number stand alone.
+pub fn group(paths: &[PathBuf]) -> Vec<Group> {
+    let mut seqs: BTreeMap<Key, Vec<FrameFile>> = BTreeMap::new();
+    let mut singles = vec![];
+    for p in paths {
+        match key_of(p) {
+            Some((k, n)) => seqs.entry(k).or_default().push(FrameFile { number: n, path: p.clone() }),
+            None => singles.push(Group {
+                name: p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                frames: vec![FrameFile { number: 0, path: p.clone() }],
+            }),
+        }
+    }
+    let mut out: Vec<Group> = seqs
+        .into_iter()
+        .map(|((_, prefix, _), mut frames)| {
+            frames.sort_by(|a, b| a.number.cmp(&b.number).then_with(|| a.path.cmp(&b.path)));
+            frames.dedup_by(|a, b| a.path == b.path);
+            let name = if frames.len() == 1 {
+                frames[0].path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+            } else {
+                group_name(&prefix, &frames[0].path)
+            };
+            Group { name, frames }
+        })
+        .collect();
+    out.extend(singles);
+    out
+}
+
+/// For one numbered file, every file of the same sequence in its folder (itself included), sorted by number.
+pub fn sequence_of(path: &Path) -> Option<Group> {
+    let (key, _) = key_of(path)?;
+    let siblings: Vec<PathBuf> = std::fs::read_dir(&key.0)
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| is_supported(p) && key_of(p).is_some_and(|(k, _)| k == key))
+        .collect();
+    group(&siblings).into_iter().next()
+}
+
+/// For one numbered file, find its siblings in the same folder (>= 2 files in total).
+pub fn find_siblings(path: &Path) -> Option<Group> {
+    sequence_of(path).filter(|g| g.frames.len() >= 2)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splits_trailing_numbers() {
+        assert_eq!(split_number("frame_0042"), Some(("frame_", 42)));
+        assert_eq!(split_number("a1b2"), Some(("a1b", 2)));
+        assert_eq!(split_number("model"), None);
+    }
+
+    #[test]
+    fn a_sequence_is_found_again_with_the_files_that_came_later() {
+        let dir = std::env::temp_dir().join(format!("kf_seq_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in [1, 2] {
+            std::fs::write(dir.join(format!("f_{n}.ply")), "x").unwrap();
+        }
+        std::fs::write(dir.join("other_1.ply"), "x").unwrap();
+        assert_eq!(sequence_of(&dir.join("f_1.ply")).unwrap().frames.len(), 2);
+        std::fs::write(dir.join("f_3.ply"), "x").unwrap();
+        assert_eq!(sequence_of(&dir.join("f_1.ply")).unwrap().frames.iter().map(|f| f.number).collect::<Vec<_>>(), vec![1, 2, 3]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn groups_and_sorts_numerically() {
+        let p = |s: &str| PathBuf::from(s);
+        let g = group(&[p("/d/f_10.ply"), p("/d/f_2.ply"), p("/d/f_1.ply"), p("/d/other.stl"), p("/d/g_1.ply"), p("/e/f_3.ply")]);
+        assert_eq!(g.len(), 4);
+        let f = g.iter().find(|g| g.frames.len() == 3).unwrap();
+        assert_eq!(f.name, "f");
+        assert_eq!(f.frames.iter().map(|x| x.number).collect::<Vec<_>>(), vec![1, 2, 10]);
+        assert!(g.iter().any(|g| g.name == "other.stl" && g.frames.len() == 1));
+        assert!(g.iter().any(|g| g.name == "g_1.ply"));
+    }
+}

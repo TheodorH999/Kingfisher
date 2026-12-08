@@ -1,0 +1,201 @@
+//! Volume rendering.
+use super::*;
+use kf_render::{Camera, Representation};
+
+const N: usize = 12;
+
+/// A box of N³ hexahedra from 0 to 1 whose point value `blob` is high in the middle and 0 on the surface,
+/// with the number of the layer as cell data.
+fn blob_file(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("kf-volume-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = N + 1;
+    let mut out = format!("# vtk DataFile Version 3.0\nblob\nASCII\nDATASET UNSTRUCTURED_GRID\nPOINTS {} float\n", p * p * p);
+    let mut values = String::new();
+    for k in 0..p {
+        for j in 0..p {
+            for i in 0..p {
+                let at = |n: usize| n as f32 / N as f32;
+                out += &format!("{} {} {}\n", at(i), at(j), at(k));
+                let bump = |n: usize| (std::f32::consts::PI * at(n)).sin().max(0.0);
+                values += &format!("{}\n", 1000.0 * bump(i) * bump(j) * bump(k));
+            }
+        }
+    }
+    out += &format!("CELLS {} {}\n", N * N * N, N * N * N * 9);
+    let id = |i: usize, j: usize, k: usize| i + p * (j + p * k);
+    let mut layers = String::new();
+    for k in 0..N {
+        for j in 0..N {
+            for i in 0..N {
+                out += &format!(
+                    "8 {} {} {} {} {} {} {} {}\n",
+                    id(i, j, k),
+                    id(i + 1, j, k),
+                    id(i + 1, j + 1, k),
+                    id(i, j + 1, k),
+                    id(i, j, k + 1),
+                    id(i + 1, j, k + 1),
+                    id(i + 1, j + 1, k + 1),
+                    id(i, j + 1, k + 1)
+                );
+                layers += &format!("{k}\n");
+            }
+        }
+    }
+    out += &format!("CELL_TYPES {}\n{}", N * N * N, "12\n".repeat(N * N * N));
+    out += &format!("POINT_DATA {}\nSCALARS blob float 1\nLOOKUP_TABLE default\n{values}", p * p * p);
+    out += &format!("CELL_DATA {}\nSCALARS layer float 1\nLOOKUP_TABLE default\n{layers}", N * N * N);
+    let path = dir.join("blob.vtk");
+    std::fs::write(&path, out).unwrap();
+    path
+}
+
+#[test]
+fn a_volume_mesh_can_be_rendered_as_a_volume() {
+    let Some((dev, q)) = gpu() else { return };
+    let path = blob_file("render");
+    let ctx = egui::Context::default();
+    let mut s = Session::new(&dev, &q);
+    s.open(&ctx, vec![path.clone()]);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].object.is_some());
+    let (ds, obj) = (s.datasets[0].id, s.datasets[0].object.unwrap());
+    s.datasets[0].color_by = ColorBy::Attribute("blob".into());
+    let update = |s: &mut Session| {
+        for _ in 0..3 {
+            s.update(&ctx, &dev, &q, 0.0)
+        }
+    };
+    update(&mut s);
+    assert!(s.datasets[0].has_cells() && !s.renderer.has_volume(obj));
+    // The surface holds zeros only.
+    assert!(s.renderer.object(obj).unwrap().style.scalar_range[1] < 1.0);
+
+    s.renderer.object_mut(obj).unwrap().style.representation = Representation::Volume;
+    s.renderer.object_mut(obj).unwrap().style.volume_resolution = 64;
+    update(&mut s);
+    assert!(s.renderer.has_volume(obj) && s.renderer.object(obj).unwrap().as_volume);
+    assert_eq!(s.datasets[0].volume_note(), Some(Ok([64, 64, 64])));
+    let range = s.renderer.object(obj).unwrap().style.scalar_range;
+    assert!(range[1] > 950.0 && range[0] < 50.0, "the range is that of the inside: {range:?}");
+
+    // The middle of the picture is fog of the high values, the corners are background.
+    s.renderer.overlays = false;
+    s.renderer.background = [[0.0; 3]; 2];
+    let mut camera = Camera::default();
+    camera.fit(&s.renderer.scene_bounds());
+    const SIZE: usize = 200;
+    let shot = |s: &Session, name: &str| {
+        let rgba = s.renderer.render_to_rgba(&dev, &q, &camera, [SIZE as u32; 2], false);
+        if let Some(out) = std::env::var_os("KF_PICTURES") {
+            crate::capture::write_png(&PathBuf::from(out).join(format!("{name}.png")), [SIZE as u32; 2], &rgba).unwrap();
+        }
+        rgba
+    };
+    let at = |rgba: &[u8], x: usize, y: usize| {
+        let i = 4 * (y * SIZE + x);
+        [rgba[i], rgba[i + 1], rgba[i + 2]]
+    };
+    let light = |c: [u8; 3]| c.iter().map(|&v| v as u32).sum::<u32>();
+    let fog = shot(&s, "volume");
+    assert!(light(at(&fog, SIZE / 2, SIZE / 2)) > 150, "{:?}", at(&fog, SIZE / 2, SIZE / 2));
+    assert_eq!(at(&fog, 2, 2), [0; 3]);
+    // Turbo: red for high values in the middle.
+    let mid = at(&fog, SIZE / 2, SIZE / 2);
+    assert!(mid[0] > mid[2], "{mid:?}");
+
+    // Thinner fog is darker over black; nothing shows if only the very top of the range would.
+    s.renderer.object_mut(obj).unwrap().style.volume_density = 0.1;
+    assert!(light(at(&shot(&s, "thin"), SIZE / 2, SIZE / 2)) < light(mid));
+    s.renderer.object_mut(obj).unwrap().style.volume_density = 1.0;
+
+    // A solid wall facing the camera hides what is behind it: all the fog, half of it or none.
+    let toward = (camera.eye() - camera.target).normalize();
+    let (right, up) = (toward.any_orthonormal_vector(), toward.cross(toward.any_orthonormal_vector()));
+    let wall = |s: &mut Session, offset: f32| {
+        let c = camera.target + toward * offset;
+        let positions: Vec<Vec3> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].iter().map(|&(a, b)| c + right * a + up * b).collect();
+        let mesh = kf_core::TriMesh { normals: vec![toward; 4], positions, indices: vec![0, 1, 2, 0, 2, 3], ..Default::default() };
+        let id = s.renderer.add(&dev, &Geometry::Mesh(mesh));
+        let with = at(&s.renderer.render_to_rgba(&dev, &q, &camera, [SIZE as u32; 2], false), SIZE / 2, SIZE / 2);
+        s.renderer.object_mut(obj).unwrap().style.visible = false;
+        let alone = at(&s.renderer.render_to_rgba(&dev, &q, &camera, [SIZE as u32; 2], false), SIZE / 2, SIZE / 2);
+        s.renderer.object_mut(obj).unwrap().style.visible = true;
+        s.renderer.remove(id);
+        let difference: u32 = (0..3).map(|i| with[i].abs_diff(alone[i]) as u32).sum();
+        difference
+    };
+    let (in_front, middle, behind) = (wall(&mut s, 1.5), wall(&mut s, 0.0), wall(&mut s, -1.5));
+    assert_eq!(in_front, 0);
+    assert!(middle > 20 && behind > middle, "{middle} {behind}");
+
+    // A transparent picture keeps the fog and nothing else.
+    let clear = s.renderer.render_to_rgba(&dev, &q, &camera, [SIZE as u32; 2], true);
+    assert_eq!(clear[3], 0);
+    assert!(clear[4 * (SIZE / 2 * SIZE + SIZE / 2) + 3] > 100);
+
+    // A clip plane cuts the fog: keeping x <= 0.1 leaves little of it.
+    let clip = s.add_modifier(ds, None, NewModifier::ClipPlane).unwrap();
+    let set = |s: &mut Session, id: u64, origin: Vec3, normal: Vec3| {
+        let m = s.modifiers_of_mut(ds.into()).unwrap().iter_mut().find(|m| m.id == id).unwrap();
+        let ModifierKind::ClipPlane(c) = &mut m.kind else { panic!() };
+        (c.origin, c.normal, c.invert) = (origin, normal, false);
+    };
+    set(&mut s, clip, Vec3::new(0.08, 0.0, 0.0), Vec3::NEG_X);
+    update(&mut s);
+    assert!(s.renderer.has_volume(obj));
+    let clipped = shot(&s, "clipped");
+    let total = |rgba: &[u8]| rgba.as_chunks::<4>().0.iter().map(|c| light([c[0], c[1], c[2]]) as u64).sum::<u64>();
+    assert!(total(&clipped) < total(&fog) / 4);
+    s.remove_modifier(ds, clip);
+    update(&mut s);
+
+    // A threshold leaves cells out of the grid.
+    let threshold = s.add_modifier(ds, None, NewModifier::Threshold).unwrap();
+    let m = s.modifiers_of_mut(ds.into()).unwrap().iter_mut().find(|m| m.id == threshold).unwrap();
+    m.kind = ModifierKind::Threshold(Threshold { attribute: Some("layer".into()), lo: 0.0, hi: 2.0, log: false });
+    update(&mut s);
+    let cut = s.renderer.object(obj).unwrap().style.scalar_range;
+    assert!(cut[1] < 800.0, "only the lower layers are left: {cut:?}");
+    shot(&s, "threshold");
+    s.remove_modifier(ds, threshold);
+
+    // Calculated values are worked out inside the cells, also from cell data.
+    add_calculator(&mut s, ds, "twice", "2 * blob");
+    add_calculator(&mut s, ds, "up", "layer + 1");
+    add_calculator(&mut s, ds, "both", "layer * 0 + blob");
+    for (name, top) in [("twice", 2000.0), ("up", N as f32), ("both", 1000.0)] {
+        update(&mut s);
+        s.datasets[0].color_by = ColorBy::Attribute(name.into());
+        update(&mut s);
+        assert!(s.renderer.has_volume(obj), "{name}: {:?}", s.datasets[0].volume_note());
+        let r = s.renderer.object(obj).unwrap().style.scalar_range;
+        assert!((r[1] - top).abs() < 0.05 * top, "{name}: {r:?}");
+    }
+
+    // The settings are part of what a session saves.
+    let style = &mut s.renderer.object_mut(obj).unwrap().style;
+    (style.volume_density, style.volume_from, style.volume_to) = (3.0, 0.25, 0.75);
+    let saved = crate::persist::SavedStyle::of(style, &[]);
+    let mut other = style.clone();
+    (other.representation, other.volume_density, other.volume_from, other.volume_to, other.volume_resolution) = (Representation::Surface, 1.0, 0.0, 1.0, 256);
+    saved.apply(&mut other, &[]);
+    assert_eq!(
+        (other.representation, other.volume_density, other.volume_from, other.volume_to, other.volume_resolution),
+        (Representation::Volume, 3.0, 0.25, 0.75, 64)
+    );
+
+    // A slice takes the volume's place, and the surface comes back when asked for.
+    s.datasets[0].color_by = ColorBy::Attribute("blob".into());
+    let slice = s.add_modifier(ds, None, NewModifier::Slice).unwrap();
+    update(&mut s);
+    assert!(!s.renderer.has_volume(obj));
+    s.remove_modifier(ds, slice);
+    update(&mut s);
+    assert!(s.renderer.has_volume(obj));
+    s.renderer.object_mut(obj).unwrap().style.representation = Representation::Surface;
+    update(&mut s);
+    assert!(!s.renderer.has_volume(obj) && !s.renderer.object(obj).unwrap().as_volume);
+    assert!(s.renderer.object(obj).unwrap().style.scalar_range[1] < 1.0);
+    std::fs::remove_dir_all(path.parent().unwrap()).ok();
+}

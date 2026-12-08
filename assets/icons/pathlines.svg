@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#4fd1b5" stroke-linejoin="round" stroke-linecap="round">
+  <polyline points="2.75,9.02 3.38,8.71 4.03,8.44 4.68,8.20 5.35,7.98 6.02,7.80 6.70,7.65 7.38,7.52 7.38,7.52" stroke-width="1.4" stroke-opacity="0.21" stroke-linecap="butt"/>
+  <polyline points="7.38,7.52 8.06,7.44 8.74,7.38 9.42,7.35 10.10,7.36 10.77,7.39 11.43,7.46 12.09,7.56 12.25,7.58" stroke-width="1.4" stroke-opacity="0.27" stroke-linecap="butt"/>
+  <polyline points="12.25,7.58 12.89,7.72 13.51,7.88 14.12,8.07 14.71,8.29 15.29,8.53 15.84,8.79 16.38,9.08 16.38,9.08" stroke-width="1.4" stroke-opacity="0.33" stroke-linecap="butt"/>
+  <polyline points="16.38,9.08 16.89,9.40 17.38,9.73 17.84,10.08 18.27,10.45 18.68,10.83 19.06,11.23 19.41,11.64 19.50,11.75" stroke-width="1.4" stroke-opacity="0.39" stroke-linecap="butt"/>
+  <polyline points="19.50,11.75 19.81,12.18 20.10,12.61 20.35,13.05 20.57,13.50 20.76,13.94 20.92,14.39 21.05,14.84 21.05,14.84" stroke-width="1.4" stroke-opacity="0.45" stroke-linecap="butt"/>
+  <polyline points="21.05,14.84 21.15,15.29 21.21,15.73 21.24,16.17 21.25,16.60 21.22,17.01 21.17,17.42 21.08,17.81 21.06,17.91" stroke-width="1.4" stroke-opacity="0.51" stroke-linecap="butt"/>
+  <polyline points="21.06,17.91 20.94,18.28 20.79,18.64 20.62,18.97 20.43,19.29 20.21,19.59 19.97,19.86 19.71,20.11 19.71,20.11" stroke-width="1.4" stroke-opacity="0.57" stroke-linecap="butt"/>
+  <polyline points="19.71,20.11 19.43,20.33 19.14,20.53 18.82,20.70 18.50,20.84 18.16,20.95 17.81,21.03 17.46,21.08 17.37,21.09" stroke-width="1.4" stroke-opacity="0.64" stroke-linecap="butt"/>
+  <polyline points="17.37,21.09 17.00,21.10 16.63,21.08 16.26,21.03 15.89,20.95 15.52,20.84 15.15,20.69 14.79,20.52 14.79,20.52" stroke-width="1.4" stroke-opacity="0.70" stroke-linecap="butt"/>
+  <polyline points="14.79,20.52 14.43,20.31 14.08,20.07 13.75,19.81 13.42,19.51 13.11,19.19 12.81,18.84 12.54,18.46 12.47,18.36" stroke-width="1.4" stroke-opacity="0.76" stroke-linecap="butt"/>
+  <polyline points="12.47,18.36 12.21,17.95 11.98,17.52 11.77,17.06 11.58,16.58 11.41,16.09 11.28,15.57 11.16,15.04 11.16,15.04" stroke-width="1.4" stroke-opacity="0.82" stroke-linecap="butt"/>
+  <polyline points="11.16,15.04 11.08,14.49 11.02,13.93 11.00,13.36 11.00,12.77 11.03,12.18 11.10,11.59 11.19,10.98 11.22,10.83" stroke-width="1.4" stroke-opacity="0.88" stroke-linecap="butt"/>
+  <polyline points="11.22,10.83 11.36,10.23 11.53,9.62 11.72,9.02 11.95,8.42 12.22,7.82 12.51,7.24 12.83,6.66 12.83,6.66" stroke-width="1.4" stroke-opacity="0.94" stroke-linecap="butt"/>
+  <polyline points="12.83,6.66 13.18,6.09 13.56,5.54 13.97,5.00 14.41,4.47 14.87,3.97 15.36,3.48 15.87,3.01 16.00,2.90" stroke-width="1.4" stroke-opacity="1.00" stroke-linecap="butt"/>
+  <circle cx="2.75" cy="9.02" r="1.15" fill="#4fd1b5" fill-opacity="0.30" stroke="none"/>
+  <circle cx="13.20" cy="7.79" r="1.23" fill="#4fd1b5" fill-opacity="0.42" stroke="none"/>
+  <circle cx="20.92" cy="14.39" r="1.3099999999999998" fill="#4fd1b5" fill-opacity="0.54" stroke="none"/>
+  <circle cx="15.52" cy="20.84" r="1.39" fill="#4fd1b5" fill-opacity="0.66" stroke="none"/>
+  <circle cx="11.05" cy="12.03" r="1.47" fill="#4fd1b5" fill-opacity="0.78" stroke="none"/>
+  <circle cx="16.00" cy="2.90" r="2.3" fill="#4fd1b5" fill-opacity="1.00" stroke="none"/>
+</svg>

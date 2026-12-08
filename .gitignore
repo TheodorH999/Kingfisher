@@ -1,0 +1,10 @@
+# Build output
+/target
+
+# Test data and sample sequences
+/example_data
+
+# Rendered videos and exported tables
+/*.mp4
+/*.csv
+

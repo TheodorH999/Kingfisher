@@ -1,0 +1,197 @@
+//! Groups of datasets, and rulers and protractors.
+use super::*;
+
+/// A named collection of datasets that can be hidden or removed together (like a Blender collection).
+pub struct Group {
+    pub id: u64,
+    pub name: String,
+    pub visible: bool,
+    /// The group this one is inside; `None` at the top level.
+    pub parent: Option<u64>,
+    /// Whether the member list is folded away in the UI.
+    pub collapsed: bool,
+    /// Modifiers applied to every dataset in the group (and in the groups inside it).
+    pub modifiers: Vec<Modifier>,
+}
+
+pub(in crate::session) fn group_shown(groups: &[Group], group: u64) -> bool {
+    let mut cur = Some(group);
+    for _ in 0..=groups.len() {
+        let Some(g) = cur.and_then(|c| groups.iter().find(|g| g.id == c)) else { return true };
+        if !g.visible {
+            return false;
+        }
+        cur = g.parent;
+    }
+    true
+}
+
+/// A ruler in the viewport: a line between two points that can be dragged, with its length. With a corner it is
+/// a protractor: two arms from the corner to `a` and `b`, with the angle between them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ruler {
+    pub id: u64,
+    pub name: String,
+    pub a: Vec3,
+    pub b: Vec3,
+    pub corner: Option<Vec3>,
+    pub visible: bool,
+}
+
+impl Ruler {
+    /// The distance between the end points (the L2 norm of the difference).
+    pub fn length(&self) -> f32 {
+        (self.b - self.a).length()
+    }
+
+    /// What it is, for lists and headings.
+    pub fn kind(&self) -> &'static str {
+        if self.corner.is_some() { "Protractor" } else { "Ruler" }
+    }
+
+    /// The angle of a protractor in degrees, 0 to 180. `None` for a ruler, or while an arm has no length.
+    pub fn angle(&self) -> Option<f32> {
+        let c = self.corner?;
+        let (u, v) = ((self.a - c).try_normalize()?, (self.b - c).try_normalize()?);
+        // (Exact also near 0 and 180 degrees, unlike the arc cosine.)
+        Some(u.cross(v).length().atan2(u.dot(v)).to_degrees())
+    }
+}
+
+impl Session {
+    /// Put a ruler between two points; returns its id.
+    pub fn add_ruler(&mut self, a: Vec3, b: Vec3) -> u64 {
+        self.add_measure(None, a, b)
+    }
+
+    /// Put a protractor with its corner and the ends of its arms there; returns its id.
+    pub fn add_protractor(&mut self, corner: Vec3, a: Vec3, b: Vec3) -> u64 {
+        self.add_measure(Some(corner), a, b)
+    }
+
+    pub(in crate::session) fn add_measure(&mut self, corner: Option<Vec3>, a: Vec3, b: Vec3) -> u64 {
+        let id = self.next_ruler;
+        self.next_ruler += 1;
+        let mut r = Ruler { id, name: String::new(), a, b, corner, visible: true };
+        r.name = format!("{} {id}", r.kind());
+        self.status = format!("Added {}", r.name);
+        self.rulers.push(r);
+        id
+    }
+
+    pub fn remove_ruler(&mut self, id: u64) {
+        if let Some(r) = self.rulers.iter().find(|r| r.id == id) {
+            self.status = format!("Removed {}", r.name);
+        }
+        self.rulers.retain(|r| r.id != id);
+    }
+
+    /// Create an empty group and return its id.
+    pub fn new_group(&mut self) -> u64 {
+        let id = self.next_group;
+        self.next_group += 1;
+        self.groups.push(Group { id, name: format!("Group {id}"), visible: true, parent: None, collapsed: false, modifiers: vec![] });
+        self.status = format!("Added Group {id}");
+        id
+    }
+
+    /// Put a dataset into a group (`None` = no group). Unknown ids are ignored.
+    pub fn assign_group(&mut self, ds: u64, group: Option<u64>) {
+        if let Some(g) = group
+            && !self.groups.iter().any(|x| x.id == g)
+        {
+            return;
+        }
+        let group_name = group.and_then(|g| self.groups.iter().find(|x| x.id == g)).map(|g| g.name.clone());
+        if let Some(d) = self.datasets.iter_mut().find(|d| d.id == ds) {
+            d.group = group;
+            let name = if d.name.trim().is_empty() { &d.default_name } else { &d.name };
+            self.status = match group_name {
+                Some(g) => format!("Moved {name} into {g}"),
+                None => format!("Took {name} out of its group"),
+            };
+        }
+    }
+
+    /// Put a dataset right before or after another one in the list, in the same group as that one.
+    pub fn move_dataset(&mut self, ds: u64, next_to: u64, after: bool) {
+        if ds == next_to {
+            return;
+        }
+        let (Some(from), Some(group)) = (self.datasets.iter().position(|d| d.id == ds), self.datasets.iter().find(|d| d.id == next_to).map(|d| d.group)) else {
+            return;
+        };
+        let mut d = self.datasets.remove(from);
+        d.group = group;
+        let at = self.datasets.iter().position(|x| x.id == next_to).map_or(self.datasets.len(), |i| i + usize::from(after));
+        self.datasets.insert(at, d);
+        self.status = format!(
+            "Moved {} {} {}",
+            self.owner_name(ModOwner::Dataset(ds)),
+            if after { "below" } else { "above" },
+            self.owner_name(ModOwner::Dataset(next_to))
+        );
+    }
+
+    /// The groups inside `group`, at any depth (not including itself).
+    pub fn group_descendants(&self, group: u64) -> Vec<u64> {
+        let mut out = vec![];
+        let mut todo = vec![group];
+        while let Some(g) = todo.pop() {
+            for c in self.groups.iter().filter(|c| c.parent == Some(g)) {
+                if !out.contains(&c.id) {
+                    out.push(c.id);
+                    todo.push(c.id);
+                }
+            }
+        }
+        out
+    }
+
+    /// Put a group inside another (`None` = top level). Ignored for unknown ids and when it would
+    /// make a group contain itself.
+    pub fn set_group_parent(&mut self, group: u64, parent: Option<u64>) {
+        if let Some(p) = parent
+            && (p == group || !self.groups.iter().any(|g| g.id == p) || self.group_descendants(group).contains(&p))
+        {
+            return;
+        }
+        if let Some(g) = self.groups.iter_mut().find(|g| g.id == group) {
+            g.parent = parent;
+        }
+    }
+
+    /// Delete a group. What is in it (datasets and groups) moves up to the group around it, unless
+    /// `with_datasets`: then everything inside goes too.
+    pub fn delete_group(&mut self, group: u64, with_datasets: bool) {
+        let Some(parent) = self.groups.iter().find(|g| g.id == group).map(|g| g.parent) else { return };
+        let name = self.owner_name(ModOwner::Group(group));
+        let mut doomed = if with_datasets { self.group_descendants(group) } else { vec![] };
+        doomed.push(group);
+        let members: Vec<u64> = self.datasets.iter().filter(|d| d.group.is_some_and(|g| doomed.contains(&g))).map(|d| d.id).collect();
+        for id in members {
+            if with_datasets {
+                self.remove(id);
+            } else {
+                self.assign_group(id, parent);
+            }
+        }
+        for g in self.groups.iter_mut().filter(|g| g.parent == Some(group)) {
+            g.parent = parent;
+        }
+        self.groups.retain(|g| !doomed.contains(&g.id));
+        self.status = if with_datasets { format!("Removed {name} and everything in it") } else { format!("Removed {name}, its datasets stay") };
+    }
+
+    /// Union of the bounds of a group's datasets, including those in groups inside it (for framing it).
+    pub fn group_bounds(&self, group: u64) -> Bounds {
+        let mut all = self.group_descendants(group);
+        all.push(group);
+        self.datasets
+            .iter()
+            .filter(|d| d.group.is_some_and(|g| all.contains(&g)))
+            .filter_map(|d| self.renderer.object(d.object?))
+            .map(|o| o.display_bounds())
+            .fold(Bounds::EMPTY, |a, b| a.union(&b))
+    }
+}

@@ -1,0 +1,223 @@
+//! Opening data, saving and restoring sessions, undo and redo.
+use super::*;
+
+impl App {
+    /// Take back the last edit.
+    pub(crate) fn undo(&mut self) {
+        let cur = self.session.edit_state();
+        if let Some(target) = self.history.undo(cur.clone()) {
+            let what = self.session.describe_step(&target, &cur);
+            self.apply_history_step(&target, format!("Undone: {what}"));
+        }
+    }
+
+    /// Redo what was taken back.
+    pub(crate) fn redo(&mut self) {
+        let cur = self.session.edit_state();
+        if let Some(target) = self.history.redo(cur.clone()) {
+            let what = self.session.describe_step(&cur, &target);
+            self.apply_history_step(&target, format!("Redone: {what}"));
+        }
+    }
+
+    /// Go straight to the state at `index` of the history's list.
+    pub(crate) fn go_to_step(&mut self, index: usize) {
+        let cur = self.session.edit_state();
+        if let Some(target) = self.history.go_to(cur, index) {
+            let name = self.step_names().get(index).cloned().unwrap_or_default();
+            self.apply_history_step(&target, format!("Went to: {name}"));
+        }
+    }
+
+    /// A name for every state of the history: the edit that led to it.
+    pub(crate) fn step_names(&self) -> Vec<String> {
+        let (states, _) = self.history.states();
+        std::iter::once("Start".to_string()).chain(states.windows(2).map(|w| self.session.describe_step(w[0], w[1]))).collect()
+    }
+
+    pub(crate) fn apply_history_step(&mut self, target: &session::EditState, status: String) {
+        self.session.apply_edit_state(target);
+        // What was put back is the new baseline, not an edit of its own.
+        self.history.rebase(self.session.edit_state());
+        // A selected modifier or group may not exist in that state.
+        if let Some((owner, m)) = self.selected_mod
+            && !self.session.modifiers_of(owner).is_some_and(|ms| ms.iter().any(|x| x.id == m))
+        {
+            self.selected_mod = None;
+        }
+        if self.session.selected_group.is_some_and(|g| !self.session.groups.iter().any(|x| x.id == g)) {
+            self.session.selected_group = None;
+        }
+        self.session.status = status;
+    }
+
+    /// Open files or folders and remember them in the recent list.
+    pub(crate) fn open_paths(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
+        recent::push(&mut self.recent, &paths);
+        if let Some(p) = recent::path() {
+            recent::save(&p, &self.recent).ok();
+        }
+        // What was just opened is what one wants to look at and set up next.
+        if let Some(id) = self.session.open(ctx, paths) {
+            self.session.selected_group = None;
+            self.selected_ruler = None;
+            self.selected = Some(id);
+            self.selected_mod = None;
+        }
+    }
+
+    /// "Open recent" menu: the files and folders opened before.
+    pub(crate) fn recent_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let mut open = None;
+        let mut clear = false;
+        ui.add_enabled_ui(!self.recent.is_empty(), |ui| {
+            ui.menu_button("Open recent", |ui| {
+                for p in &self.recent {
+                    let exists = p.exists();
+                    if ui
+                        .add_enabled(exists, egui::Button::new(recent::label(p)))
+                        .on_hover_text(p.display().to_string())
+                        .on_disabled_hover_text("Not found")
+                        .clicked()
+                    {
+                        open = Some(p.clone());
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                if ui.button("Clear list").clicked() {
+                    clear = true;
+                    ui.close();
+                }
+            });
+        });
+        if clear {
+            self.recent.clear();
+            if let Some(p) = recent::path() {
+                recent::save(&p, &self.recent).ok();
+            }
+        }
+        if let Some(p) = open {
+            self.open_paths(ctx, vec![p]);
+        }
+    }
+
+    /// The whole state worth keeping: what the session holds plus the camera and viewport switches.
+    pub(crate) fn snapshot(&self) -> persist::SavedSession {
+        let mut s = self.session.capture();
+        s.camera = Some(persist::camera_to_saved(&self.camera));
+        s.ortho = self.camera.ortho;
+        s.show_axes = self.show_axes;
+        s.overlay = Some(self.shot.text.clone());
+        if let Some(v) = &mut s.view {
+            v.stats = self.show_stats;
+            v.ruler = self.show_ruler;
+            v.outline = self.show_outline;
+            v.colorbar = [self.colorbar_at.x, self.colorbar_at.y];
+            v.colorbar_size = Some([self.colorbar_size.x, self.colorbar_size.y]);
+        }
+        s
+    }
+
+    /// Write the session file if something changed since the last write. Nothing is written while
+    /// nothing is open, so starting the app and quitting never wipes the last real session.
+    pub(crate) fn save_session(&mut self) {
+        self.last_save = std::time::Instant::now();
+        let Some(path) = persist::session_path() else { return };
+        let snap = self.snapshot();
+        if snap.datasets.is_empty() || self.last_saved.as_ref() == Some(&snap) {
+            return;
+        }
+        match persist::save(&path, &snap) {
+            Ok(()) => self.last_saved = Some(snap),
+            Err(e) => self.session.status = format!("Could not save the session: {e}"),
+        }
+    }
+
+    /// Reopen what the last session had open, looking the same.
+    pub(crate) fn restore_session(&mut self, ctx: &egui::Context) {
+        let Some(path) = persist::session_path() else { return };
+        self.restore_from(ctx, &path);
+    }
+
+    /// Replace what is open by the session stored in `path`.
+    pub(crate) fn restore_from(&mut self, ctx: &egui::Context, path: &std::path::Path) {
+        match persist::load(path) {
+            Ok(saved) => {
+                self.session.restore(ctx, &saved);
+                self.restore_camera =
+                    saved.camera.and_then(persist::camera_from_saved).filter(|_| !self.session.datasets.is_empty()).map(|c| Camera { ortho: saved.ortho, ..c });
+                self.show_axes = saved.show_axes;
+                self.shot.text = saved.overlay.clone().unwrap_or_default();
+                self.show_stats = saved.view.as_ref().is_some_and(|v| v.stats);
+                self.show_ruler = saved.view.as_ref().is_none_or(|v| v.ruler);
+                self.show_outline = saved.view.as_ref().is_none_or(|v| v.outline);
+                self.colorbar_at = saved
+                    .view
+                    .as_ref()
+                    .map_or(egui::vec2(0.5, 1.0), |v| egui::vec2(v.colorbar[0], v.colorbar[1]).clamp(egui::Vec2::ZERO, egui::Vec2::splat(1.0)));
+                self.colorbar_size = saved.view.as_ref().and_then(|v| v.colorbar_size).map_or(COLORBAR_SIZE, |v| colorbar_size_limit(egui::vec2(v[0], v[1])));
+                self.anim = None;
+                self.turn = None;
+                self.selected = self.session.datasets.last().map(|d| d.id);
+                self.selected_mod = None;
+                // The restored state is what is on disk now.
+                self.last_saved = None;
+            }
+            Err(e) => self.session.status = format!("Could not restore the session: {e}"),
+        }
+    }
+
+    /// Write the session to a file of the user's choosing (asking where, unless `again` and one is known).
+    pub(crate) fn save_session_as(&mut self, again: bool) {
+        let path = match (&self.session_file, again) {
+            (Some(p), true) => Some(p.clone()),
+            _ => rfd::FileDialog::new().add_filter("Kingfisher session", &["json"]).set_file_name("session.json").save_file(),
+        };
+        let Some(path) = path else { return };
+        match persist::save(&path, &self.snapshot()) {
+            Ok(()) => {
+                self.session.status = format!("Saved the session to {}", path.display());
+                self.session_file = Some(path);
+            }
+            Err(e) => self.session.status = format!("Could not save the session: {e}"),
+        }
+    }
+
+    /// Pick a saved session file and open it.
+    pub(crate) fn open_session_file(&mut self, ctx: &egui::Context) {
+        if let Some(path) = rfd::FileDialog::new().add_filter("Kingfisher session", &["json"]).pick_file() {
+            self.restore_from(ctx, &path);
+            self.session_file = Some(path);
+        }
+    }
+
+    /// The Session menu: save and open sessions by name, or go back to the last automatic one.
+    pub(crate) fn session_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        ui.menu_button("Session", |ui| {
+            if ui.button("Save session").on_hover_text("Cmd/Ctrl+S saves again to the same file").clicked() {
+                self.save_session_as(true);
+                ui.close();
+            }
+            if ui.button("Save session as").clicked() {
+                self.save_session_as(false);
+                ui.close();
+            }
+            if ui.button("Open session").on_hover_text("Replaces what is open (you can also drop a session file on the window)").clicked() {
+                self.open_session_file(ctx);
+                ui.close();
+            }
+            ui.separator();
+            let saved = persist::session_path().filter(|p| p.exists());
+            let restore = ui.add_enabled(saved.is_some(), egui::Button::new("Restore last session"));
+            if restore
+                .on_hover_text("Reopen what was open when the app last saved by itself (every 30 s and on quit)")
+                .on_disabled_hover_text("No saved session yet")
+                .clicked()
+            {
+                self.restore_session(ctx);
+                ui.close();
+            }
+        });
+    }
+}

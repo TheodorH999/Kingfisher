@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#8cc4ff" stroke-linejoin="round" stroke-linecap="round">
+  <!-- hidden back edge -->
+  <line x1="3" y1="17.5" x2="21" y2="16" stroke-width="0.8" stroke-opacity="0.45" stroke-dasharray="1.6 1.4"/>
+  <!-- visible faces: left lighter, right darker -->
+  <polygon points="12,3 3,17.5 11,21.5" fill="#8cc4ff" fill-opacity="0.32" stroke-width="1.4"/>
+  <polygon points="12,3 11,21.5 21,16" fill="#8cc4ff" fill-opacity="0.12" stroke-width="1.4"/>
+  <!-- midpoint subdivision of each visible face -->
+  <g stroke-width="0.9" stroke-opacity="0.85">
+    <polyline points="7.5,10.25 11.5,12.25 7,19.5 7.5,10.25"/>
+    <polyline points="11.5,12.25 16.5,9.5 16,18.75 11.5,12.25"/>
+  </g>
+</svg>

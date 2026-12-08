@@ -1,0 +1,554 @@
+//! The settings of every modifier, which of them fit which data, and the tree they form.
+use super::*;
+
+/// The names under which the coordinates of the vertices can be filtered by.
+pub const COORDINATES: [&str; 3] = ["x", "y", "z"];
+
+/// A plane that cuts away everything on one side of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClipPlane {
+    /// A point on the plane.
+    pub origin: Vec3,
+    /// Direction of the side that is kept (need not be unit length; it is normalized when used).
+    pub normal: Vec3,
+    /// Keep the opposite side instead.
+    pub invert: bool,
+    /// Draw the plane in the viewport while it is selected.
+    pub show_widget: bool,
+    /// For volume meshes: keep every cell the plane touches whole, instead of cutting through it.
+    pub crinkle: bool,
+    /// What the clip cuts with: the plane, or a box (then `origin`, `normal` and `invert` are not used).
+    pub shape: ClipShape,
+}
+
+/// The shape of a clip.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ClipShape {
+    Plane,
+    /// Keeps what lies inside an axis-aligned box (in the world, after a transform).
+    Box {
+        center: Vec3,
+        size: Vec3,
+    },
+    /// Keeps what lies inside a closed surface, another dataset (`invert` keeps what is outside). The dataset is
+    /// named by its id, or by its first file until a restored session has opened it.
+    Mesh {
+        dataset: Option<u64>,
+        file: Option<std::path::PathBuf>,
+    },
+}
+
+impl ClipPlane {
+    /// A plane through `origin` that keeps the side `normal` points to.
+    pub fn plane(origin: Vec3, normal: Vec3) -> Self {
+        Self { origin, normal, invert: false, show_widget: true, crinkle: false, shape: ClipShape::Plane }
+    }
+
+    /// The half-spaces that are kept together: one for a plane, six for a box.
+    pub fn equations(&self) -> Vec<[f32; 4]> {
+        match &self.shape {
+            ClipShape::Plane => kf_render::clip_plane_equation(self.origin, self.normal, self.invert).into_iter().collect(),
+            ClipShape::Mesh { .. } => vec![],
+            ClipShape::Box { center, size } => {
+                let half = size.abs() * 0.5;
+                [Vec3::X, Vec3::Y, Vec3::Z]
+                    .into_iter()
+                    .flat_map(|axis| [(center - axis * half.dot(axis), axis), (center + axis * half.dot(axis), -axis)])
+                    .filter_map(|(origin, normal)| kf_render::clip_plane_equation(origin, normal, false))
+                    .collect()
+            }
+        }
+    }
+}
+
+/// What an axes modifier shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Axes {
+    pub box_lines: bool,
+    /// Numbered ticks and the names of the axes.
+    pub ticks: bool,
+    pub scale_bar: bool,
+    /// Unit of the coordinates, written with the names and the scale bar.
+    pub unit: String,
+    pub color: [u8; 3],
+    /// How large the lines and numbers are, 1 being normal.
+    pub size: f32,
+}
+
+impl Default for Axes {
+    fn default() -> Self {
+        Self { box_lines: true, ticks: true, scale_bar: true, unit: "m".into(), color: [200; 3], size: 1.0 }
+    }
+}
+
+/// Keep only what has an attribute value inside a range (ParaView's Threshold).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Threshold {
+    /// The attribute to filter by; `None` if the dataset has no attributes.
+    pub attribute: Option<String>,
+    pub lo: f32,
+    pub hi: f32,
+    /// The histogram and its handles run logarithmically (what passes is not changed by it).
+    pub log: bool,
+}
+
+/// Moves, turns and scales what it works on: first the scale and the rotation about `pivot`, then the
+/// move. (A uniform scale: it keeps normals and spheres right.)
+#[derive(Clone, Debug, PartialEq)]
+pub struct Transform {
+    /// What the rotation and the scale turn and grow around, in world space before the move.
+    pub pivot: Vec3,
+    pub translate: Vec3,
+    pub rotation: Quat,
+    pub scale: f32,
+    /// Draw the move, turn and scale handles in the viewport while the modifier is selected.
+    pub show_widget: bool,
+}
+
+impl Transform {
+    pub fn new(pivot: Vec3) -> Self {
+        Self { pivot, translate: Vec3::ZERO, rotation: Quat::IDENTITY, scale: 1.0, show_widget: true }
+    }
+
+    /// Where the handles sit: the pivot, moved.
+    pub fn center(&self) -> Vec3 {
+        self.pivot + self.translate
+    }
+
+    /// Object space to world space.
+    pub fn matrix(&self) -> Mat4 {
+        Mat4::from_translation(self.center())
+            * Mat4::from_quat(self.rotation.normalize())
+            * Mat4::from_scale(Vec3::splat(self.scale))
+            * Mat4::from_translation(-self.pivot)
+    }
+
+    /// Rotation as angles about X, Y and Z in degrees (applied in that order), for typing in.
+    pub fn euler_degrees(&self) -> Vec3 {
+        let (x, y, z) = self.rotation.normalize().to_euler(glam::EulerRot::XYZ);
+        Vec3::new(x, y, z).map(f32::to_degrees)
+    }
+
+    pub fn set_euler_degrees(&mut self, e: Vec3) {
+        let r = e.map(f32::to_radians);
+        self.rotation = Quat::from_euler(glam::EulerRot::XYZ, r.x, r.y, r.z);
+    }
+}
+
+/// A world-space plane `[a, b, c, d]` as the plane of an object that sits at `model` in the world.
+pub fn plane_to_object(plane: [f32; 4], model: &Mat4) -> [f32; 4] {
+    (model.transpose() * Vec4::from(plane)).to_array()
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ModifierKind {
+    /// A box with ticks around the data, and a scale bar.
+    Axes(Axes),
+    ClipPlane(ClipPlane),
+    /// Move, rotate and scale.
+    Transform(Transform),
+    /// The line where a plane cuts the surface (only `origin`, `normal` and `show_widget` count).
+    Slice(ClipPlane),
+    Threshold(Threshold),
+    Glyphs(Glyphs),
+    /// A new attribute computed from the others by an expression.
+    Calculator(Calculator),
+    /// Shade triangles green from the front and red from behind.
+    FaceOrientation,
+    /// Measure the data: area, volume, and the size of every element (cells get it as data to colour by).
+    Size,
+    /// The paths of some of the particles of a sequence over the last frames.
+    Pathlines(Pathlines),
+    /// The paths of the particles that pass through a box, from the moment they are in it.
+    Streaklines(Streaklines),
+    /// Mark the points that look wrong.
+    /// Moves the points by a vector among their attributes.
+    Displace(Displace),
+    Outliers(Outliers),
+}
+
+impl ModifierKind {
+    /// The sort of modifier this is, as one would ask for a new one.
+    pub fn sort(&self) -> NewModifier {
+        match self {
+            ModifierKind::Axes(_) => NewModifier::Axes,
+            ModifierKind::ClipPlane(_) => NewModifier::ClipPlane,
+            ModifierKind::Transform(_) => NewModifier::Transform,
+            ModifierKind::Slice(_) => NewModifier::Slice,
+            ModifierKind::Threshold(_) => NewModifier::Threshold,
+            ModifierKind::Glyphs(_) => NewModifier::Glyphs,
+            ModifierKind::Calculator(_) => NewModifier::Calculator,
+            ModifierKind::FaceOrientation => NewModifier::FaceOrientation,
+            ModifierKind::Size => NewModifier::Size,
+            ModifierKind::Pathlines(_) => NewModifier::Pathlines,
+            ModifierKind::Streaklines(_) => NewModifier::Streaklines,
+            ModifierKind::Outliers(_) => NewModifier::Outliers,
+            ModifierKind::Displace(_) => NewModifier::Displace,
+        }
+    }
+
+    pub fn name(&self) -> &'static str {
+        match self {
+            ModifierKind::Axes(_) => "Axes",
+            ModifierKind::ClipPlane(_) => "Clip",
+            ModifierKind::Transform(_) => "Transform",
+            ModifierKind::Slice(_) => "Slice",
+            ModifierKind::Threshold(_) => "Threshold",
+            ModifierKind::Glyphs(_) => "Glyphs",
+            ModifierKind::Calculator(_) => "Calculator",
+            ModifierKind::FaceOrientation => "Face orientation",
+            ModifierKind::Size => "Size",
+            ModifierKind::Pathlines(_) => "Pathlines",
+            ModifierKind::Streaklines(_) => "Streaklines",
+            ModifierKind::Outliers(_) => "Outliers",
+            ModifierKind::Displace(_) => "Displace",
+        }
+    }
+}
+
+/// Which modifier to create.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NewModifier {
+    Axes,
+    Transform,
+    Slice,
+    ClipPlane,
+    Threshold,
+    Glyphs,
+    Calculator,
+    FaceOrientation,
+    Size,
+    Pathlines,
+    Streaklines,
+    Outliers,
+    Displace,
+}
+
+/// One step of a dataset's pipeline: the dataset's data goes through its modifiers, top to bottom,
+/// on its way to the screen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Modifier {
+    pub id: u64,
+    pub enabled: bool,
+    /// The modifier this one works on; `None` if it works on the dataset itself. A modifier only
+    /// does anything while everything above it in the tree is switched on.
+    pub parent: Option<u64>,
+    pub kind: ModifierKind,
+}
+
+/// Whether a modifier can do anything with a (loaded) dataset.
+pub fn dataset_fits(d: &Dataset, which: NewModifier) -> bool {
+    match which {
+        // These need a surface.
+        NewModifier::Slice | NewModifier::FaceOrientation => !d.is_points(),
+        NewModifier::Outliers => d.is_points(),
+        // These follow particles from frame to frame.
+        NewModifier::Pathlines | NewModifier::Streaklines => d.is_points() && d.is_animated(),
+        // Arrows stand on the normals of a mesh, or show a vector among the attributes.
+        NewModifier::Glyphs => !d.is_points() || !kf_core::vector_groups(&d.attr_names).is_empty(),
+        // Moves points by a vector among their attributes.
+        NewModifier::Displace => !kf_core::vector_groups(&d.attr_names).is_empty(),
+        NewModifier::Axes | NewModifier::ClipPlane | NewModifier::Transform | NewModifier::Threshold | NewModifier::Calculator | NewModifier::Size => true,
+    }
+}
+
+/// Whether a modifier that acts on `d` (its own, or one of a group around it) has anything to do there. One that
+/// has not is passed over, so it also does not stand in the way of another of its sort.
+pub fn applies(d: &Dataset, kind: &ModifierKind) -> bool {
+    let has_vector = |v: &str| kf_core::vector_groups(&d.attr_names).iter().any(|g| g.0 == v);
+    // Read from the files or calculated, the sizes of cells, or a coordinate.
+    let has = |a: &str| d.attr_names.iter().any(|n| n == a) || d.size_attr_names().iter().any(|n| n == a) || COORDINATES.contains(&a);
+    match kind {
+        // What it judges by or shows has to be there. (With nothing chosen it does nothing anywhere.)
+        ModifierKind::Threshold(t) => t.attribute.as_deref().is_none_or(has),
+        ModifierKind::Glyphs(g) => g.vector.as_ref().is_none_or(|v| if v == SURFACE_NORMAL { !d.is_points() } else { has_vector(v) }),
+        ModifierKind::Pathlines(_) | ModifierKind::Streaklines(_) => dataset_fits(d, kind.sort()),
+        // These work on anything, or see to it themselves: a slice and outliers only cut meshes and mark points,
+        // faces are shaded on meshes only, and a displacement skips vectors that are not there.
+        ModifierKind::Axes(_)
+        | ModifierKind::ClipPlane(_)
+        | ModifierKind::Transform(_)
+        | ModifierKind::Slice(_)
+        | ModifierKind::Outliers(_)
+        | ModifierKind::FaceOrientation
+        | ModifierKind::Displace(_)
+        | ModifierKind::Calculator(_)
+        | ModifierKind::Size => true,
+    }
+}
+
+/// Whether a modifier is worth offering for these datasets: it fits one of those that have loaded, or none
+/// has loaded yet (then there is no telling).
+pub fn any_fits<'a>(datasets: impl IntoIterator<Item = &'a Dataset>, which: NewModifier) -> bool {
+    let mut loaded = datasets.into_iter().filter(|d| d.object.is_some()).peekable();
+    loaded.peek().is_none() || loaded.any(|d| dataset_fits(d, which))
+}
+
+/// Whose modifier list: a dataset's own, or a group's (applied to all of its members).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModOwner {
+    Dataset(u64),
+    Group(u64),
+}
+
+impl From<u64> for ModOwner {
+    /// A plain id means a dataset.
+    fn from(id: u64) -> Self {
+        ModOwner::Dataset(id)
+    }
+}
+
+/// The vector of a glyphs modifier that means "the surface normal of a mesh" rather than an attribute.
+pub const SURFACE_NORMAL: &str = "@normal";
+
+/// A calculator modifier: the attribute `name` computed from `expr` (see `kf_core::Expr`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Calculator {
+    pub name: String,
+    pub expr: String,
+}
+
+/// The paths of some particles of a sequence: a line through every position a particle had in the last frames.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pathlines {
+    /// How many particles get a path, spread evenly through the data.
+    pub count: u32,
+    /// How many frames a path stays: the line reaches this far back from the frame shown.
+    pub length: u32,
+    pub color: [f32; 3],
+    /// Whether the particles themselves are drawn too.
+    pub show_particles: bool,
+}
+
+impl Pathlines {
+    /// Settings from saved numbers, kept inside what makes sense.
+    pub fn sanitised(count: u32, length: u32, color: [f32; 3], show_particles: bool) -> Self {
+        let color = if color.iter().all(|c| c.is_finite()) { color.map(|c| c.clamp(0.0, 1.0)) } else { Self::default().color };
+        Self { count: count.clamp(1, 100_000), length: length.clamp(1, 10_000), color, show_particles }
+    }
+}
+
+impl Default for Pathlines {
+    fn default() -> Self {
+        Self { count: 200, length: 30, color: [0.55, 0.85, 1.0], show_particles: true }
+    }
+}
+
+/// Streaks for the particles that pass through a box (see `streaks`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Streaklines {
+    /// The box (`shape` is always a box here), with the widget flag of the viewport box.
+    pub region: ClipPlane,
+    /// At most this many streaks at a time.
+    pub count: u32,
+    /// How many frames a streak stays, from the frame its particle was first in the box.
+    pub length: u32,
+    pub color: [f32; 3],
+    /// Whether the particles themselves are drawn too.
+    pub show_particles: bool,
+}
+
+impl Streaklines {
+    /// A box of a quarter of the size of `bounds` in its middle.
+    pub fn around(bounds: Option<Bounds>) -> Self {
+        let (center, size) = bounds.map_or((Vec3::ZERO, Vec3::ONE), |b| (b.center(), (b.max - b.min) * 0.25));
+        Self {
+            region: ClipPlane { shape: ClipShape::Box { center, size }, ..ClipPlane::plane(center, Vec3::X) },
+            count: 100,
+            length: 30,
+            color: [1.0, 0.78, 0.35],
+            show_particles: true,
+        }
+    }
+
+    /// Settings from saved numbers, kept inside what makes sense.
+    pub fn sanitised(center: Vec3, size: Vec3, show_widget: bool, count: u32, length: u32, color: [f32; 3], show_particles: bool) -> Self {
+        let ok = |v: Vec3| v.is_finite();
+        let (center, size) = if ok(center) && ok(size) { (center, size.abs()) } else { (Vec3::ZERO, Vec3::ONE) };
+        let color = if color.iter().all(|c| c.is_finite()) { color.map(|c| c.clamp(0.0, 1.0)) } else { Self::around(None).color };
+        Self {
+            region: ClipPlane { show_widget, shape: ClipShape::Box { center, size }, ..ClipPlane::plane(center, Vec3::X) },
+            count: count.clamp(1, 100_000),
+            length: length.clamp(1, 10_000),
+            color,
+            show_particles,
+        }
+    }
+}
+
+/// Which points of a cloud are marked as wrong (see `outliers`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outliers {
+    /// NaN or infinite coordinates and values.
+    pub broken: bool,
+    /// Points that left the rest, farther than `reach` times the size of where the rest is.
+    pub far: bool,
+    pub reach: f32,
+    /// Points faster than `limit`, the speed being the length of the vector `vector`.
+    pub fast: bool,
+    pub vector: Option<String>,
+    pub limit: f32,
+    /// Points outside the box `region`.
+    pub outside: bool,
+    pub region: ClipPlane,
+}
+
+impl Outliers {
+    /// Settings that work at once: the box a good deal larger than `bounds`, and the velocity among `attrs`.
+    pub fn around(bounds: Option<Bounds>, attrs: &[String]) -> Self {
+        let (center, size) = bounds.map_or((Vec3::ZERO, Vec3::ONE), |b| (b.center(), (b.max - b.min) * 1.5));
+        let vectors: Vec<String> = kf_core::vector_groups(attrs).into_iter().map(|g| g.0).collect();
+        let velocity = |n: &str| {
+            let n = n.to_ascii_lowercase();
+            n == "v" || n == "u" || n.starts_with("vel")
+        };
+        let vector = vectors.iter().find(|n| velocity(n)).or(vectors.first()).cloned();
+        Self {
+            broken: true,
+            far: true,
+            reach: 0.5,
+            fast: vector.is_some(),
+            vector,
+            limit: 10.0,
+            outside: false,
+            region: ClipPlane { shape: ClipShape::Box { center, size }, ..ClipPlane::plane(center, Vec3::X) },
+        }
+    }
+
+    /// Settings from saved numbers, kept inside what makes sense.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sanitised(
+        broken: bool,
+        far: bool,
+        reach: f32,
+        fast: bool,
+        vector: Option<String>,
+        limit: f32,
+        outside: bool,
+        center: Vec3,
+        size: Vec3,
+        show_widget: bool,
+    ) -> Self {
+        let (center, size) = if center.is_finite() && size.is_finite() { (center, size.abs()) } else { (Vec3::ZERO, Vec3::ONE) };
+        let reach = if reach.is_finite() { reach.clamp(0.0, 1000.0) } else { 0.5 };
+        let limit = if limit.is_finite() { limit.max(0.0) } else { 10.0 };
+        Self {
+            broken,
+            far,
+            reach,
+            fast,
+            vector,
+            limit,
+            outside,
+            region: ClipPlane { show_widget, shape: ClipShape::Box { center, size }, ..ClipPlane::plane(center, Vec3::X) },
+        }
+    }
+
+    /// The rules in the coordinates of data that `model` moves into the world (where the box is).
+    pub(in crate::session) fn rules(&self, model: &Mat4) -> outliers::Rules {
+        outliers::Rules {
+            broken: self.broken,
+            far: self.far.then_some(self.reach),
+            outside: self.outside.then(|| self.region.equations().into_iter().map(|p| plane_to_object(p, model)).collect()),
+            fast: self.vector.as_ref().filter(|_| self.fast).map(|v| (kf_core::magnitude_name(v), self.limit)),
+        }
+    }
+}
+
+/// What a displace modifier does: every point moves by its value of `vector`, times `factor`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Displace {
+    /// Name of the vector group, `None` until one is chosen.
+    pub vector: Option<String>,
+    pub factor: f32,
+}
+
+impl Displace {
+    pub fn sanitised(vector: Option<String>, factor: f32) -> Self {
+        Self { vector, factor: if factor.is_finite() { factor.clamp(-1e12, 1e12) } else { 1.0 } }
+    }
+}
+
+/// Arrows drawn for a vector attribute (see `kf_core::vector_groups`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Glyphs {
+    /// Name of the vector group, `None` until one is chosen.
+    pub vector: Option<String>,
+    /// Arrow length, as a fraction of the dataset's size: of the longest arrow, or of every arrow
+    /// when `normalize` is set.
+    pub scale: f32,
+    /// Draw all arrows the same length instead of scaling them by the vector's length.
+    pub normalize: bool,
+    /// At most this many arrows are drawn; the data is thinned evenly.
+    pub max_count: u32,
+    /// Draw the mesh or the particles the arrows sit on, besides the arrows.
+    pub show_data: bool,
+}
+
+impl Glyphs {
+    /// Settings from saved numbers, kept inside what makes sense.
+    pub fn sanitised(vector: Option<String>, scale: f32, normalize: bool, max_count: u32, show_data: bool) -> Self {
+        Self { vector, scale: if scale.is_finite() { scale.clamp(0.001, 1.0) } else { 0.05 }, normalize, max_count: max_count.clamp(1, 1_000_000), show_data }
+    }
+}
+
+impl Default for Glyphs {
+    fn default() -> Self {
+        Self { vector: None, scale: 0.05, normalize: false, max_count: 20_000, show_data: true }
+    }
+}
+
+/// The modifiers in tree order (each followed by what works on it) with their depth, as
+/// `(index into mods, depth)`. Modifiers whose parent is missing count as top level.
+pub fn modifier_tree(mods: &[Modifier]) -> Vec<(usize, usize)> {
+    fn walk(mods: &[Modifier], parent: Option<u64>, depth: usize, out: &mut Vec<(usize, usize)>) {
+        for (i, m) in mods.iter().enumerate() {
+            let top = m.parent.is_none_or(|p| !mods.iter().any(|x| x.id == p));
+            if (parent.is_none() && top) || (parent.is_some() && m.parent == parent) {
+                out.push((i, depth));
+                walk(mods, Some(m.id), depth + 1, out);
+            }
+        }
+    }
+    let mut out = vec![];
+    walk(mods, None, 0, &mut out);
+    out
+}
+
+/// Is modifier `id` somewhere below `ancestor` in the tree of `mods`?
+pub fn modifiers_below(mods: &[Modifier], id: u64, ancestor: u64) -> bool {
+    let mut cur = mods.iter().find(|m| m.id == id).and_then(|m| m.parent);
+    for _ in 0..mods.len() {
+        match cur {
+            Some(p) if p == ancestor => return true,
+            Some(p) => cur = mods.iter().find(|m| m.id == p).and_then(|m| m.parent),
+            None => return false,
+        }
+    }
+    false
+}
+
+/// A modifier acts only while it and everything above it is switched on.
+pub fn modifiers_active(mods: &[Modifier], id: u64) -> bool {
+    let mut cur = Some(id);
+    for _ in 0..=mods.len() {
+        let Some(m) = cur.and_then(|c| mods.iter().find(|m| m.id == c)) else { return true };
+        if !m.enabled {
+            return false;
+        }
+        cur = m.parent;
+    }
+    true
+}
+
+pub fn active_modifiers(groups: &[Group], d: &Dataset) -> Vec<Modifier> {
+    let mut chain = vec![];
+    let mut cur = d.group;
+    for _ in 0..=groups.len() {
+        let Some(g) = cur.and_then(|c| groups.iter().find(|g| g.id == c)) else { break };
+        chain.push(g);
+        cur = g.parent;
+    }
+    let from = |mods: &[Modifier]| -> Vec<Modifier> { mods.iter().filter(|m| modifiers_active(mods, m.id)).cloned().collect() };
+    chain.iter().rev().flat_map(|g| from(&g.modifiers)).chain(from(&d.modifiers)).collect()
+}

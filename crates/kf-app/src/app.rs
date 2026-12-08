@@ -1,0 +1,444 @@
+//! The application: its state, the camera and what happens every frame.
+use super::*;
+
+mod files;
+mod input;
+mod view;
+#[cfg(test)]
+pub(crate) use view::picks_inside;
+mod windows;
+pub(crate) use windows::*;
+
+pub(crate) struct App {
+    pub(crate) viewport: Viewport,
+    pub(crate) texture_id: egui::TextureId,
+    pub(crate) session: Session,
+    pub(crate) camera: Camera,
+    /// Running "focus on this dataset" glide, if any.
+    pub(crate) anim: Option<CameraAnimation>,
+    /// A running quick turn to an axis view (clicked on the navigation ball).
+    pub(crate) turn: Option<ViewTurn>,
+    pub(crate) selected: Option<u64>,
+    /// The modifier whose properties are shown: (dataset id, modifier id).
+    pub(crate) selected_mod: Option<(ModOwner, u64)>,
+    /// World axes (X, Y, Z) drawn in the viewport.
+    pub(crate) show_axes: [bool; 3],
+    /// The ruler of orthographic views.
+    pub(crate) show_ruler: bool,
+    /// The windows that are open, the one opened last at the end (0 background, 1 screenshot): Esc closes it.
+    pub(crate) window_stack: Vec<u8>,
+    /// The welcome window shown when the program starts, and its picture.
+    pub(crate) welcome: bool,
+    pub(crate) welcome_icon: Option<egui::TextureHandle>,
+    /// The window that adds a modifier to the selection (key M), and the one that adds other things (key A).
+    pub(crate) modifier_pick: PickWindow,
+    pub(crate) add_pick: PickWindow,
+    /// The A window lists the recent files (after "Open recent" was chosen).
+    pub(crate) add_recent: bool,
+    /// The ruler selected in the list (it then shows its properties instead of a dataset's).
+    pub(crate) selected_ruler: Option<u64>,
+    /// A handle of a transform being dragged: whose, which, and where the pointer was last.
+    pub(crate) gizmo_drag: Option<(ModOwner, u64, transform_gizmo::Handle, egui::Pos2)>,
+    /// When the session was last written, and what was written (to skip writes that change nothing).
+    pub(crate) last_save: std::time::Instant,
+    pub(crate) last_saved: Option<persist::SavedSession>,
+    /// Camera of a restored session, used instead of fitting once its data shows up.
+    pub(crate) restore_camera: Option<Camera>,
+    /// Corner readout of frame time and GPU memory.
+    pub(crate) show_stats: bool,
+    /// Draw the orange line around the selected dataset.
+    pub(crate) show_outline: bool,
+    /// Where the colour bar's middle is, as a fraction of the viewport (it starts at the bottom, in the middle).
+    pub(crate) colorbar_at: egui::Vec2,
+    /// Its length and thickness, see [`COLORBAR_SIZE`].
+    pub(crate) colorbar_size: egui::Vec2,
+    /// Height of the 3D view in points, so that renders can draw the axes in proportion.
+    pub(crate) view_height: f32,
+    /// Where the color bar is on screen, if there is one.
+    pub(crate) bar_rect: Option<egui::Rect>,
+    /// The screenshot window: whether it is open, and its settings.
+    pub(crate) shot_open: bool,
+    /// The background window: whether it is open, and whether it is set to a gradient.
+    pub(crate) bg_open: bool,
+    pub(crate) bg_gradient: bool,
+    /// Watches the process's memory use and holds back loading when it gets too high.
+    pub(crate) memory: memory::Monitor,
+    /// Undo and redo over the editable state of the session.
+    pub(crate) history: history::History<session::EditState>,
+    /// The datasets the history was recording; when they change the history starts over.
+    pub(crate) history_shape: Vec<(u64, bool)>,
+    /// The window listing the steps of the history.
+    pub(crate) history_open: bool,
+    /// The overview of the shortcuts.
+    pub(crate) keys_open: bool,
+    /// The rows of the list as last drawn, for the arrow keys.
+    pub(crate) list_order: Vec<ListRow>,
+    /// The session file last saved or opened by name (not the automatic one).
+    pub(crate) session_file: Option<PathBuf>,
+    /// Recently opened files and folders, newest first.
+    pub(crate) recent: Vec<PathBuf>,
+    /// A colormap file the user picked, to be loaded once the GPU queue is at hand.
+    pub(crate) cmap_file: Option<PathBuf>,
+    pub(crate) shot: capture::ShotSettings,
+    /// A running image-sequence export.
+    pub(crate) export: Option<capture::Export>,
+    /// Smoothed CPU time of one UI + render pass, in milliseconds.
+    pub(crate) frame_ms: f32,
+}
+
+/// How often the session is written to disk.
+pub(crate) const AUTOSAVE: std::time::Duration = std::time::Duration::from_secs(30);
+
+impl eframe::App for App {
+    fn on_exit(&mut self) {
+        self.save_session();
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let Some(rs) = frame.wgpu_render_state().cloned() else { return };
+        let frame_start = std::time::Instant::now();
+
+        self.take_dropped_files(&ctx);
+        self.keyboard(&ctx, &rs);
+
+        let dt = ctx.input(|i| i.stable_dt);
+        self.advance_camera(&ctx, dt);
+        self.guard_memory();
+        if let Some(ex) = &self.export {
+            ex.before(&mut self.session.timeline);
+        }
+        self.session.update(&ctx, &rs.device, &rs.queue, dt);
+        self.export_step(&ctx, &rs);
+        self.record_edits(&ctx);
+        self.fit_new_data();
+
+        if self.last_save.elapsed() >= AUTOSAVE {
+            self.save_session();
+        }
+        ctx.request_repaint_after(AUTOSAVE);
+
+        self.menu_bar(ui, &ctx);
+        background_window(&ctx, &mut self.bg_open, &mut self.bg_gradient, &mut self.session.renderer.background);
+        self.screenshot_window(&ctx, &rs);
+        self.history_steps_window(&ctx);
+        shortcuts_window(&ctx, &mut self.keys_open);
+        self.add_modifier_window(&ctx);
+        self.add_window(&ctx);
+        self.welcome_window(&ctx);
+        self.load_picked_colormap(&rs);
+        egui::Panel::bottom("status").show(ui, |ui| {
+            ui.label(&self.session.status);
+        });
+        // The timeline only takes room when there is a sequence to play.
+        if self.session.timeline.times.len() > 1 {
+            egui::Panel::bottom("timeline").show(ui, |ui| self.timeline_panel(ui));
+        }
+        egui::Panel::left("datasets").default_size(280.0).show(ui, |ui| self.side_panel(ui, &rs));
+        if self.session.plot.is_some() {
+            egui::Panel::bottom("plot").resizable(true).default_size(230.0).min_size(130.0).show(ui, |ui| plot_panel(ui, &mut self.session));
+        }
+
+        egui::CentralPanel::default().show(ui, |ui| self.view(ui, &rs));
+        self.dismiss_windows(&ctx);
+        let ms = frame_start.elapsed().as_secs_f32() * 1000.0;
+        self.frame_ms = if self.frame_ms == 0.0 { ms } else { self.frame_ms * 0.9 + ms * 0.1 };
+    }
+}
+
+impl App {
+    pub(crate) fn new(cc: &eframe::CreationContext<'_>) -> Option<Self> {
+        let rs = cc.wgpu_render_state.as_ref()?;
+        let viewport = Viewport::new(&rs.device, [800, 600]);
+        let texture_id = rs.renderer.write().register_native_texture(&rs.device, viewport.color_view(), eframe::wgpu::FilterMode::Linear);
+        let mut app = Self {
+            viewport,
+            texture_id,
+            session: Session::new(&rs.device, &rs.queue),
+            camera: Camera::default(),
+            anim: None,
+            turn: None,
+            selected: None,
+            selected_mod: None,
+            show_axes: [true, true, false],
+            last_save: std::time::Instant::now(),
+            last_saved: None,
+            restore_camera: None,
+            show_stats: false,
+            show_outline: true,
+            colorbar_at: egui::vec2(0.5, 1.0),
+            colorbar_size: COLORBAR_SIZE,
+            view_height: 600.0,
+            bar_rect: None,
+            show_ruler: true,
+            window_stack: vec![],
+            modifier_pick: PickWindow::new("Add modifier"),
+            add_pick: PickWindow::new("Add"),
+            add_recent: false,
+            selected_ruler: None,
+            welcome: false,
+            welcome_icon: None,
+            gizmo_drag: None,
+            shot_open: false,
+            bg_open: false,
+            bg_gradient: false,
+            memory: memory::Monitor::start(),
+            history: history::History::new(100),
+            history_shape: vec![],
+            history_open: false,
+            keys_open: false,
+            list_order: vec![],
+            session_file: None,
+            recent: recent::path().map(|p| recent::load(&p)).unwrap_or_default(),
+            cmap_file: None,
+            shot: Default::default(),
+            export: None,
+            frame_ms: 0.0,
+        };
+        let args: Vec<PathBuf> = std::env::args().skip(1).map(PathBuf::from).collect();
+        if !args.is_empty() {
+            app.open_paths(&cc.egui_ctx, args);
+        } else {
+            app.welcome = true;
+        }
+        Some(app)
+    }
+
+    /// Everything in view; with nothing loaded, back to looking at the origin.
+    pub(crate) fn go_home(&mut self) {
+        let b = self.session.renderer.scene_bounds();
+        self.focus_camera(&if b.is_empty() { Bounds { min: Vec3::splat(-1.0), max: Vec3::splat(1.0) } } else { b });
+    }
+
+    /// A pole of the navigation ball was clicked: turn to look from its side, and from the opposite side
+    /// if that is where the camera already is (like Blender). The view becomes orthographic at once.
+    pub(crate) fn look_from(&mut self, dir: Vec3) {
+        let here = match &self.turn {
+            Some(t) => t.direction(),
+            None => (self.camera.eye() - self.camera.target).normalize_or(Vec3::X),
+        };
+        let dir = if here.dot(dir) > 0.999 { -dir } else { dir };
+        self.anim = None;
+        if !self.camera.ortho {
+            self.camera.ortho = true;
+            self.camera.auto_ortho = true;
+        }
+        self.turn = Some(ViewTurn::new(&self.camera, dir));
+    }
+
+    /// Center the camera on `b` and zoom so all of it is visible in the current viewport.
+    pub(crate) fn fit_camera(&mut self, b: &Bounds) {
+        let [w, h] = self.viewport.size();
+        self.anim = None;
+        self.turn = None;
+        self.camera.fit_aspect(b, w as f32 / h as f32);
+    }
+
+    /// Like `fit_camera`, but glides there over `FOCUS_SECONDS` instead of snapping.
+    pub(crate) fn focus_camera(&mut self, b: &Bounds) {
+        if b.is_empty() {
+            return;
+        }
+        let [w, h] = self.viewport.size();
+        let mut goal = self.camera.clone();
+        goal.fit_aspect(b, w as f32 / h as f32);
+        self.anim = Some(CameraAnimation::new(&self.camera, goal.target, goal.distance));
+    }
+
+    pub(crate) fn timeline_panel(&mut self, ui: &mut egui::Ui) {
+        let loading = self.session.loading_count();
+        let cached = self.session.cached_bytes() as u64;
+        let tl = &mut self.session.timeline;
+        if tl.times.len() < 2 {
+            return;
+        }
+        let n = tl.times.len();
+        ui.horizontal(|ui| {
+            if transport_button(ui, Transport::First).on_hover_text("First frame (Shift+Left)").clicked() {
+                tl.go_first();
+            }
+            if transport_button(ui, Transport::Previous).on_hover_text("Previous frame (Left)").clicked() {
+                tl.step(-1);
+            }
+            if transport_button(ui, if tl.playing { Transport::Pause } else { Transport::Play }).on_hover_text("Play / pause (Space)").clicked() {
+                tl.playing = !tl.playing;
+            }
+            if transport_button(ui, Transport::Next).on_hover_text("Next (Right)").clicked() {
+                tl.step(1);
+            }
+            if transport_button(ui, Transport::Last).on_hover_text("Last frame (Shift+Right)").clicked() {
+                tl.go_last();
+            }
+            ui.spacing_mut().slider_width = (ui.available_width() - 300.0).max(100.0);
+            ui.add(egui::Slider::new(&mut tl.cur, 0..=n - 1).show_value(false));
+            // Like Blender's: the frame you are on (type or drag a number), then the first and the last frame that play.
+            let (first, last) = (tl.times[0], tl.times[n - 1]);
+            let mut frame = tl.times[tl.cur];
+            let before = frame;
+            ui.add_sized([56.0, 20.0], egui::DragValue::new(&mut frame).range(first..=last).speed(0.2))
+                .on_hover_text(format!("The frame shown ({} of {n}); type a number or drag", tl.cur + 1));
+            if frame != before {
+                tl.cur = tl.nearest(frame);
+                tl.acc_reset();
+            }
+            let (lo, hi) = tl.range();
+            let (mut start, mut end) = (tl.times[lo], tl.times[hi]);
+            ui.add_sized([86.0, 20.0], egui::DragValue::new(&mut start).range(first..=last).speed(0.2).prefix("Start "))
+                .on_hover_text("The first frame that plays: playing, looping and Shift+Left stay within Start and End");
+            ui.add_sized([86.0, 20.0], egui::DragValue::new(&mut end).range(first..=last).speed(0.2).prefix("End "))
+                .on_hover_text("The last frame that plays (Shift+Right goes there)");
+            if start != tl.times[lo] {
+                tl.start = Some(start).filter(|s| *s != first);
+            }
+            if end != tl.times[hi] {
+                tl.end = Some(end).filter(|e| *e != last);
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.add(egui::Slider::new(&mut tl.fps, 1.0..=60.0).logarithmic(true).text("fps"));
+            ui.checkbox(&mut tl.looping, "loop");
+            let frac = (cached as f32 / (tl.budget_gb.max(0.01) * GB as f32)).clamp(0.0, 1.0);
+            let bar = ui.add(egui::ProgressBar::new(if frac > 0.99 { 1.0 } else { frac }).desired_width(96.0).desired_height(14.0).corner_radius(7.0));
+            ui.painter().text(
+                bar.rect.center(),
+                egui::Align2::CENTER_CENTER,
+                cache_text(cached, tl.budget_gb),
+                egui::FontId::proportional(11.0),
+                ui.visuals().strong_text_color(),
+            );
+            bar.on_hover_text("Frames kept in memory, of the budget. Older ones are dropped to stay within it.");
+            ui.add(egui::DragValue::new(&mut tl.budget_gb).range(0.25..=64.0).speed(0.05).prefix("limit ").suffix(" GB"));
+            if loading > 0 {
+                ui.spinner();
+                ui.label(format!("loading {loading}"));
+            }
+            if tl.buffering {
+                ui.colored_label(egui::Color32::YELLOW, "buffering…");
+            }
+        });
+    }
+}
+
+impl App {
+    /// Turns and glides of the camera that are under way.
+    fn advance_camera(&mut self, ctx: &egui::Context, dt: f32) {
+        if let Some(turn) = &mut self.turn {
+            if turn.advance(dt.min(0.05), &mut self.camera) {
+                self.turn = None;
+            } else {
+                ctx.request_repaint();
+            }
+        }
+        if let Some(anim) = &mut self.anim {
+            // Clamp dt so one slow frame can't swallow the whole glide.
+            if anim.advance(dt.min(0.05), &mut self.camera) {
+                self.anim = None;
+            } else {
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    /// Memory guard: above the limit nothing new is loaded, cached frames are dropped and exports stop.
+    fn guard_memory(&mut self) {
+        let was_held = self.session.memory_pressure;
+        self.session.memory_pressure = self.memory.pressure();
+        if self.session.memory_pressure && !was_held {
+            self.session.status = format!(
+                "Memory use is high ({} of {}): loading is paused and the frame cache was dropped",
+                fmt_bytes(self.memory.rss()),
+                fmt_bytes(self.memory.guard.total)
+            );
+            if let Some(ex) = self.export.take() {
+                ex.finish(&mut self.session.timeline);
+                self.session.status += "; the export was stopped";
+            }
+        }
+    }
+
+    /// Record edits for undo, once the user lets go of the mouse or leaves a text field.
+    fn record_edits(&mut self, ctx: &egui::Context) {
+        let shape = self.session.shape_key();
+        if shape != self.history_shape {
+            self.history_shape = shape;
+            self.history.reset(self.session.edit_state());
+        } else {
+            let settling = ctx.input(|i| i.pointer.any_down()) || ctx.egui_wants_keyboard_input();
+            self.history.observe(self.session.edit_state(), settling);
+        }
+    }
+
+    /// When data has arrived: look at it (or from the saved view) and select something.
+    fn fit_new_data(&mut self) {
+        if self.session.need_fit {
+            self.session.need_fit = false;
+            if self.restore_camera.is_some() {
+                // Keep the saved view; it goes on once the last restored dataset has arrived.
+                if !self.session.restoring() {
+                    self.camera = self.restore_camera.take().unwrap();
+                }
+            } else {
+                let b = self.session.renderer.scene_bounds();
+                self.fit_camera(&b);
+            }
+            if self.selected.is_none() {
+                self.selected = self.session.datasets.last().map(|d| d.id);
+            }
+        }
+    }
+
+    /// The bar along the top.
+    fn menu_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        egui::Panel::top("menu").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                if ui.button("Open").clicked()
+                    && let Some(paths) = rfd::FileDialog::new().add_filter("Geometry", &["stl", "ply", "vtk", "vtu", "vtp"]).pick_files()
+                {
+                    self.open_paths(ctx, paths);
+                }
+                if ui.button("Open folder").clicked()
+                    && let Some(dir) = rfd::FileDialog::new().pick_folder()
+                {
+                    self.open_paths(ctx, vec![dir]);
+                }
+                self.recent_menu(ui, ctx);
+                self.session_menu(ui, ctx);
+                if arrow_button(ui, false, self.history.can_undo())
+                    .on_hover_text("Undo: take back the last edit of a dataset, group or modifier (Cmd/Ctrl+Z)")
+                    .clicked()
+                {
+                    self.undo();
+                }
+                if arrow_button(ui, true, self.history.can_redo()).on_hover_text("Redo (Cmd/Ctrl+Shift+Z)").clicked() {
+                    self.redo();
+                }
+                if history_button(ui, self.history_open).on_hover_text("Undo history: the edits made, to go back or forward to any of them").clicked() {
+                    self.history_open = !self.history_open;
+                }
+                ui.separator();
+                if render_button(ui, self.shot_open).on_hover_text("Save pictures and videos, with text on them if you like").clicked() {
+                    self.shot_open = !self.shot_open;
+                }
+                if ui.selectable_label(self.keys_open, "?").on_hover_text("Mouse and keyboard shortcuts (? or F1)").clicked() {
+                    self.keys_open = !self.keys_open;
+                }
+            });
+        });
+    }
+
+    /// A colormap file was chosen: load it and use it on the selected dataset.
+    fn load_picked_colormap(&mut self, rs: &eframe::egui_wgpu::RenderState) {
+        if let Some(path) = self.cmap_file.take() {
+            match self.session.load_colormap(&rs.queue, &path) {
+                Ok(cm) => {
+                    let obj = self.selected.and_then(|id| self.session.datasets.iter().find(|d| d.id == id)).and_then(|d| d.object);
+                    if let Some(o) = obj.and_then(|id| self.session.renderer.object_mut(id)) {
+                        o.style.colormap = cm;
+                    }
+                    self.session.status = format!("Loaded colormap {}", self.session.renderer.colormap_name(cm));
+                }
+                Err(e) => self.session.status = format!("Could not load the colormap: {e}"),
+            }
+        }
+    }
+}
