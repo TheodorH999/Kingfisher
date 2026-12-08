@@ -14,7 +14,7 @@ pub enum Colormap {
     RdBu,
     Spectral,
     BrBG,
-    /// Diverging, in the colors of the logo: blue below, cream in the middle, orange above.
+    /// In the colors of the logo, from dark to light: charcoal, blues, orange, off-white.
     Kingfisher,
     /// A map loaded from a file: slot `0..MAX_CUSTOM`, kept by the renderer.
     Custom(u8),
@@ -65,23 +65,8 @@ const BRBG: [[u8; 3]; 11] = [
     [0x00, 0x3c, 0x30],
 ];
 
-// The logo's colors (assets/icons/kingfisher.svg), low to high, moved so that lightness changes by equal
-// steps and alike on both sides of the middle.
-const KINGFISHER: [[u8; 3]; 13] = [
-    [0x10, 0x23, 0x51],
-    [0x19, 0x3e, 0x90],
-    [0x24, 0x60, 0xc6],
-    [0x31, 0x88, 0xe6],
-    [0x46, 0xb6, 0xe6],
-    [0x98, 0xda, 0xf4],
-    [0xf1, 0xfa, 0xee],
-    [0xfa, 0xc7, 0x91],
-    [0xf1, 0x94, 0x5c],
-    [0xd9, 0x62, 0x47],
-    [0xaf, 0x3e, 0x2b],
-    [0x7e, 0x24, 0x18],
-    [0x4a, 0x11, 0x0f],
-];
+// After the colors of the logo (assets/icons/kingfisher.svg), low to high.
+const KINGFISHER: [[u8; 3]; 5] = [[0x22, 0x25, 0x2b], [0x3d, 0x4f, 0x7c], [0x2f, 0x86, 0xe6], [0xe7, 0x67, 0x37], [0xf6, 0xff, 0xf7]];
 
 /// Linear interpolation along evenly spaced colour stops, `t` in [0, 1].
 pub fn sample_stops(stops: &[[u8; 3]], t: f32) -> [u8; 3] {
@@ -333,17 +318,18 @@ mod tests {
     }
 
     #[test]
-    fn kingfisher_is_balanced_around_a_light_middle() {
-        // Brightness as the eye weighs it: rising to the middle, then falling, and alike at equal distances.
+    fn kingfisher_stops_get_lighter_from_low_to_high() {
+        // Brightness as the eye weighs it.
         let light = |t: f32| {
             let [r, g, b] = Colormap::Kingfisher.sample_f32(t).map(|v| v.powf(2.2));
-            (0.2126 * r + 0.7152 * g + 0.0722 * b).cbrt()
+            0.2126 * r + 0.7152 * g + 0.0722 * b
         };
-        for i in 0..6 {
-            let (a, b) = (i as f32 / 12.0, (i + 1) as f32 / 12.0);
-            assert!(light(b) > light(a) && light(1.0 - b) > light(1.0 - a), "step {i}");
-            assert!((light(a) - light(1.0 - a)).abs() < 0.03, "sides differ at {a}");
+        // (Only the stops: the mix of the blue and the orange is a little darker than the blue.)
+        for i in 0..4 {
+            assert!(light((i + 1) as f32 / 4.0) > light(i as f32 / 4.0), "stop {i}");
         }
+        assert_eq!(Colormap::Kingfisher.sample(0.0), [0x22, 0x25, 0x2b]);
+        assert_eq!(Colormap::Kingfisher.sample(1.0), [0xf6, 0xff, 0xf7]);
     }
 
     #[test]
