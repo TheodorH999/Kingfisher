@@ -55,11 +55,8 @@ jobs:
         run: cargo run --release -p kf-io --example gen_testdata -- "${{ runner.temp }}/td"
 
       - name: Tests
-        run: cargo test --release --workspace --no-fail-fast
+        # One test at a time on Windows: its software GPU crashes (access violation) now and then when several
+        # tests use it side by side.
+        run: cargo test --release --workspace --no-fail-fast -- ${{ runner.os == 'Windows' && '--test-threads=1' || '' }}
         env:
           KF_TESTDATA: ${{ runner.temp }}/td
-
-      # A crash does not say which test it was in: run them one by one, each named before it starts.
-      - name: Find a crashing test
-        if: failure() && runner.os == 'Windows'
-        run: cargo test --release -p kf-render --test feature_edges -- --test-threads=1 --nocapture
