@@ -54,10 +54,14 @@ struct OitOut {
 @group(2) @binding(0) var nearest: texture_multisampled_2d<f32>;
 
 // How near the surface is: the larger, the nearer. Perspective: 1 / distance from the viewer, relative to
-// how far the camera sits from its target (in the fragment stage the position's w is 1 / clip.w).
+// how far the camera sits from its target. (The distance is worked out here, not read from the position's w:
+// that is 1 / clip.w by the WebGPU rules, but clip.w itself with Direct3D.)
 // Orthographic: how many view distances it lies in front of the target (depth is linear there, and
 // the projection puts the target at 0.5), which keeps the half precision store fine near the data.
-fn inverse_depth(in: VsOut) -> f32 { return select(in.clip.w * max(g.view_scale, 1e-6), (in.clip.z - 0.5) * 100.0, g.eye.w == 0.0); }
+fn inverse_depth(in: VsOut) -> f32 {
+    let distance = (g.view_proj * vec4<f32>(in.world, 1.0)).w;
+    return select(max(g.view_scale, 1e-6) / distance, (in.clip.z - 0.5) * 100.0, g.eye.w == 0.0);
+}
 
 @fragment fn fs_front(in: VsOut) -> @location(0) f32 {
     if (clipped(in.world) || filtered(in.filt)) { discard; }

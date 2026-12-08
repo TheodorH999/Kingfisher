@@ -58,3 +58,8 @@ jobs:
         run: cargo test --release --workspace --no-fail-fast
         env:
           KF_TESTDATA: ${{ runner.temp }}/td
+
+      # A crash does not say which test it was in: run them one by one, each named before it starts.
+      - name: Find a crashing test
+        if: failure() && runner.os == 'Windows'
+        run: cargo test --release -p kf-render --test feature_edges -- --test-threads=1 --nocapture
