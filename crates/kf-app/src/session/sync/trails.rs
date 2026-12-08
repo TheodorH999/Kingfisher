@@ -148,12 +148,8 @@ pub(in crate::session) fn sync_paths(renderer: &mut Renderer, device: &wgpu::Dev
     if d.paths.is_none() || d.paths_key != Some(key) {
         clear(renderer, d);
         let m = frames.len();
-        let mut positions: Vec<Vec3> = Vec::with_capacity(count * m);
-        for k in 0..count {
-            for i in &frames {
-                positions.push(d.tracks[i].pos[k]);
-            }
-        }
+        // One line after the other, each from the oldest frame to the newest.
+        let positions: Vec<Vec3> = (0..count).flat_map(|k| frames.iter().map(move |i| (i, k))).map(|(i, k)| d.tracks[i].pos[k]).collect();
         let edges = (0..count as u32)
             .flat_map(|k| (0..m as u32 - 1).map(move |j| [k * m as u32 + j, k * m as u32 + j + 1, kf_core::EDGE_BOUNDARY, kf_core::EDGE_BOUNDARY]))
             .collect();
