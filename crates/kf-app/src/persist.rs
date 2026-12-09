@@ -1,7 +1,7 @@
 //! The saved session: what is open and how it is set up, written as JSON so that the next run can
 //! pick up where this one left off. Files are referenced by path, never copied.
 use crate::session::{
-    Axes, Calculator, ClipPlane, ClipShape, ColorBy, Displace, Glyphs, Modifier, ModifierKind, Outliers, Pathlines, Streaklines, Threshold, Transform,
+    Axes, Calculator, ClipPlane, ClipShape, ColorBy, Compare, Displace, Glyphs, Modifier, ModifierKind, Outliers, Pathlines, Streaklines, Threshold, Transform,
 };
 use glam::Vec3;
 use kf_render::{Axis, Camera, Colormap, ObjectStyle, Representation};
@@ -318,6 +318,19 @@ pub enum SavedKind {
         #[serde(default = "yes")]
         show_particles: bool,
     },
+    Compare {
+        /// The first file of the other sequence.
+        file: Option<std::path::PathBuf>,
+        attribute: Option<String>,
+        average: bool,
+        reach: f32,
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        keep_other: bool,
+        #[serde(default = "yes")]
+        hide_uncovered: bool,
+    },
 }
 
 const REPRESENTATIONS: [(Representation, &str); 6] = [
@@ -496,6 +509,15 @@ impl SavedModifier {
                 }
             }
             ModifierKind::Displace(x) => SavedKind::Displace { vector: x.vector.clone(), factor: x.factor },
+            ModifierKind::Compare(c) => SavedKind::Compare {
+                file: c.file.clone(),
+                attribute: c.attribute.clone(),
+                average: c.method == kf_core::compare::Method::Average,
+                reach: c.reach,
+                name: c.name.clone(),
+                keep_other: c.keep_other,
+                hide_uncovered: c.hide_uncovered,
+            },
             ModifierKind::Pathlines(p) => SavedKind::Pathlines { count: p.count, length: p.length, color: p.color, show_particles: p.show_particles },
             ModifierKind::Glyphs(g) => {
                 SavedKind::Glyphs { vector: g.vector.clone(), scale: g.scale, normalize: g.normalize, max_count: g.max_count, show_data: g.show_data }
@@ -569,6 +591,9 @@ impl SavedModifier {
                 Vec3::from(*size),
                 *show_widget,
             )),
+            SavedKind::Compare { file, attribute, average, reach, name, keep_other, hide_uncovered } => {
+                ModifierKind::Compare(Compare::sanitised(file.clone(), attribute.clone(), *average, *reach, name.clone(), *keep_other, *hide_uncovered))
+            }
             SavedKind::Pathlines { count, length, color, show_particles } => {
                 ModifierKind::Pathlines(Pathlines::sanitised(*count, *length, *color, *show_particles))
             }

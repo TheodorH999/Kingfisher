@@ -77,6 +77,7 @@ impl Session {
                 ModifierKind::Threshold(t) => missing.extend(t.attribute.clone().filter(|a| !names.contains(a) && !COORDINATES.contains(&a.as_str()))),
                 ModifierKind::Glyphs(g) => missing.extend(g.vector.clone().filter(|v| v != SURFACE_NORMAL && !vectors.contains(v))),
                 ModifierKind::Displace(x) => missing.extend(x.vector.clone().filter(|v| !vectors.contains(v))),
+                ModifierKind::Compare(c) => missing.extend(c.attribute.clone().filter(|a| !names.contains(a))),
                 _ => {}
             }
             let parent = m.parent.and_then(|p| ids.get(&p).copied());

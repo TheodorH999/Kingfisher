@@ -67,6 +67,22 @@ pub struct Calc {
     /// It has made its attribute (so removing it must remove that, and only then: a calculation whose
     /// name clashed with a file attribute never made one, and must leave the file's alone).
     pub produced: bool,
+    /// Set for an attribute made by comparing with another sequence (then `expr` only says what it is made of).
+    pub compare: Option<CompareSpec>,
+}
+
+/// What an attribute made by a compare modifier is made of.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CompareSpec {
+    /// The dataset compared with.
+    pub other: u64,
+    pub attribute: String,
+    pub method: CompareMethod,
+    pub reach: f32,
+    /// It holds the values of the other sequence at these places, not the difference.
+    pub values: bool,
+    /// For a difference: the attribute that holds those values already, if the modifier keeps them.
+    pub from: Option<String>,
 }
 
 /// What keeps a tensor an expression asks for from being used, if anything. `found`: whether it is there, and

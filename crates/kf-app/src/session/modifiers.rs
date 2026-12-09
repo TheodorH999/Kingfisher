@@ -165,6 +165,8 @@ pub enum ModifierKind {
     /// Moves the points by a vector among their attributes.
     Displace(Displace),
     Outliers(Outliers),
+    /// An attribute compared with the one of another sequence.
+    Compare(Compare),
 }
 
 impl ModifierKind {
@@ -184,6 +186,7 @@ impl ModifierKind {
             ModifierKind::Streaklines(_) => NewModifier::Streaklines,
             ModifierKind::Outliers(_) => NewModifier::Outliers,
             ModifierKind::Displace(_) => NewModifier::Displace,
+            ModifierKind::Compare(_) => NewModifier::Compare,
         }
     }
 
@@ -202,6 +205,7 @@ impl ModifierKind {
             ModifierKind::Streaklines(_) => "Streaklines",
             ModifierKind::Outliers(_) => "Outliers",
             ModifierKind::Displace(_) => "Displace",
+            ModifierKind::Compare(_) => "Compare",
         }
     }
 }
@@ -222,6 +226,7 @@ pub enum NewModifier {
     Streaklines,
     Outliers,
     Displace,
+    Compare,
 }
 
 /// One step of a dataset's pipeline: the dataset's data goes through its modifiers, top to bottom,
@@ -242,6 +247,8 @@ pub fn dataset_fits(d: &Dataset, which: NewModifier) -> bool {
         // These need a surface.
         NewModifier::Slice | NewModifier::FaceOrientation => !d.is_points(),
         NewModifier::Outliers => d.is_points(),
+        // Compares particles of two sequences.
+        NewModifier::Compare => d.is_points() && d.is_animated(),
         // These follow particles from frame to frame.
         NewModifier::Pathlines | NewModifier::Streaklines => d.is_points() && d.is_animated(),
         // Arrows stand on the normals of a mesh, or show a vector among the attributes.
@@ -262,7 +269,7 @@ pub fn applies(d: &Dataset, kind: &ModifierKind) -> bool {
         // What it judges by or shows has to be there. (With nothing chosen it does nothing anywhere.)
         ModifierKind::Threshold(t) => t.attribute.as_deref().is_none_or(has),
         ModifierKind::Glyphs(g) => g.vector.as_ref().is_none_or(|v| if v == SURFACE_NORMAL { !d.is_points() } else { has_vector(v) }),
-        ModifierKind::Pathlines(_) | ModifierKind::Streaklines(_) => dataset_fits(d, kind.sort()),
+        ModifierKind::Pathlines(_) | ModifierKind::Streaklines(_) | ModifierKind::Compare(_) => dataset_fits(d, kind.sort()),
         // These work on anything, or see to it themselves: a slice and outliers only cut meshes and mark points,
         // faces are shaded on meshes only, and a displacement skips vectors that are not there.
         ModifierKind::Axes(_)
@@ -306,6 +313,62 @@ pub const SURFACE_NORMAL: &str = "@normal";
 pub struct Calculator {
     pub name: String,
     pub expr: String,
+}
+
+/// How the values of the other sequence are brought to the places of this one.
+pub use kf_core::compare::Method as CompareMethod;
+
+/// An attribute of a sequence set against the same attribute of another sequence, frame by frame (the frames with the
+/// same number). The other sequence has other particles, so its values are brought to the places of these.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Compare {
+    /// The other sequence, by its id, or by its first file until a restored session has opened it.
+    pub other: Option<u64>,
+    pub file: Option<std::path::PathBuf>,
+    pub attribute: Option<String>,
+    pub method: CompareMethod,
+    /// How far a particle of the other sequence reaches, in times the typical distance between its particles.
+    pub reach: f32,
+    /// The name of the difference (empty: the attribute's name and " diff").
+    pub name: String,
+    /// Also keep the values of the other sequence as an attribute (the name of the difference and " (other)").
+    pub keep_other: bool,
+    /// Leave out the particles that have no value (none of the other sequence within reach), unless a threshold says otherwise.
+    pub hide_uncovered: bool,
+}
+
+impl Compare {
+    pub fn new(attribute: Option<String>) -> Self {
+        Self { other: None, file: None, attribute, method: CompareMethod::Average, reach: 2.0, name: String::new(), keep_other: false, hide_uncovered: true }
+    }
+
+    /// Settings from saved values, kept inside what makes sense.
+    pub fn sanitised(
+        file: Option<std::path::PathBuf>,
+        attribute: Option<String>,
+        average: bool,
+        reach: f32,
+        name: String,
+        keep_other: bool,
+        hide_uncovered: bool,
+    ) -> Self {
+        let method = if average { CompareMethod::Average } else { CompareMethod::Nearest };
+        Self { other: None, file, attribute, method, reach: if reach.is_finite() { reach.clamp(0.5, 20.0) } else { 2.0 }, name, keep_other, hide_uncovered }
+    }
+
+    /// What the difference is called.
+    pub fn difference_name(&self) -> String {
+        match (self.name.trim(), &self.attribute) {
+            ("", Some(a)) => format!("{a} diff"),
+            ("", None) => "diff".to_string(),
+            (n, _) => n.to_string(),
+        }
+    }
+
+    /// What the values of the other sequence are called.
+    pub fn other_name(&self) -> String {
+        format!("{} (other)", self.difference_name())
+    }
 }
 
 /// The paths of some particles of a sequence: a line through every position a particle had in the last frames.

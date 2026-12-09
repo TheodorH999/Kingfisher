@@ -190,6 +190,18 @@ impl Session {
             NewModifier::Pathlines => ModifierKind::Pathlines(Pathlines::default()),
             NewModifier::Streaklines => ModifierKind::Streaklines(Streaklines::around(self.owner_bounds(owner))),
             NewModifier::Outliers => ModifierKind::Outliers(Outliers::around(self.owner_bounds(owner), &attrs.iter().map(|a| a.0.clone()).collect::<Vec<_>>())),
+            NewModifier::Compare => {
+                // An attribute that both have, if there is one; the first other sequence of particles.
+                let others = self.datasets.iter().filter(|d| d.is_points() && d.is_animated() && owner != ModOwner::Dataset(d.id));
+                let other = others.clone().find(|d| attrs.iter().any(|a| d.attr_names.contains(&a.0)));
+                let attribute = other
+                    .and_then(|o| attrs.iter().find(|a| o.attr_names.contains(&a.0) && a.0 != "id"))
+                    .or_else(|| attrs.iter().find(|a| a.0 != "id"))
+                    .map(|a| a.0.clone());
+                let mut c = Compare::new(attribute);
+                c.other = other.or_else(|| others.clone().next()).map(|d| d.id);
+                ModifierKind::Compare(c)
+            }
             NewModifier::Calculator => {
                 // A free name, and an expression that works at once: the first attribute (or a coordinate).
                 let taken = |n: &str| {

@@ -1,4 +1,5 @@
 //! GPU-independent data model.
+pub mod compare;
 pub mod expr;
 pub mod inside;
 mod resample;

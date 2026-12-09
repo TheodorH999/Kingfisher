@@ -381,11 +381,21 @@ pub(in crate::session) fn mirror(
 }
 
 pub(in crate::session) fn sync_threshold(renderer: &mut Renderer, device: &wgpu::Device, queue: &wgpu::Queue, obj: u64, d: &Dataset, active: &[Modifier]) {
-    let active = active.iter().find_map(|m| match &m.kind {
-        ModifierKind::Threshold(t) if t.attribute.is_some() => Some(t),
+    let own = active.iter().find_map(|m| match &m.kind {
+        ModifierKind::Threshold(t) if t.attribute.is_some() => Some(t.clone()),
         _ => None,
     });
-    let Some(t) = active else { return renderer.clear_filter(obj) };
+    // Without a threshold, a comparison leaves out the particles it has no value for (NaN is in no range).
+    let implicit = || {
+        active.iter().find_map(|m| match &m.kind {
+            ModifierKind::Compare(c) if c.hide_uncovered && c.attribute.is_some() => {
+                Some(Threshold { attribute: Some(c.difference_name()), lo: f32::MIN, hi: f32::MAX, log: false })
+            }
+            _ => None,
+        })
+    };
+    let Some(t) = own.or_else(implicit) else { return renderer.clear_filter(obj) };
+    let t = &t;
     let name = t.attribute.as_deref().unwrap_or_default();
     let range = [t.lo.min(t.hi), t.lo.max(t.hi)];
     if renderer.object(obj).is_some_and(|o| o.active_filter.as_deref() == Some(name)) {

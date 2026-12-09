@@ -275,7 +275,7 @@ impl Session {
                                     scope.spawn(move || {
                                         let mut f = kf_io::load_frame(path, topology).ok()?;
                                         for (id, name, expr) in calcs {
-                                            let mut c = Calc { id: *id, name: name.clone(), expr: expr.clone(), error: None, produced: false };
+                                            let mut c = Calc { id: *id, name: name.clone(), expr: expr.clone(), error: None, produced: false, compare: None };
                                             if let Some(a) = compute_calc(&mut c, &f.attrs, Some(&f.positions)) {
                                                 f.attrs.push(a);
                                             }

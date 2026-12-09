@@ -406,6 +406,8 @@ pub(crate) enum Icon {
     Faces,
     /// A displace modifier.
     Displace,
+    /// A compare modifier.
+    Compare,
     /// A calculator modifier.
     Calc,
     Points,
@@ -477,6 +479,7 @@ pub(crate) fn modifier_icon(which: NewModifier) -> Icon {
         NewModifier::Displace => Icon::Displace,
         NewModifier::Streaklines => Icon::Streak,
         NewModifier::Outliers => Icon::Outlier,
+        NewModifier::Compare => Icon::Compare,
     }
 }
 
@@ -872,6 +875,17 @@ pub(crate) fn paint_icon(ui: &egui::Ui, rect: egui::Rect, kind: Icon) {
             painter.line_segment([at(1.5, 1.5), at(1.5, 8.0)], Stroke::new(1.8, rest));
             painter.line_segment([at(14.0, 5.0), at(14.0, 9.0)], Stroke::new(1.0, orange));
             painter.add(Shape::convex_polygon(vec![at(12.3, 8.2), at(15.7, 8.2), at(14.0, 10.6)], orange, Stroke::NONE));
+        }
+        Icon::Compare => {
+            // Two clouds that overlap, one grey, one blue.
+            let grey = ui.visuals().text_color().gamma_multiply(0.75);
+            let blue = Color32::from_rgb(90, 160, 240);
+            for (x, y) in [(3.0, 6.0), (5.0, 9.0), (3.5, 11.5), (6.5, 6.5), (7.0, 10.5)] {
+                dot(painter, at(x, y), 1.4, grey);
+            }
+            for (x, y) in [(9.0, 5.5), (12.5, 7.0), (9.5, 9.5), (12.0, 11.0), (8.0, 12.5)] {
+                dot(painter, at(x, y), 1.4, blue);
+            }
         }
         Icon::Outlier => {
             // A bunch of points, and one apart from it with a ring around.

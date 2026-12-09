@@ -51,28 +51,36 @@ impl Session {
     /// included. When one changed, it and the ones after it (which may use it) are dropped and
     /// computed again.
     pub(in crate::session) fn sync_calcs(&mut self) {
+        // Which dataset a compare modifier means: by id, or by the first file of a restored session.
+        let places: Vec<(u64, Option<PathBuf>)> = self.datasets.iter().map(|d| (d.id, d.frames.first().map(|f| f.path.clone()))).collect();
+        let other_of = |c: &Compare| -> Option<u64> {
+            c.other.filter(|id| places.iter().any(|p| p.0 == *id)).or_else(|| places.iter().find(|p| c.file.is_some() && p.1 == c.file).map(|p| p.0))
+        };
         for d in &mut self.datasets {
             if d.object.is_none() {
                 continue;
             }
-            let want: Vec<(u64, String, String)> = active_modifiers(&self.groups, d)
+            let own = d.id;
+            let want: Vec<(u64, String, String, Option<CompareSpec>)> = active_modifiers(&self.groups, d)
                 .into_iter()
-                .filter_map(|m| match m.kind {
-                    ModifierKind::Calculator(c) => Some((m.id, c.name, c.expr)),
-                    _ => None,
+                .flat_map(|m| match m.kind {
+                    ModifierKind::Calculator(c) => vec![(m.id, c.name, c.expr, None)],
+                    ModifierKind::Compare(c) => compare_calcs(m.id, &c, other_of(&c).filter(|o| *o != own)),
+                    _ => vec![],
                 })
                 .collect();
             let have: Vec<(u64, String, String)> = d.calcs.iter().map(|c| (c.id, c.name.clone(), c.expr.clone())).collect();
-            if want == have {
+            let want_key: Vec<(u64, String, String)> = want.iter().map(|w| (w.0, w.1.clone(), w.2.clone())).collect();
+            if want_key == have {
                 continue;
             }
-            let keep = want.iter().zip(&have).take_while(|(a, b)| a == b).count();
+            let keep = want_key.iter().zip(&have).take_while(|(a, b)| a == b).count();
             let coloured = d.color_by.clone();
             while d.calcs.len() > keep {
                 d.remove_calc(d.calcs.len() - 1);
             }
-            for (id, name, expr) in want.into_iter().skip(keep) {
-                d.calcs.push(Calc { id, name, expr, error: None, produced: false });
+            for (id, name, expr, compare) in want.into_iter().skip(keep) {
+                d.calcs.push(Calc { id, name, expr, error: None, produced: false, compare });
             }
             // Colouring by a recomputed attribute carries on, with the new values (and the chosen range).
             if let ColorBy::Attribute(n) = &coloured
@@ -92,9 +100,13 @@ impl Session {
     }
 
     /// Compute calculator attributes that are missing from the data on hand: static data, and every
-    /// cached frame (frames that arrive later are caught up on the next update).
+    /// cached frame (frames that arrive later are caught up on the next update). A comparison with another
+    /// sequence needs the frame of that one too, and is worked out for one frame at a time (the one wanted first).
     pub(in crate::session) fn run_calcs(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
-        for d in &mut self.datasets {
+        let wanted_at = self.timeline.current_time();
+        let mut comparisons_left = 1;
+        for di in 0..self.datasets.len() {
+            let d = &mut self.datasets[di];
             let Some(obj) = d.object else { continue };
             if d.calcs.is_empty() {
                 continue;
@@ -122,19 +134,57 @@ impl Session {
                 }
                 d.static_calc_done = d.calcs.len();
             } else {
-                let Dataset { calcs, cache, .. } = &mut *d;
-                for f in cache.values_mut() {
+                // (Out of the dataset while this goes on, so that the others can be looked at.)
+                let (own, target) = (d.id, wanted_at.map(|t| d.target_frame(t)));
+                let (model, numbers) = (d.model, d.frames.iter().map(|f| f.number).collect::<Vec<_>>());
+                let (mut cache, mut calcs) = (std::mem::take(&mut d.cache), std::mem::take(&mut d.calcs));
+                let mut order: Vec<usize> = cache.keys().copied().collect();
+                order.sort_by_key(|i| (Some(*i) != target, *i));
+                for i in order {
+                    let Some(f) = cache.get_mut(&i) else { continue };
                     while f.calcs_done < calcs.len() {
-                        let i = f.calcs_done;
-                        if let Some(a) = compute_calc(&mut calcs[i], &f.data.attrs, Some(&f.data.positions)) {
-                            calcs[i].produced = true;
+                        let k = f.calcs_done;
+                        let made = match calcs[k].compare.clone() {
+                            None => compute_calc(&mut calcs[k], &f.data.attrs, Some(&f.data.positions)),
+                            Some(spec) => {
+                                let Some(number) = numbers.get(i).copied() else { break };
+                                // The same frame of the other sequence: wait for it to come in.
+                                let Some(other) = self.datasets.iter().find(|o| o.id == spec.other && o.id != own) else {
+                                    calcs[k].error = Some("the other sequence is gone".into());
+                                    f.calcs_done += 1;
+                                    continue;
+                                };
+                                let j = other.target_frame(number);
+                                if other.failed.contains_key(&j) {
+                                    calcs[k].error =
+                                        Some(format!("frame {} of the other sequence could not be read", other.frames.get(j).map_or(number, |f| f.number)));
+                                    f.calcs_done += 1;
+                                    continue;
+                                }
+                                let Some(theirs) = other.cache.get(&j) else { break };
+                                // (Its own calculator attributes may be what is compared; unless it waits for this one in turn.)
+                                if theirs.calcs_done < other.calcs.len() && !other.calcs.iter().any(|c| c.compare.is_some()) {
+                                    break;
+                                }
+                                if comparisons_left == 0 {
+                                    break;
+                                }
+                                comparisons_left -= 1;
+                                compare_frames(&mut calcs[k], &spec, &f.data, &model, &theirs.data, &other.model)
+                            }
+                        };
+                        if let Some(a) = made {
+                            calcs[k].produced = true;
                             fresh.push((a.name.clone(), a.range));
                             f.data.attrs.push(a);
                         }
                         f.calcs_done += 1;
                     }
                 }
+                let d = &mut self.datasets[di];
+                (d.cache, d.calcs) = (cache, calcs);
             }
+            let d = &mut self.datasets[di];
             for (name, range) in fresh {
                 if !d.attr_names.contains(&name) {
                     d.attr_names.push(name.clone());
@@ -143,4 +193,63 @@ impl Session {
             }
         }
     }
+}
+
+/// The attributes a compare modifier makes (the values of the other sequence first, when they are kept, for the
+/// difference to take from there), with the dataset it compares with. None if it has nothing to compare yet.
+fn compare_calcs(id: u64, c: &Compare, other: Option<u64>) -> Vec<(u64, String, String, Option<CompareSpec>)> {
+    let (Some(other), Some(attribute)) = (other, c.attribute.clone()) else { return vec![] };
+    let spec = |values: bool, from: Option<String>| CompareSpec { other, attribute: attribute.clone(), method: c.method, reach: c.reach, values, from };
+    let text = |values: bool| {
+        format!("{attribute} compared with #{other}, {:?}, reach {}{}", c.method, c.reach, if values { ", the values of the other" } else { "" })
+    };
+    let mut out = vec![];
+    if c.keep_other {
+        out.push((id, c.other_name(), text(true), Some(spec(true, None))));
+    }
+    out.push((id, c.difference_name(), text(false), Some(spec(false, c.keep_other.then(|| c.other_name())))));
+    out
+}
+
+/// The points where the transform `model` puts them.
+fn in_world<'a>(points: &'a [Vec3], model: &Mat4) -> Cow<'a, [Vec3]> {
+    if *model == Mat4::IDENTITY { Cow::Borrowed(points) } else { Cow::Owned(points.iter().map(|p| model.transform_point3(*p)).collect()) }
+}
+
+/// The values of `spec.attribute` of frame `theirs` at the places of the particles of `mine`, or what they differ by.
+/// Both sit in the world where their transforms put them.
+fn compare_frames(c: &mut Calc, spec: &CompareSpec, mine: &FrameData, mine_model: &Mat4, theirs: &FrameData, theirs_model: &Mat4) -> Option<Attribute> {
+    c.error = None;
+    let fail = |c: &mut Calc, e: String| {
+        c.error = Some(e);
+        None
+    };
+    if mine.attrs.iter().any(|a| a.name == c.name) {
+        return fail(c, "an attribute with this name already exists".into());
+    }
+    let Some(b) = theirs.attrs.iter().find(|a| a.name == spec.attribute) else { return fail(c, format!("the other sequence has no {}", spec.attribute)) };
+    let a = mine.attrs.iter().find(|a| a.name == spec.attribute);
+    if !spec.values && a.is_none() {
+        return fail(c, format!("this data has no {}", spec.attribute));
+    }
+    // (A difference takes the values of the other from the attribute that keeps them, if there is one.)
+    let kept = spec.from.as_ref().and_then(|n| mine.attrs.iter().find(|a| a.name == *n));
+    let sampled: Cow<[f32]> = match kept {
+        Some(k) if !spec.values => Cow::Borrowed(&k.values),
+        _ => Cow::Owned(kf_core::compare::sample(
+            &in_world(&theirs.positions, theirs_model),
+            &b.values,
+            &in_world(&mine.positions, mine_model),
+            spec.method,
+            spec.reach,
+        )),
+    };
+    let values: Vec<f32> = match (spec.values, a) {
+        (false, Some(a)) => a.values.iter().zip(sampled.iter()).map(|(x, y)| x - y).collect(),
+        _ => sampled.into_owned(),
+    };
+    if values.len() != mine.positions.len() {
+        return fail(c, "the values do not line up with the points".into());
+    }
+    Some(Attribute::new(c.name.clone(), values))
 }

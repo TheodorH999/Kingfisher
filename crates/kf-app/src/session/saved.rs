@@ -78,7 +78,7 @@ impl Session {
                     visible: g.visible,
                     parent: g.parent,
                     collapsed: g.collapsed,
-                    modifiers: g.modifiers.iter().map(SavedModifier::of).collect(),
+                    modifiers: g.modifiers.iter().map(|m| self.saved_modifier(m)).collect(),
                 })
                 .collect(),
             datasets,
@@ -124,6 +124,22 @@ impl Session {
         }
     }
 
+    /// A modifier as it is saved: what it refers to in another dataset is named by that dataset's first file.
+    pub(in crate::session) fn saved_modifier(&self, m: &Modifier) -> SavedModifier {
+        let mut saved = SavedModifier::of(m);
+        let first_file = |id: Option<u64>| id.and_then(|id| self.datasets.iter().find(|d| d.id == id)).and_then(|d| d.frames.first().map(|f| f.path.clone()));
+        match (&m.kind, &mut saved.kind) {
+            (ModifierKind::Compare(c), SavedKind::Compare { file, .. }) => *file = first_file(c.other).or_else(|| c.file.clone()),
+            (ModifierKind::ClipPlane(c), SavedKind::ClipPlane { clip_mesh, .. }) => {
+                if let ClipShape::Mesh { dataset, file } = &c.shape {
+                    *clip_mesh = first_file(*dataset).or_else(|| file.clone());
+                }
+            }
+            _ => {}
+        }
+        saved
+    }
+
     /// How one dataset is set up, with or without the list of its files (a sequence has thousands).
     pub(in crate::session) fn saved_dataset(&self, d: &Dataset, with_files: bool) -> SavedDataset {
         let customs: Vec<(Colormap, String)> = self.renderer.custom_colormaps().into_iter().map(|(c, _, src)| (c, src.to_string())).collect();
@@ -140,7 +156,7 @@ impl Session {
             lock_range: d.lock_range,
             notation: d.notation as u8,
             style: d.object.and_then(|o| self.renderer.object(o)).map(|o| SavedStyle::of(&o.style, &customs)),
-            modifiers: d.modifiers.iter().map(SavedModifier::of).collect(),
+            modifiers: d.modifiers.iter().map(|m| self.saved_modifier(m)).collect(),
         }
     }
 
@@ -157,7 +173,7 @@ impl Session {
                     visible: g.visible,
                     parent: g.parent,
                     collapsed: false,
-                    modifiers: g.modifiers.iter().map(SavedModifier::of).collect(),
+                    modifiers: g.modifiers.iter().map(|m| self.saved_modifier(m)).collect(),
                 })
                 .collect(),
             datasets: self.datasets.iter().filter(|d| !d.frames.is_empty()).map(|d| self.saved_dataset(d, false)).collect(),

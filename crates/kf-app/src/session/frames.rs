@@ -306,6 +306,7 @@ impl Session {
                         | ModifierKind::Pathlines(_)
                         | ModifierKind::Streaklines(_)
                         | ModifierKind::Outliers(_)
+                        | ModifierKind::Compare(_)
                         | ModifierKind::Displace(_) => vec![],
                     })
                     .take(kf_render::MAX_CLIP_PLANES)
@@ -315,8 +316,11 @@ impl Session {
             if let (true, Some(t)) = (d.is_animated(), t) {
                 let i = d.target_frame(t);
                 let (mut replaced, mut volume_changed) = (false, false);
+                // (A comparison with another sequence has to be done first, or the frame would show without it.)
+                let compares = d.calcs.iter().any(|c| c.compare.is_some());
+                let calcs = d.calcs.len();
                 if d.shown != Some(i)
-                    && let Some(c) = d.cache.get_mut(&i)
+                    && let Some(c) = d.cache.get_mut(&i).filter(|c| !compares || c.calcs_done >= calcs)
                 {
                     let started = std::time::Instant::now();
                     // A frame with a mesh of its own that differs from the one shown takes its place.

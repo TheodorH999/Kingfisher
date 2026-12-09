@@ -178,6 +178,102 @@ fn curves_over_time_are_read_for_the_whole_sequence_and_for_the_probed_particle(
     std::fs::remove_dir_all(dir).ok();
 }
 
+/// Write the frames of a sequence of particles on a lattice: `n` along each side, `spacing` apart from `shift`, with
+/// the pressure `x + offset + 10 * frame`, and `extra` more particles.
+fn write_lattice_frames(dir: &std::path::Path, frames: usize, n: usize, spacing: f32, shift: f32, offset: f32, extra: &[[f32; 3]]) {
+    std::fs::create_dir_all(dir).unwrap();
+    for f in 0..frames {
+        let mut rows = String::new();
+        let mut count = 0;
+        for k in 0..n {
+            for j in 0..n {
+                for i in 0..n {
+                    let x = shift + i as f32 * spacing;
+                    rows += &format!("{x} {} {} {}\n", shift + j as f32 * spacing, shift + k as f32 * spacing, x + offset + 10.0 * f as f32);
+                    count += 1;
+                }
+            }
+        }
+        for p in extra {
+            rows += &format!("{} {} {} {}\n", p[0], p[1], p[2], p[0] + offset + 10.0 * f as f32);
+            count += 1;
+        }
+        std::fs::write(
+            dir.join(format!("f_{f:04}.ply")),
+            format!("ply\nformat ascii 1.0\nelement vertex {count}\nproperty float x\nproperty float y\nproperty float z\nproperty float pressure\nend_header\n{rows}"),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn a_sequence_is_compared_with_another_one_that_has_other_particles() {
+    let Some((dev, q)) = gpu() else { return };
+    let root = std::env::temp_dir().join(format!("kf-compare-{}", std::process::id()));
+    let (a, b) = (root.join("a"), root.join("b"));
+    // 5 x 5 x 5 particles a unit apart, and one far away; the other has 9 x 9 x 9 half a unit apart, 0.2 off, and a pressure higher by 1.
+    write_lattice_frames(&a, 3, 5, 1.0, 0.0, 0.0, &[[50.0, 50.0, 50.0]]);
+    write_lattice_frames(&b, 3, 9, 0.5, -0.2, 1.0, &[]);
+    let ctx = egui::Context::default();
+    let mut s = Session::new(&dev, &q);
+    s.open(&ctx, vec![a.join("f_0000.ply")]);
+    s.open(&ctx, vec![b.join("f_0000.ply")]);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets.len() == 2 && s.datasets.iter().all(|d| d.object.is_some()));
+    let (da, db) = (s.datasets[0].id, s.datasets[1].id);
+    let m = s.add_modifier(da, None, NewModifier::Compare).unwrap();
+    let ModifierKind::Compare(c) = s.modifiers_of(da.into()).unwrap()[0].kind.clone() else { panic!() };
+    assert_eq!((c.other, c.attribute.as_deref()), (Some(db), Some("pressure")), "the other sequence and a shared attribute at once");
+    let diff = |s: &Session, frame: usize| s.datasets[0].cache.get(&frame).and_then(|c| c.data.attrs.iter().find(|x| x.name == "pressure diff").cloned());
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| diff(s, 0).is_some());
+    let d = diff(&s, 0).unwrap();
+    let positions = s.datasets[0].cache[&0].data.positions.clone();
+    // The inside of the lattice sees the other all around: this is lower by the 1 the other is higher by.
+    for (p, v) in positions.iter().zip(&d.values).filter(|(p, _)| p.min_element() >= 1.0 && p.max_element() <= 3.0) {
+        assert!((v + 1.0).abs() < 0.1, "{p}: {v}");
+    }
+    // The particle far from all of the other has no value, and is left out of the picture.
+    let strays = d.values.iter().filter(|v| v.is_nan()).count();
+    assert_eq!(strays, 1);
+    s.update(&ctx, &dev, &q, 0.0);
+    let o = s.renderer.object(s.datasets[0].object.unwrap()).unwrap();
+    assert_eq!(o.active_filter.as_deref(), Some("pressure diff"));
+    // The next frames follow, one at a time, and keep the difference of 1 (the pressure of both grows by 10).
+    s.timeline.cur = 2;
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].shown == Some(2) && diff(s, 2).is_some());
+    let d2 = diff(&s, 2).unwrap();
+    for (p, v) in positions.iter().zip(&d2.values).filter(|(p, _)| p.min_element() >= 1.0 && p.max_element() <= 3.0) {
+        assert!((v + 1.0).abs() < 0.1, "{p}: {v}");
+    }
+    // The values of the other, kept, and the difference taken from them.
+    if let Some(ModifierKind::Compare(c)) = s.modifiers_of_mut(da.into()).unwrap().iter_mut().find(|x| x.id == m).map(|x| &mut x.kind) {
+        c.keep_other = true;
+        c.method = CompareMethod::Nearest;
+        c.reach = 1.0;
+    }
+    let other = |s: &Session| s.datasets[0].cache.get(&2).and_then(|c| c.data.attrs.iter().find(|x| x.name == "pressure diff (other)").cloned());
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| other(s).is_some() && diff(s, 2).is_some() && s.datasets[0].calcs.len() == 2);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].cache.get(&2).is_some_and(|c| c.calcs_done == 2));
+    let (v, dd) = (other(&s).unwrap(), diff(&s, 2).unwrap());
+    let mine = s.datasets[0].cache[&2].data.attrs.iter().find(|x| x.name == "pressure").unwrap().values.clone();
+    for ((mine, other), diff) in mine.iter().zip(&v.values).zip(&dd.values) {
+        if other.is_finite() {
+            assert_eq!(*diff, mine - other);
+        } else {
+            assert!(diff.is_nan());
+        }
+    }
+    // The other is saved by its first file, and found again by it.
+    let saved = s.saved_modifier(&s.modifiers_of(da.into()).unwrap()[0]);
+    assert!(matches!(&saved.kind, SavedKind::Compare { file: Some(f), .. } if *f == b.join("f_0000.ply")));
+    let ModifierKind::Compare(back) = saved.to_kind() else { panic!() };
+    assert_eq!((back.other, back.file.clone()), (None, Some(b.join("f_0000.ply"))));
+    // Taking the other away takes the difference with it.
+    s.remove(db);
+    s.update(&ctx, &dev, &q, 0.0);
+    assert!(s.datasets[0].calcs.is_empty() && !s.datasets[0].attr_names.iter().any(|n| n.starts_with("pressure diff")));
+    std::fs::remove_dir_all(root).ok();
+}
+
 #[test]
 fn several_datasets_share_one_plot_and_are_read_one_after_the_other() {
     let Some((dev, q)) = gpu() else { return };

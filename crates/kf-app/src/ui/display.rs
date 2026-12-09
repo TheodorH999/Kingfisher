@@ -146,6 +146,13 @@ impl App {
                 .filter(|d| Some(d.id) != own && d.object.is_some() && !d.is_points())
                 .map(|d| (d.id, shown_name(d).to_string()))
                 .collect();
+            let others: Vec<(u64, String, Option<std::path::PathBuf>, Vec<String>)> = self
+                .session
+                .datasets
+                .iter()
+                .filter(|d| Some(d.id) != own && d.object.is_some() && d.is_points() && d.is_animated())
+                .map(|d| (d.id, shown_name(d).to_string(), d.frames.first().map(|f| f.path.clone()), d.attr_names.clone()))
+                .collect();
             let size = match owner {
                 ModOwner::Dataset(ds) => self.session.datasets.iter().find(|d| d.id == ds).and_then(|d| d.size_report()),
                 ModOwner::Group(_) => None,
@@ -186,7 +193,7 @@ impl App {
                 }
             });
             if let Some(m) = self.session.modifiers_of_mut(owner).and_then(|ms| ms.iter_mut().find(|m| m.id == mid)) {
-                modifier_panel(ui, m, PanelEnv { bounds, view_dir, attrs, hist, calc_errors, has_mesh, size, meshes, animated });
+                modifier_panel(ui, m, PanelEnv { bounds, view_dir, attrs, hist, calc_errors, has_mesh, size, meshes, animated, others });
                 modifier_shown = true;
             }
             if self.session.modifiers_of(owner).is_some_and(|ms| ms.iter().any(|m| m.id == mid && matches!(m.kind, ModifierKind::Outliers(_)))) {

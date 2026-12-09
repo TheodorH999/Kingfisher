@@ -549,6 +549,80 @@ pub(crate) fn round_factor(f: f32) -> f32 {
     if unit >= 1.0 { (f / unit).round() * unit } else { (f / unit).round() / (1.0 / unit).round() }
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compare_panel(
+    ui: &mut egui::Ui,
+    id: u64,
+    enabled: &mut bool,
+    c: &mut Compare,
+    attrs: &[(String, (f32, f32))],
+    others: &[(u64, String, Option<std::path::PathBuf>, Vec<String>)],
+    errors: &[(String, String)],
+    animated: bool,
+) {
+    enabled_row(
+        ui,
+        "Compare",
+        enabled,
+        "Sets an attribute against the same attribute of another sequence of particles, frame by frame (the frames with the same number), and makes the difference an attribute of this one, to color, cut, plot and so on. The other sequence has other particles: its values are brought to the places of these, from the particles around. Both sit where their transforms put them.",
+    );
+    if !animated {
+        ui.label("A comparison works frame by frame, so it needs a sequence.");
+        return;
+    }
+    // (A restored session names the other sequence by its first file.)
+    let chosen = c.other.filter(|id| others.iter().any(|o| o.0 == *id)).or_else(|| others.iter().find(|o| c.file.is_some() && o.2 == c.file).map(|o| o.0));
+    if others.is_empty() {
+        ui.label("There is no other sequence of particles to compare with.");
+        return;
+    }
+    egui::ComboBox::from_id_salt(("compare-other", id))
+        .selected_text(chosen.and_then(|id| others.iter().find(|o| o.0 == id)).map_or_else(|| "(choose)".to_string(), |o| o.1.clone()))
+        .show_ui(ui, |ui| {
+            for (other, name, file, _) in others {
+                if ui.selectable_label(chosen == Some(*other), name).clicked() {
+                    (c.other, c.file) = (Some(*other), file.clone());
+                }
+            }
+        });
+    ui.label("compared with");
+    // What both have.
+    let theirs = chosen.and_then(|id| others.iter().find(|o| o.0 == id)).map(|o| &o.3[..]).unwrap_or(&[]);
+    let common: Vec<&String> = attrs.iter().map(|a| &a.0).filter(|n| theirs.contains(n)).collect();
+    egui::ComboBox::from_id_salt(("compare-attribute", id)).selected_text(c.attribute.clone().unwrap_or_else(|| "(choose)".to_string())).show_ui(ui, |ui| {
+        for n in &common {
+            ui.selectable_value(&mut c.attribute, Some((*n).clone()), n.as_str());
+        }
+    });
+    ui.label("attribute");
+    if chosen.is_some() && common.is_empty() {
+        ui.label("The two have no attribute in common.");
+    }
+    ui.horizontal(|ui| {
+        ui.label("Values from");
+        ui.selectable_value(&mut c.method, CompareMethod::Average, "Average")
+            .on_hover_text("A weighted average of the particles around, the nearer the heavier: smooth, and the same wherever the particles are laid out");
+        ui.selectable_value(&mut c.method, CompareMethod::Nearest, "Nearest")
+            .on_hover_text("The value of the nearest particle: exact, but as jumpy as the particles are");
+    });
+    ui.add(egui::DragValue::new(&mut c.reach).range(0.5..=20.0).speed(0.05).prefix("reach ").suffix(" x spacing").max_decimals(2))
+        .on_hover_text("How far a particle of the other sequence counts, in times the usual distance between its particles. Larger smooths more and fills gaps; smaller is truer to the places.");
+    ui.horizontal(|ui| {
+        ui.label("Name");
+        let auto = c.difference_name();
+        ui.add(egui::TextEdit::singleline(&mut c.name).hint_text(auto).desired_width(140.0));
+    });
+    ui.checkbox(&mut c.keep_other, "Keep the values of the other")
+        .on_hover_text("Also makes an attribute with the values of the other sequence at these places");
+    ui.checkbox(&mut c.hide_uncovered, "Leave out particles without a value").on_hover_text(
+        "A particle with none of the other sequence within reach has no value. Left out of the picture and of the numbers, unless a threshold decides.",
+    );
+    for (dataset, message) in errors {
+        ui.colored_label(egui::Color32::LIGHT_RED, format!("{dataset}: {message}"));
+    }
+    ui.weak("Difference: this minus the other. Needs the same frame numbers; a frame waits until the other's is read.");
+}
+
 pub(crate) fn pathlines_panel(ui: &mut egui::Ui, enabled: &mut bool, p: &mut Pathlines, animated: bool) {
     enabled_row(
         ui,
@@ -624,7 +698,7 @@ pub(crate) fn add_to_selection(session: &mut Session, target: impl Into<ModOwner
 }
 
 /// The modifiers in the order they are offered.
-pub(crate) const MODIFIERS: [NewModifier; 13] = [
+pub(crate) const MODIFIERS: [NewModifier; 14] = [
     NewModifier::ClipPlane,
     NewModifier::Transform,
     NewModifier::Displace,
@@ -638,6 +712,7 @@ pub(crate) const MODIFIERS: [NewModifier; 13] = [
     NewModifier::Pathlines,
     NewModifier::Streaklines,
     NewModifier::Outliers,
+    NewModifier::Compare,
 ];
 
 /// Whether what was typed narrows down to this modifier.
@@ -663,6 +738,7 @@ pub(crate) fn modifier_text(which: NewModifier) -> (&'static str, &'static str) 
         NewModifier::Displace => ("Displace", "Move the points by a vector, such as a displacement"),
         NewModifier::Streaklines => ("Streaklines", "Lines for the points that pass through a box"),
         NewModifier::Outliers => ("Outliers", "Mark the points with broken values, far from the rest or too fast"),
+        NewModifier::Compare => ("Compare", "Set an attribute against the same one of another sequence of points"),
     }
 }
 
@@ -687,10 +763,12 @@ pub(crate) struct PanelEnv {
     pub(crate) meshes: Vec<(u64, String)>,
     /// The data is a sequence (pathlines need one).
     pub(crate) animated: bool,
+    /// The other sequences of particles a compare can use: id, name, first file and attribute names.
+    pub(crate) others: Vec<(u64, String, Option<std::path::PathBuf>, Vec<String>)>,
 }
 
 pub(crate) fn modifier_panel(ui: &mut egui::Ui, m: &mut Modifier, env: PanelEnv) {
-    let PanelEnv { bounds, view_dir, attrs, hist, calc_errors, has_mesh, size, meshes, animated } = env;
+    let PanelEnv { bounds, view_dir, attrs, hist, calc_errors, has_mesh, size, meshes, animated, others } = env;
     let meshes = &meshes[..];
     let (attrs, calc_errors) = (&attrs[..], &calc_errors[..]);
     let slice = matches!(m.kind, ModifierKind::Slice(_));
@@ -707,6 +785,7 @@ pub(crate) fn modifier_panel(ui: &mut egui::Ui, m: &mut Modifier, env: PanelEnv)
         ModifierKind::Displace(x) => return displace_panel(ui, &mut m.enabled, x, bounds, attrs),
         ModifierKind::Streaklines(s) => return streaklines_panel(ui, &mut m.enabled, s, bounds, animated),
         ModifierKind::Outliers(o) => return outliers_panel(ui, &mut m.enabled, o, bounds, attrs),
+        ModifierKind::Compare(c) => return compare_panel(ui, m.id, &mut m.enabled, c, attrs, &others, calc_errors, animated),
     };
     enabled_row(
         ui,

@@ -1,7 +1,7 @@
 //! Datasets, background loading, frame cache and the global timeline.
 use crate::displace;
 use crate::outliers;
-use crate::persist::{SavedColor, SavedDataset, SavedGroup, SavedModifier, SavedSession, SavedStyle};
+use crate::persist::{SavedColor, SavedDataset, SavedGroup, SavedKind, SavedModifier, SavedSession, SavedStyle};
 use crate::plot;
 use crate::probe;
 use crate::streaks;
