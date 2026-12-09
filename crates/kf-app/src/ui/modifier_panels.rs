@@ -576,25 +576,30 @@ pub(crate) fn compare_panel(
         ui.label("There is no other sequence of particles to compare with.");
         return;
     }
-    egui::ComboBox::from_id_salt(("compare-other", id))
-        .selected_text(chosen.and_then(|id| others.iter().find(|o| o.0 == id)).map_or_else(|| "(choose)".to_string(), |o| o.1.clone()))
-        .show_ui(ui, |ui| {
-            for (other, name, file, _) in others {
-                if ui.selectable_label(chosen == Some(*other), name).clicked() {
-                    (c.other, c.file) = (Some(*other), file.clone());
+    ui.horizontal(|ui| {
+        ui.label("Compare with");
+        egui::ComboBox::from_id_salt(("compare-other", id))
+            .selected_text(chosen.and_then(|id| others.iter().find(|o| o.0 == id)).map_or_else(|| "(choose)".to_string(), |o| o.1.clone()))
+            .show_ui(ui, |ui| {
+                for (other, name, file, _) in others {
+                    if ui.selectable_label(chosen == Some(*other), name).clicked() {
+                        (c.other, c.file) = (Some(*other), file.clone());
+                    }
                 }
-            }
-        });
-    ui.label("compared with");
-    // What both have.
-    let theirs = chosen.and_then(|id| others.iter().find(|o| o.0 == id)).map(|o| &o.3[..]).unwrap_or(&[]);
-    let common: Vec<&String> = attrs.iter().map(|a| &a.0).filter(|n| theirs.contains(n)).collect();
-    egui::ComboBox::from_id_salt(("compare-attribute", id)).selected_text(c.attribute.clone().unwrap_or_else(|| "(choose)".to_string())).show_ui(ui, |ui| {
-        for n in &common {
-            ui.selectable_value(&mut c.attribute, Some((*n).clone()), n.as_str());
-        }
+            });
     });
-    ui.label("attribute");
+    // What both have: a vector is one entry, with a second drop-down for its length or one of its components.
+    let chosen = c.other.filter(|id| others.iter().any(|o| o.0 == *id)).or(chosen);
+    let theirs = chosen.and_then(|id| others.iter().find(|o| o.0 == id)).map(|o| &o.3[..]).unwrap_or(&[]);
+    let common: Vec<String> = attrs.iter().map(|a| a.0.clone()).filter(|n| theirs.contains(n)).collect();
+    // (Another sequence may not have what was chosen.)
+    if chosen.is_some() && c.attribute.as_ref().is_none_or(|a| !common.contains(a)) {
+        c.attribute = common.iter().find(|n| *n != "id").or(common.first()).cloned();
+    }
+    ui.horizontal(|ui| {
+        ui.label("Attribute");
+        attribute_picker(ui, &format!("compare-attribute-{id}"), &common, &mut c.attribute);
+    });
     if chosen.is_some() && common.is_empty() {
         ui.label("The two have no attribute in common.");
     }

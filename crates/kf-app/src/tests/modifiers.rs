@@ -118,6 +118,26 @@ fn an_exaggeration_factor_is_a_number_one_would_type() {
 }
 
 #[test]
+fn a_compare_offers_what_both_have_and_a_vector_by_its_parts() {
+    let ctx = egui::Context::default();
+    let names = |v: &[&str]| v.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let attrs: Vec<(String, (f32, f32))> = names(&["vx", "vy", "vz", "v magnitude", "pressure", "mass"]).into_iter().map(|n| (n, (0.0, 1.0))).collect();
+    let others = vec![(7u64, "other".to_string(), None, names(&["vx", "vy", "vz", "v magnitude", "pressure"]))];
+    let mut c = Compare::new(Some("mass".into()));
+    c.other = Some(7);
+    let mut enabled = true;
+    let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 600.0))), ..Default::default() };
+    let _ = ctx.run_ui(input, |ui| compare_panel(ui, 1, &mut enabled, &mut c, &attrs, &others, &[], true));
+    // What the other does not have is replaced by what it has.
+    assert_eq!(c.attribute.as_deref(), Some("vx"));
+    // The vector is one entry, with its length and components under it.
+    let common = names(&["vx", "vy", "vz", "v magnitude", "pressure"]);
+    let groups = attribute_groups(&common);
+    assert_eq!(groups.len(), 1);
+    assert_eq!((groups[0].0.as_str(), groups[0].1.iter().map(|p| p.0).collect::<Vec<_>>()), ("v", vec!["Magnitude", "X", "Y", "Z"]));
+}
+
+#[test]
 fn the_m_window_puts_a_modifier_on_the_selected_dataset_and_only_a_slice_goes_under_a_slice() {
     let Some(paths) = files(&["sphere_scalar.ply", "torus_quads.ply"]) else { return };
     let Some((mut h, ds, _)) = Harness::with_files(paths, 0) else { return };
