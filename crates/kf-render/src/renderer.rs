@@ -627,6 +627,14 @@ fn write_active(o: &SceneObject, queue: &wgpu::Queue, positions: &[Vec3], attrs:
 }
 
 fn write_scalars(gpu: &Gpu, queue: &wgpu::Queue, values: &[f32], filter: bool) -> bool {
+    // A value that is no number lies in no range, but the shader's comparisons with it are all false, which would let it
+    // through: it becomes infinity, which is outside any.
+    let cleaned: std::borrow::Cow<[f32]> = if filter && values.iter().any(|v| v.is_nan()) {
+        std::borrow::Cow::Owned(values.iter().map(|v| if v.is_nan() { f32::INFINITY } else { *v }).collect())
+    } else {
+        std::borrow::Cow::Borrowed(values)
+    };
+    let values = &*cleaned;
     match gpu {
         Gpu::Mesh { scalar, filter: fb, .. } => {
             let buf = if filter { fb } else { scalar };

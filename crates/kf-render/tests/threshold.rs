@@ -161,6 +161,27 @@ fn threshold_removes_points() {
 }
 
 #[test]
+fn points_whose_value_is_no_number_are_not_in_any_range() {
+    let mut positions = vec![];
+    for j in -8..=8 {
+        for i in -8..=8 {
+            positions.push(Vec3::new(i as f32 * 0.25, j as f32 * 0.25, 0.0));
+        }
+    }
+    // Everything on the right has no value.
+    let values: Vec<f32> = positions.iter().map(|p| if p.x > 0.0 { f32::NAN } else { p.x }).collect();
+    let Some(mut sc) = Scene::new(Geometry::Points(PointCloud { positions, ..Default::default() })) else { return };
+    let style = &mut sc.renderer.object_mut(sc.id).unwrap().style;
+    style.point_size = 8.0;
+    (style.color_mode, style.color) = (kf_render::ColorMode::Solid, [1.0, 1.0, 1.0, 1.0]);
+    let id = sc.id;
+    assert!(sc.renderer.set_filter(&sc.queue, id, "x", &values, [f32::MIN, f32::MAX]));
+    let img = sc.shot();
+    assert!(sc.lit_near(&img, LEFT), "what has a value stays");
+    assert!(!sc.lit_near(&img, RIGHT), "what has none is cut");
+}
+
+#[test]
 fn a_wrong_sized_filter_is_refused() {
     let Some(mut sc) = Scene::new(Geometry::Mesh(grid_mesh())) else { return };
     let id = sc.id;
