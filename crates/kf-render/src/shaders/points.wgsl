@@ -47,7 +47,7 @@ struct VsOut {
     } else if (mode == 2u) {
         out.color = cmap(world[o.color_mode >> 8u]);
     } else if (mode == 3u) {
-        out.color = cmap(in.scalar);
+        out.color = base_color(world, in.scalar);
     } else {
         out.color = o.color.rgb;
     }

@@ -129,7 +129,7 @@ fn changed_fields<T: Serialize>(before: &T, after: &T) -> Vec<String> {
             "clip_mesh" => "mesh",
             "file" => "other sequence",
             "average" => "method",
-            "hide_uncovered" => "particles without a value",
+            "uncovered" => "particles without a value",
             "keep_other" => "values of the other",
             "show_widget" => "handles",
             "show_data" | "show_particles" => "data shown",

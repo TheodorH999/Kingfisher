@@ -83,6 +83,8 @@ pub struct CompareSpec {
     pub values: bool,
     /// For a difference: the attribute that holds those values already, if the modifier keeps them.
     pub from: Option<String>,
+    /// Where there is no value the difference is 0.
+    pub zero: bool,
 }
 
 /// What keeps a tensor an expression asks for from being used, if anything. `found`: whether it is there, and

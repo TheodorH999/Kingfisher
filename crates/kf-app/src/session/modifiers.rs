@@ -333,13 +333,37 @@ pub struct Compare {
     pub name: String,
     /// Also keep the values of the other sequence as an attribute (the name of the difference and " (other)").
     pub keep_other: bool,
-    /// Leave out the particles that have no value (none of the other sequence within reach), unless a threshold says otherwise.
-    pub hide_uncovered: bool,
+    /// What is done with the particles that have no value (none of the other sequence within reach).
+    pub uncovered: Uncovered,
+}
+
+/// What a compare modifier does with the particles that have no value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Uncovered {
+    /// Leave them out of the picture and of the numbers (unless a threshold decides).
+    Hide,
+    /// Draw them in this color, whatever is colored.
+    Color([u8; 3]),
+    /// Let the difference be 0 there.
+    Zero,
+}
+
+impl Uncovered {
+    pub const GREY: [u8; 3] = [140, 140, 140];
 }
 
 impl Compare {
     pub fn new(attribute: Option<String>) -> Self {
-        Self { other: None, file: None, attribute, method: CompareMethod::Average, reach: 2.0, name: String::new(), keep_other: false, hide_uncovered: true }
+        Self {
+            other: None,
+            file: None,
+            attribute,
+            method: CompareMethod::Average,
+            reach: 2.0,
+            name: String::new(),
+            keep_other: false,
+            uncovered: Uncovered::Hide,
+        }
     }
 
     /// Settings from saved values, kept inside what makes sense.
@@ -350,10 +374,10 @@ impl Compare {
         reach: f32,
         name: String,
         keep_other: bool,
-        hide_uncovered: bool,
+        uncovered: Uncovered,
     ) -> Self {
         let method = if average { CompareMethod::Average } else { CompareMethod::Nearest };
-        Self { other: None, file, attribute, method, reach: if reach.is_finite() { reach.clamp(0.5, 20.0) } else { 2.0 }, name, keep_other, hide_uncovered }
+        Self { other: None, file, attribute, method, reach: if reach.is_finite() { reach.clamp(0.5, 20.0) } else { 2.0 }, name, keep_other, uncovered }
     }
 
     /// What the difference is called.

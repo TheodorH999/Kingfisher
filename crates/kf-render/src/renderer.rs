@@ -300,6 +300,8 @@ struct ObjectUniform {
     vol_from_world: [[f32; 4]; 4],
     /// Slot + 1 of the clip mesh's grid (0: none), whether to keep what is outside, padding.
     vol: [u32; 4],
+    /// The color of a value that is no number (red, green, blue, and 1 if there is one).
+    missing: [f32; 4],
 }
 
 #[repr(C)]
@@ -471,6 +473,8 @@ pub struct SceneObject {
     pub clip_planes: Vec<[f32; 4]>,
     /// Clipping by the inside of a mesh, besides the planes.
     pub clip_volume: Option<ClipVolume>,
+    /// The color of points whose value (the one they are colored by) is no number; they follow the colormap's range otherwise.
+    pub missing_color: Option<[f32; 3]>,
     /// Where the object sits in the world: its geometry is in object space and this moves it. Clip
     /// planes are in world space.
     pub model: glam::Mat4,
@@ -1786,6 +1790,7 @@ impl Renderer {
             glyphs_only: false,
             clip_planes: vec![],
             clip_volume: None,
+            missing_color: None,
             model: glam::Mat4::IDENTITY,
             color_seed: id,
             has_colors,
@@ -2120,6 +2125,7 @@ impl Renderer {
                 model: o.model.to_cols_array_2d(),
                 vol_from_world: o.clip_volume.map_or(glam::Mat4::IDENTITY, |v| v.from_world).to_cols_array_2d(),
                 vol: [o.clip_volume.map_or(0, |v| v.slot as u32 + 1), o.clip_volume.is_some_and(|v| !v.keep_inside) as u32, 0, 0],
+                missing: o.missing_color.map_or([0.0; 4], |c| [c[0], c[1], c[2], 1.0]),
             };
             queue.write_buffer(&o.uniform, 0, bytemuck::bytes_of(&u));
             if let Some(v) = &o.volume {

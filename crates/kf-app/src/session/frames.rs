@@ -288,6 +288,13 @@ impl Session {
                 o.model = d.model;
                 o.suppressed = d.group.is_some_and(|g| !group_shown(&self.groups, g));
                 o.masked = false;
+                o.missing_color = active.iter().find_map(|m| match &m.kind {
+                    ModifierKind::Compare(c) => match c.uncovered {
+                        Uncovered::Color(rgb) => Some(rgb.map(|v| v as f32 / 255.0)),
+                        _ => None,
+                    },
+                    _ => None,
+                });
                 o.style.face_orientation = active.iter().any(|m| m.kind == ModifierKind::FaceOrientation);
                 o.clip_planes = active
                     .iter()

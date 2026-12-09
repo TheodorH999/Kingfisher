@@ -2,6 +2,7 @@
 //! pick up where this one left off. Files are referenced by path, never copied.
 use crate::session::{
     Axes, Calculator, ClipPlane, ClipShape, ColorBy, Compare, Displace, Glyphs, Modifier, ModifierKind, Outliers, Pathlines, Streaklines, Threshold, Transform,
+    Uncovered,
 };
 use glam::Vec3;
 use kf_render::{Axis, Camera, Colormap, ObjectStyle, Representation};
@@ -328,9 +329,18 @@ pub enum SavedKind {
         name: String,
         #[serde(default)]
         keep_other: bool,
-        #[serde(default = "yes")]
-        hide_uncovered: bool,
+        #[serde(default)]
+        uncovered: SavedUncovered,
     },
+}
+
+/// What a compare modifier does with the particles that have no value.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+pub enum SavedUncovered {
+    #[default]
+    Hide,
+    Color([u8; 3]),
+    Zero,
 }
 
 const REPRESENTATIONS: [(Representation, &str); 6] = [
@@ -516,7 +526,11 @@ impl SavedModifier {
                 reach: c.reach,
                 name: c.name.clone(),
                 keep_other: c.keep_other,
-                hide_uncovered: c.hide_uncovered,
+                uncovered: match c.uncovered {
+                    Uncovered::Hide => SavedUncovered::Hide,
+                    Uncovered::Color(c) => SavedUncovered::Color(c),
+                    Uncovered::Zero => SavedUncovered::Zero,
+                },
             },
             ModifierKind::Pathlines(p) => SavedKind::Pathlines { count: p.count, length: p.length, color: p.color, show_particles: p.show_particles },
             ModifierKind::Glyphs(g) => {
@@ -591,8 +605,13 @@ impl SavedModifier {
                 Vec3::from(*size),
                 *show_widget,
             )),
-            SavedKind::Compare { file, attribute, average, reach, name, keep_other, hide_uncovered } => {
-                ModifierKind::Compare(Compare::sanitised(file.clone(), attribute.clone(), *average, *reach, name.clone(), *keep_other, *hide_uncovered))
+            SavedKind::Compare { file, attribute, average, reach, name, keep_other, uncovered } => {
+                let uncovered = match uncovered {
+                    SavedUncovered::Hide => Uncovered::Hide,
+                    SavedUncovered::Color(c) => Uncovered::Color(*c),
+                    SavedUncovered::Zero => Uncovered::Zero,
+                };
+                ModifierKind::Compare(Compare::sanitised(file.clone(), attribute.clone(), *average, *reach, name.clone(), *keep_other, uncovered))
             }
             SavedKind::Pathlines { count, length, color, show_particles } => {
                 ModifierKind::Pathlines(Pathlines::sanitised(*count, *length, *color, *show_particles))

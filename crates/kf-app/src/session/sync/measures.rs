@@ -199,9 +199,24 @@ impl Session {
 /// difference to take from there), with the dataset it compares with. None if it has nothing to compare yet.
 fn compare_calcs(id: u64, c: &Compare, other: Option<u64>) -> Vec<(u64, String, String, Option<CompareSpec>)> {
     let (Some(other), Some(attribute)) = (other, c.attribute.clone()) else { return vec![] };
-    let spec = |values: bool, from: Option<String>| CompareSpec { other, attribute: attribute.clone(), method: c.method, reach: c.reach, values, from };
+    let spec = |values: bool, from: Option<String>| CompareSpec {
+        other,
+        attribute: attribute.clone(),
+        method: c.method,
+        reach: c.reach,
+        values,
+        from,
+        zero: c.uncovered == Uncovered::Zero && !values,
+    };
     let text = |values: bool| {
-        format!("{attribute} compared with #{other}, {:?}, reach {}{}", c.method, c.reach, if values { ", the values of the other" } else { "" })
+        let zero = c.uncovered == Uncovered::Zero && !values;
+        format!(
+            "{attribute} compared with #{other}, {:?}, reach {}{}{}",
+            c.method,
+            c.reach,
+            if values { ", the values of the other" } else { "" },
+            if zero { ", 0 where there is none" } else { "" }
+        )
     };
     let mut out = vec![];
     if c.keep_other {
@@ -245,7 +260,7 @@ fn compare_frames(c: &mut Calc, spec: &CompareSpec, mine: &FrameData, mine_model
         )),
     };
     let values: Vec<f32> = match (spec.values, a) {
-        (false, Some(a)) => a.values.iter().zip(sampled.iter()).map(|(x, y)| x - y).collect(),
+        (false, Some(a)) => a.values.iter().zip(sampled.iter()).map(|(x, y)| if spec.zero && y.is_nan() { 0.0 } else { x - y }).collect(),
         _ => sampled.into_owned(),
     };
     if values.len() != mine.positions.len() {

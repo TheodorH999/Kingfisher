@@ -275,6 +275,41 @@ fn a_sequence_is_compared_with_another_one_that_has_other_particles() {
 }
 
 #[test]
+fn particles_without_neighbours_are_hidden_colored_or_zero() {
+    let Some((dev, q)) = gpu() else { return };
+    let root = std::env::temp_dir().join(format!("kf-uncovered-{}", std::process::id()));
+    let (a, b) = (root.join("a"), root.join("b"));
+    write_lattice_frames(&a, 2, 5, 1.0, 0.0, 0.0, &[[50.0, 50.0, 50.0]]);
+    write_lattice_frames(&b, 2, 9, 0.5, -0.2, 1.0, &[]);
+    let ctx = egui::Context::default();
+    let mut s = Session::new(&dev, &q);
+    s.open(&ctx, vec![a.join("f_0000.ply")]);
+    s.open(&ctx, vec![b.join("f_0000.ply")]);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets.len() == 2 && s.datasets.iter().all(|d| d.object.is_some()));
+    let da = s.datasets[0].id;
+    let m = s.add_modifier(da, None, NewModifier::Compare).unwrap();
+    let diff = |s: &Session| s.datasets[0].cache.get(&0).and_then(|c| c.data.attrs.iter().find(|x| x.name == "pressure diff").cloned());
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| diff(s).is_some());
+    assert_eq!(diff(&s).unwrap().values.iter().filter(|v| v.is_nan()).count(), 1, "hidden: no value");
+    let set = |s: &mut Session, u: Uncovered| {
+        if let Some(ModifierKind::Compare(c)) = s.modifiers_of_mut(da.into()).unwrap().iter_mut().find(|x| x.id == m).map(|x| &mut x.kind) {
+            c.uncovered = u;
+        }
+    };
+    // Colored: still no value, nothing is cut, and the object knows the color.
+    set(&mut s, Uncovered::Color([0, 255, 0]));
+    s.update(&ctx, &dev, &q, 0.0);
+    let o = s.renderer.object(s.datasets[0].object.unwrap()).unwrap();
+    assert!(o.active_filter.is_none(), "nothing is cut");
+    assert!(o.missing_color.is_some_and(|c| c[1] > 0.9 && c[0] < 0.1));
+    // Zero: a difference of 0 where there is no neighbour.
+    set(&mut s, Uncovered::Zero);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| diff(s).is_some_and(|d| d.values.iter().all(|v| v.is_finite())));
+    assert!(diff(&s).unwrap().values.contains(&0.0));
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
 fn several_datasets_share_one_plot_and_are_read_one_after_the_other() {
     let Some((dev, q)) = gpu() else { return };
     let root = std::env::temp_dir().join(format!("kf-plot-many-{}", std::process::id()));

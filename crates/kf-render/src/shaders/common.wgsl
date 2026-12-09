@@ -29,6 +29,8 @@ struct Object {
     vol_from_world: mat4x4<f32>,
     // x: slot + 1 of the clip mesh's grid (0: none), y: 1 = keep what is outside it
     vol: vec4<u32>,
+    // rgb: the color of a value that is no number, w: 1 if there is one
+    missing: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(0) @binding(1) var lut: texture_2d<f32>;
@@ -55,10 +57,18 @@ fn cmap(value: f32) -> vec3<f32> {
     return textureSampleLevel(lut, lut_samp, vec2<f32>(u, v), 0.0).rgb;
 }
 
+// Whether `v` is NaN, told by its bits (a comparison with NaN is not reliable on every GPU).
+fn is_no_number(v: f32) -> bool {
+    return (bitcast<u32>(v) & 0x7fffffffu) > 0x7f800000u;
+}
+
 // Surface color before lighting.
 fn base_color(world: vec3<f32>, scalar: f32) -> vec3<f32> {
     let mode = o.color_mode & 0xffu;
-    if (mode == 3u) { return cmap(scalar); }
+    if (mode == 3u) {
+        if (o.missing.w > 0.5 && is_no_number(scalar)) { return o.missing.rgb; }
+        return cmap(scalar);
+    }
     if (mode == 2u) { return cmap(world[o.color_mode >> 8u]); }
     return o.color.rgb;
 }

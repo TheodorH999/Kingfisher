@@ -619,9 +619,27 @@ pub(crate) fn compare_panel(
     });
     ui.checkbox(&mut c.keep_other, "Keep the values of the other")
         .on_hover_text("Also makes an attribute with the values of the other sequence at these places");
-    ui.checkbox(&mut c.hide_uncovered, "Leave out particles without a value").on_hover_text(
-        "A particle with none of the other sequence within reach has no value. Left out of the picture and of the numbers, unless a threshold decides.",
-    );
+    ui.label("Particles with none of the other within reach").on_hover_text("They have no value to compare");
+    ui.horizontal(|ui| {
+        let before = c.uncovered;
+        if ui
+            .selectable_label(before == Uncovered::Hide, "Hidden")
+            .on_hover_text("Left out of the picture and of the numbers, unless a threshold decides")
+            .clicked()
+        {
+            c.uncovered = Uncovered::Hide;
+        }
+        let colored = matches!(before, Uncovered::Color(_));
+        if ui.selectable_label(colored, "Colored").on_hover_text("Drawn in a color of their own, whatever is colored").clicked() && !colored {
+            c.uncovered = Uncovered::Color(Uncovered::GREY);
+        }
+        if ui.selectable_label(before == Uncovered::Zero, "Zero").on_hover_text("The difference is 0 there").clicked() {
+            c.uncovered = Uncovered::Zero;
+        }
+        if let Uncovered::Color(rgb) = &mut c.uncovered {
+            ui.color_edit_button_srgb(rgb);
+        }
+    });
     for (dataset, message) in errors {
         ui.colored_label(egui::Color32::LIGHT_RED, format!("{dataset}: {message}"));
     }

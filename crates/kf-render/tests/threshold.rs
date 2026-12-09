@@ -182,6 +182,35 @@ fn points_whose_value_is_no_number_are_not_in_any_range() {
 }
 
 #[test]
+fn points_without_a_value_are_drawn_in_the_color_for_missing_ones() {
+    let mut positions = vec![];
+    for j in -8..=8 {
+        for i in -8..=8 {
+            positions.push(Vec3::new(i as f32 * 0.25, j as f32 * 0.25, 0.0));
+        }
+    }
+    let values: Vec<f32> = positions.iter().map(|p| if p.x > 0.0 { f32::NAN } else { 1.0 }).collect();
+    let Some(mut sc) = Scene::new(Geometry::Points(PointCloud { positions, ..Default::default() })) else { return };
+    let id = sc.id;
+    let o = sc.renderer.object_mut(id).unwrap();
+    o.style.point_size = 8.0;
+    o.style.color_mode = kf_render::ColorMode::Scalar;
+    o.missing_color = Some([0.0, 1.0, 0.0]);
+    assert!(sc.renderer.set_scalar(&sc.queue, id, "x", &values));
+    let img = sc.shot();
+    let at = |w: Vec3| {
+        let ndc = sc.cam.project(w, 1.0).unwrap();
+        let (x, y) = (((ndc.x * 0.5 + 0.5) * SIZE as f32) as usize, ((1.0 - (ndc.y * 0.5 + 0.5)) * SIZE as f32) as usize);
+        let o = (y * SIZE as usize + x) * 4;
+        [img[o], img[o + 1], img[o + 2]]
+    };
+    let [r, g, b] = at(Vec3::new(1.0, 0.0, 0.0));
+    assert!(g > 200 && r < 60 && b < 60, "no value: the chosen color, got {r},{g},{b}");
+    let [r, g, b] = at(Vec3::new(-1.0, 0.0, 0.0));
+    assert!(!(g > 200 && r < 60 && b < 60), "a value: the colormap, got {r},{g},{b}");
+}
+
+#[test]
 fn a_wrong_sized_filter_is_refused() {
     let Some(mut sc) = Scene::new(Geometry::Mesh(grid_mesh())) else { return };
     let id = sc.id;

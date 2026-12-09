@@ -388,7 +388,7 @@ pub(in crate::session) fn sync_threshold(renderer: &mut Renderer, device: &wgpu:
     // Without a threshold, a comparison leaves out the particles it has no value for (NaN is in no range).
     let implicit = || {
         active.iter().find_map(|m| match &m.kind {
-            ModifierKind::Compare(c) if c.hide_uncovered && c.attribute.is_some() => {
+            ModifierKind::Compare(c) if c.uncovered == Uncovered::Hide && c.attribute.is_some() => {
                 Some(Threshold { attribute: Some(c.difference_name()), lo: f32::MIN, hi: f32::MAX, log: false })
             }
             _ => None,
