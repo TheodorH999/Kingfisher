@@ -202,8 +202,8 @@ impl Session {
         if !changed.is_empty() {
             // What was worked out from the frames no longer holds.
             (d.streak_run, d.outlier_search) = (None, None);
-            if let Some(p) = self.plot.as_mut().filter(|p| p.ds == ds) {
-                (p.whole, p.one) = (None, None);
+            if let Some(p) = &mut self.plot {
+                p.forget(ds);
             }
         }
         self.times_key.clear();
@@ -237,8 +237,11 @@ impl Session {
         if self.probe.as_ref().is_some_and(|p| p.ds == id) {
             self.probe = None;
         }
-        if self.plot.as_ref().is_some_and(|p| p.ds == id) {
-            self.plot = None;
+        if let Some(p) = &mut self.plot {
+            p.traces.retain(|t| t.ds != id);
+            if p.traces.is_empty() {
+                self.plot = None;
+            }
         }
         if self.datasets.iter().any(|d| d.id == id) {
             self.status = format!("Removed {}", self.owner_name(ModOwner::Dataset(id)));
@@ -352,8 +355,8 @@ impl Session {
             }
         };
         let saved = self.saved_dataset(&self.datasets[at], false);
-        if let Some(p) = self.plot.as_mut().filter(|p| p.ds == ds) {
-            (p.whole, p.one) = (None, None);
+        if let Some(p) = &mut self.plot {
+            p.forget(ds);
         }
         // What was picked is a place in the old file.
         if self.probe.as_ref().is_some_and(|p| p.ds == ds) {

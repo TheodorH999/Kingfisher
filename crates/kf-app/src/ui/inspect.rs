@@ -108,149 +108,243 @@ pub(crate) fn csv_file_name(dataset: &str, column: &str, subject: Option<plot::S
     format!("{stem}.csv")
 }
 
+/// The colors the datasets of a plot are told apart by (after Okabe and Ito, which stay apart for color blindness).
+const TRACE_COLORS: [egui::Color32; 6] = [
+    egui::Color32::from_rgb(86, 180, 233),
+    egui::Color32::from_rgb(230, 159, 0),
+    egui::Color32::from_rgb(0, 190, 140),
+    egui::Color32::from_rgb(204, 121, 167),
+    egui::Color32::from_rgb(240, 228, 66),
+    egui::Color32::from_rgb(180, 140, 255),
+];
+
+/// What a dataset in the plot is called: its name, and which particle if it is one.
+fn trace_name(name: &str, t: &session::Trace) -> String {
+    match (t.particle, t.series.as_ref().map(|s| s.subject)) {
+        (false, _) => name.to_string(),
+        (true, Some(plot::Subject::Particle(_, Some(id)))) => format!("{name}, particle id {}", probe::exact(id)),
+        (true, Some(plot::Subject::Particle(index, None))) => format!("{name}, particle #{index}"),
+        (true, _) => format!("{name}, particle"),
+    }
+}
+
+/// The curves of the plot, and the table of what is drawn.
+fn plot_curves(plot: &session::Plot, names: &[String]) -> Vec<plot::Curve> {
+    use plot::{Curve, Line};
+    let many = plot.traces.len() > 1;
+    // A sum gets a scale of its own when other curves would be flattened by it.
+    let others = plot.quantiles || [plot::MIN, plot::MEAN, plot::MAX].iter().any(|&p| plot.parts[p]) || plot.traces.iter().any(|t| t.particle);
+    let mut curves = vec![];
+    for (t, name) in plot.traces.iter().zip(names) {
+        let Some(s) = &t.series else { continue };
+        let Some(k) = s.columns.iter().position(|c| *c == plot.column) else { continue };
+        let color = TRACE_COLORS[t.slot % TRACE_COLORS.len()];
+        let owner = many.then(|| name.clone());
+        let make = |name: &str, color, line, part: usize, right| Curve {
+            name: name.into(),
+            owner: owner.clone(),
+            color,
+            line,
+            numbers: s.numbers.clone(),
+            values: s.line(k, part),
+            right,
+        };
+        if t.particle {
+            curves.push(make("value", if many { color } else { egui::Color32::from_rgb(255, 80, 220) }, Line::Solid, plot::MEAN, false));
+            continue;
+        }
+        let lines = [(plot::MAX, Line::Dashed), (plot::MEAN, Line::Solid), (plot::MIN, Line::Dashed), (plot::SUM, Line::Dotted)];
+        for (part, line_style) in lines {
+            if !plot.parts[part] {
+                continue;
+            }
+            let label = PLOT_PARTS.iter().find(|p| p.0 == part).map_or("", |p| p.1);
+            // (One dataset: the color tells the curve. Several: it tells the dataset, and the line the curve.)
+            let (c, l) = if many { (color, line_style) } else { (plot_color(part), Line::Solid) };
+            curves.push(make(label, c, l, part, part == plot::SUM && others));
+        }
+        if plot.quantiles {
+            let q = plot.quantile.clamp(1, 50);
+            // (At 50 % both are the median.)
+            let pair = if q == 50 {
+                vec![("median".to_string(), plot::LOW, QUANTILE_COLOR)]
+            } else {
+                vec![(format!("{} %", 100 - q), plot::HIGH, QUANTILE_COLOR), (format!("{q} %"), plot::LOW, QUANTILE_COLOR.gamma_multiply(0.7))]
+            };
+            for (label, part, c) in pair {
+                let (c, l) = if many { (color.gamma_multiply(if part == plot::HIGH { 1.0 } else { 0.7 }), Line::Dotted) } else { (c, Line::Solid) };
+                curves.push(make(&label, c, l, part, false));
+            }
+        }
+    }
+    curves
+}
+
 /// The panel with the curves over time.
 pub(crate) fn plot_panel(ui: &mut egui::Ui, session: &mut Session) {
     let Some(plot) = &mut session.plot else { return };
-    let Some(d) = session.datasets.iter().find(|d| d.id == plot.ds) else { return };
     let (mut open, mut calculate, mut stop, mut save) = (true, false, false, false);
-    let points = d.is_points();
-    let notation = d.notation;
-    let name = shown_name(d).to_string();
-    let columns = plot.series().map(|s| s.columns.clone());
+    let (mut add, mut remove): (Option<(u64, bool)>, Option<usize>) = (None, None);
+    let many = plot.traces.len() > 1;
+    let names: Vec<String> = plot.traces.iter().map(|t| trace_name(session.datasets.iter().find(|d| d.id == t.ds).map_or("?", shown_name), t)).collect();
+    let notation = plot.traces.iter().find_map(|t| session.datasets.iter().find(|d| d.id == t.ds)).map_or(Notation::Auto, |d| d.notation);
+    // The attributes of all the datasets in it, each once.
+    let mut columns: Vec<String> = vec![];
+    for t in &plot.traces {
+        for c in t.series.iter().flat_map(|s| s.columns.iter()) {
+            if !columns.contains(c) {
+                columns.push(c.clone());
+            }
+        }
+    }
+    let series: Vec<&session::Series> = plot.traces.iter().filter_map(|t| t.series.as_ref()).collect();
+    let reading: Option<(usize, usize)> = series.iter().filter_map(|s| s.reading).reduce(|a, b| (a.0 + b.0, a.1 + b.1));
+    let (known, total) = series.iter().fold((0, 0), |a, s| (a.0 + s.known(), a.1 + s.numbers.len()));
+    let unreadable: usize = series.iter().map(|s| s.unreadable).sum();
+    let drawn = plot.traces.iter().any(|t| t.particle) || plot.quantiles || plot.parts.contains(&true);
+    let any_rows = series.iter().any(|s| s.rows.iter().any(Option::is_some));
     ui.horizontal_wrapped(|ui| {
         ui.strong("Over time");
-        ui.label(name);
-        ui.separator();
-        ui.selectable_value(&mut plot.particle, false, "Whole dataset")
-            .on_hover_text("Values over the points of every frame that clips and thresholds keep; coordinates are where they are drawn");
-        let one = match plot.series().map(|s| s.subject) {
-            Some(plot::Subject::Particle(_, Some(id))) => format!("Particle id {}", probe::exact(id)),
-            Some(plot::Subject::Particle(index, None)) => format!("Particle #{index}"),
-            _ => "Particle".to_string(),
-        };
-        ui.add_enabled_ui(points, |ui| {
-            ui.selectable_value(&mut plot.particle, true, one).on_hover_text("The particle picked by clicking it in the view");
+        for (i, t) in plot.traces.iter().enumerate() {
+            let text = egui::RichText::new(&names[i]);
+            ui.label(if many { text.color(TRACE_COLORS[t.slot % TRACE_COLORS.len()]) } else { text });
+            if many && ui.small_button("x").on_hover_text("Take it out of the plot").clicked() {
+                remove = Some(i);
+            }
+        }
+        // What else can be added: a dataset as a whole, or its probed particle.
+        let candidates: Vec<(u64, bool, String)> = session
+            .datasets
+            .iter()
+            .filter(|d| d.is_animated() && d.object.is_some())
+            .flat_map(|d| [(d.id, false, shown_name(d).to_string()), (d.id, true, format!("{}, probed particle", shown_name(d)))])
+            .filter(|(id, particle, _)| !plot.traces.iter().any(|t| t.ds == *id && t.particle == *particle))
+            .filter(|(id, particle, _)| !*particle || session.datasets.iter().any(|d| d.id == *id && d.is_points()))
+            .collect();
+        ui.add_enabled_ui(!candidates.is_empty(), |ui| {
+            ui.menu_button("+", |ui| {
+                for (id, particle, label) in &candidates {
+                    let hint = if *particle {
+                        "The particle picked by clicking it in the view"
+                    } else {
+                        "Values over the points of every frame that clips and thresholds keep"
+                    };
+                    if ui.button(label).on_hover_text(hint).clicked() {
+                        add = Some((*id, *particle));
+                        ui.close();
+                    }
+                }
+            })
+            .response
+            .on_hover_text("Add another dataset, or the probed particle of one")
+            .on_disabled_hover_text("Every sequence is in the plot");
         });
-        if let Some(columns) = &columns {
+        if !columns.is_empty() {
             let mut column = Some(plot.column.clone());
-            if attribute_picker(ui, "plot-column", columns, &mut column)
+            if attribute_picker(ui, "plot-column", &columns, &mut column)
                 && let Some(c) = column
             {
                 plot.column = c;
             }
         }
-        if let Some(s) = plot.series() {
-            match s.reading {
-                Some((done, total)) => {
-                    ui.weak(format!("reading {done} of {total} frames"));
-                    if ui.button("Stop").on_hover_text("What has been read stays").clicked() {
-                        stop = true;
-                    }
+        match reading {
+            Some((done, total)) => {
+                ui.weak(format!("reading {done} of {total} frames"));
+                if ui.button("Stop").on_hover_text("What has been read stays").clicked() {
+                    stop = true;
                 }
-                None => {
-                    let missing = s.numbers.len() - s.known();
+            }
+            None => {
+                if !series.is_empty() {
                     if ui
-                        .add_enabled(missing > 0, egui::Button::new("Calculate all"))
+                        .add_enabled(known < total, egui::Button::new("Calculate all"))
                         .on_hover_text("Read all the frames that are not in the plot yet. Without this a frame is added when it is shown.")
                         .on_disabled_hover_text("Every frame is in the plot")
                         .clicked()
                     {
                         calculate = true;
                     }
-                    ui.weak(format!("{} of {} frames", s.known(), s.numbers.len()));
+                    ui.weak(format!("{known} of {total} frames"));
                 }
             }
-            if s.unreadable > 0 {
-                ui.colored_label(egui::Color32::LIGHT_RED, format!("{} unreadable", s.unreadable));
-            }
-            let drawn = plot.particle || plot.quantiles || plot.parts.contains(&true);
-            if ui
-                .add_enabled(drawn && s.rows.iter().any(Option::is_some), egui::Button::new("Save CSV"))
-                .on_hover_text("The curves shown, a row per frame. Frames that are not in the plot yet are left empty: \"Calculate all\" reads them.")
-                .clicked()
-            {
-                save = true;
-            }
+        }
+        if unreadable > 0 {
+            ui.colored_label(egui::Color32::LIGHT_RED, format!("{unreadable} unreadable"));
+        }
+        if ui
+            .add_enabled(drawn && any_rows, egui::Button::new("Save CSV"))
+            .on_hover_text("The curves shown, a row per frame. Frames that are not in the plot yet are left empty: \"Calculate all\" reads them.")
+            .clicked()
+        {
+            save = true;
         }
         if ui.small_button("x").on_hover_text("Close the plot").clicked() {
             open = false;
         }
     });
-    if !plot.particle {
+    if plot.traces.iter().any(|t| !t.particle) {
         ui.horizontal(|ui| {
             ui.label("Show");
             for (part, name, hint) in PLOT_PARTS {
-                ui.checkbox(&mut plot.parts[part], egui::RichText::new(name).color(plot_color(part))).on_hover_text(hint);
+                let text = egui::RichText::new(name);
+                ui.checkbox(&mut plot.parts[part], if many { text } else { text.color(plot_color(part)) }).on_hover_text(hint);
             }
             ui.separator();
-            ui.checkbox(&mut plot.quantiles, egui::RichText::new("quantiles").color(QUANTILE_COLOR))
+            let text = egui::RichText::new("quantiles");
+            ui.checkbox(&mut plot.quantiles, if many { text } else { text.color(QUANTILE_COLOR) })
                 .on_hover_text("A pair of curves: this share of the points lies below the lower one, and the same share above the upper one");
             ui.add_enabled(plot.quantiles, egui::DragValue::new(&mut plot.quantile).range(1..=50).speed(0.2).suffix(" %"))
                 .on_hover_text("25 %: the quartiles. 10 %: the deciles. 1 %: the 1st and 99th percentile. 50 %: the median.");
+            if many {
+                ui.weak("solid: mean, dashed: max and min, dotted: sum and quantiles");
+            }
         });
     }
     let cursor = session.timeline.current_time();
     let mut go_to = None;
-    match plot.series().and_then(|s| s.columns.iter().position(|c| *c == plot.column).map(|k| (s, k))) {
-        Some((s, k)) => {
-            let line = |part: usize| s.line(k, part);
-            let curves = if plot.particle {
-                vec![plot::Curve { name: "value".into(), color: egui::Color32::from_rgb(255, 80, 220), values: line(plot::MEAN), right: false }]
-            } else {
-                // A sum gets a scale of its own when other curves would be flattened by it.
-                let alone = !plot.quantiles && [plot::MIN, plot::MEAN, plot::MAX].iter().all(|&p| !plot.parts[p]);
-                let mut curves: Vec<plot::Curve> = PLOT_PARTS
-                    .iter()
-                    .filter(|p| plot.parts[p.0])
-                    .map(|&(part, name, _)| plot::Curve { name: name.into(), color: plot_color(part), values: line(part), right: part == plot::SUM && !alone })
-                    .collect();
-                if plot.quantiles {
-                    let q = plot.quantile.clamp(1, 50);
-                    // (At 50 % both are the median.)
-                    let pair = if q == 50 {
-                        vec![("median".to_string(), plot::LOW, QUANTILE_COLOR)]
-                    } else {
-                        vec![(format!("{} %", 100 - q), plot::HIGH, QUANTILE_COLOR), (format!("{q} %"), plot::LOW, QUANTILE_COLOR.gamma_multiply(0.7))]
-                    };
-                    curves.extend(pair.into_iter().map(|(name, part, color)| plot::Curve { name, color, values: line(part), right: false }));
-                }
-                curves
-            };
-            // What the frame shown holds.
-            ui.horizontal(|ui| {
-                let i = cursor.and_then(|n| s.numbers.iter().rposition(|&m| m <= n));
-                if let Some(i) = i {
-                    ui.weak(format!("frame {}:", s.numbers[i]));
-                }
-                for c in &curves {
-                    let v = i.and_then(|i| c.values.get(i)).copied().filter(|v| v.is_finite());
-                    ui.colored_label(c.color, format!("{} {}", c.name, v.map_or("-".into(), |v| notation.exact(v))));
-                }
-            });
-            let at = cursor.and_then(|n| s.numbers.iter().rposition(|&m| m <= n)).map(|i| s.numbers[i]);
-            if save {
-                let file = csv_file_name(shown_name(d), &plot.column, plot.particle.then_some(s.subject));
-                if let Some(path) = rfd::FileDialog::new().add_filter("CSV table", &["csv"]).set_file_name(file).save_file() {
-                    session.status = match std::fs::write(&path, plot::csv(&s.numbers, &plot.column, &curves)) {
-                        Ok(()) => {
-                            let missing = s.numbers.len() - s.known();
-                            let note = if missing > 0 { format!(" ({missing} frame(s) not in the plot are left empty)") } else { String::new() };
-                            format!("Saved the curves to {}{note}", path.display())
-                        }
-                        Err(e) => format!("Could not save the curves: {e}"),
-                    };
-                }
+    let curves = plot_curves(plot, &names);
+    // The datasets that have nothing of the attribute.
+    let missing: Vec<&str> =
+        plot.traces.iter().zip(&names).filter(|(t, _)| t.series.as_ref().is_some_and(|s| !s.columns.contains(&plot.column))).map(|(_, n)| n.as_str()).collect();
+    if !missing.is_empty() && !curves.is_empty() {
+        ui.weak(format!("No {} in {}", plot.column, missing.join(", ")));
+    }
+    if series.is_empty() {
+        ui.weak(if plot.traces.iter().all(|t| t.particle) { "Click a particle in the view to plot it." } else { "Waiting for the data." });
+        ui.allocate_space(ui.available_size());
+    } else {
+        // What the frame shown holds.
+        ui.horizontal_wrapped(|ui| {
+            if let Some(n) = cursor {
+                ui.weak(format!("frame {n}:"));
             }
-            if curves.is_empty() {
-                ui.weak("Tick what to plot.");
-                ui.allocate_space(ui.available_size());
-            } else {
-                go_to = plot::draw(ui, &s.numbers, &curves, at, notation);
+            for c in &curves {
+                // (Where a dataset has no frame of that number, the last one before it.)
+                let v = cursor.and_then(|n| c.numbers.iter().rposition(|&m| m <= n)).and_then(|i| c.values.get(i)).copied().filter(|v| v.is_finite());
+                ui.colored_label(c.color, format!("{} {}", c.label(), v.map_or("-".into(), |v| notation.exact(v))));
+            }
+        });
+        if save {
+            let file = match plot.traces.as_slice() {
+                [t] => csv_file_name(names.first().map_or("plot", |n| n.as_str()), &plot.column, t.series.as_ref().filter(|_| t.particle).map(|s| s.subject)),
+                _ => csv_file_name("plot", &plot.column, None),
+            };
+            if let Some(path) = rfd::FileDialog::new().add_filter("CSV table", &["csv"]).set_file_name(file).save_file() {
+                session.status = match std::fs::write(&path, plot::csv(&plot.column, &curves)) {
+                    Ok(()) => {
+                        let missing = total - known;
+                        let note = if missing > 0 { format!(" ({missing} frame(s) not in the plot are left empty)") } else { String::new() };
+                        format!("Saved the curves to {}{note}", path.display())
+                    }
+                    Err(e) => format!("Could not save the curves: {e}"),
+                };
             }
         }
-        None => {
-            ui.weak(if plot.particle { "Click a particle in the view to plot it." } else { "Waiting for the data." });
+        if curves.is_empty() {
+            ui.weak("Tick what to plot.");
             ui.allocate_space(ui.available_size());
+        } else {
+            go_to = plot::draw(ui, &curves, cursor, notation);
         }
     }
     if let Some(n) = go_to {
@@ -262,11 +356,17 @@ pub(crate) fn plot_panel(ui: &mut egui::Ui, session: &mut Session) {
         }
         tl.playing = false;
     }
+    if let Some(i) = remove {
+        plot.traces.remove(i);
+    }
     if calculate {
         session.calculate_plot(ui.ctx());
     }
     if stop {
         session.stop_plot();
+    }
+    if let Some((id, particle)) = add {
+        session.open_plot(id, particle);
     }
     if !open {
         session.plot = None;

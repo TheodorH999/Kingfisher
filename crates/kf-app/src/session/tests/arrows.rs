@@ -250,8 +250,8 @@ fn a_displaced_mesh_is_moved_for_everything_and_comes_back_as_it_was() {
     s.plot.as_mut().unwrap().column = "z".into();
     s.update(&ctx, &dev, &q, 0.0);
     s.calculate_plot(&ctx);
-    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.plot.as_ref().and_then(|p| p.whole.as_ref()).is_some_and(|w| w.known() == 2));
-    let z = s.plot.as_ref().unwrap().whole.as_ref().unwrap();
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.plot.as_ref().and_then(|p| p.traces[0].series.as_ref()).is_some_and(|w| w.known() == 2));
+    let z = s.plot.as_ref().unwrap().traces[0].series.as_ref().unwrap();
     let column = z.columns.iter().position(|c| c == "z").unwrap();
     let highest = z.line(column, plot::MAX);
     assert!((highest[0] - 1.2).abs() < 1e-5 && (highest[1] - 1.4).abs() < 1e-5, "{highest:?}");

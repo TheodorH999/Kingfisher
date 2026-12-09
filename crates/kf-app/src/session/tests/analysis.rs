@@ -79,6 +79,11 @@ fn only_modifiers_that_can_do_something_with_the_data_are_offered() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+/// What was read for the curve added last.
+fn last(p: &Plot) -> Option<&Series> {
+    p.traces.last().and_then(|t| t.series.as_ref())
+}
+
 #[test]
 fn curves_over_time_are_read_for_the_whole_sequence_and_for_the_probed_particle() {
     let Some((dev, q)) = gpu() else { return };
@@ -96,23 +101,23 @@ fn curves_over_time_are_read_for_the_whole_sequence_and_for_the_probed_particle(
     s.open(&ctx, vec![dir.join("f_0000.ply")]);
     pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].object.is_some());
     let ds = s.datasets[0].id;
-    let done = |s: &Session| s.plot.as_ref().and_then(|p| p.series()).is_some_and(|x| x.known() == 6);
+    let done = |s: &Session| s.plot.as_ref().and_then(last).is_some_and(|x| x.known() == 6);
     let curve = |s: &Session, name: &str, part: usize| {
-        let x = s.plot.as_ref().unwrap().series().unwrap();
+        let x = last(s.plot.as_ref().unwrap()).unwrap();
         let k = x.columns.iter().position(|c| c == name).unwrap();
         assert_eq!(x.known(), 6);
         x.line(k, part)
     };
     s.open_plot(ds, false);
     // On its own only what has been shown is there, one frame more with every new one.
-    let known = |s: &Session| s.plot.as_ref().unwrap().series().unwrap().rows.iter().map(|r| r.is_some()).collect::<Vec<_>>();
-    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.plot.as_ref().and_then(|p| p.series()).is_some_and(|x| x.known() == 1));
+    let known = |s: &Session| last(s.plot.as_ref().unwrap()).unwrap().rows.iter().map(|r| r.is_some()).collect::<Vec<_>>();
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.plot.as_ref().and_then(last).is_some_and(|x| x.known() == 1));
     s.timeline.cur = 3;
     pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].shown == Some(3));
     s.update(&ctx, &dev, &q, 0.0);
     assert_eq!(known(&s), [true, false, false, true, false, false]);
     s.calculate_plot(&ctx);
-    pump(&mut s, &ctx, &dev, &q, 0.0, |s| done(s) && s.plot.as_ref().unwrap().series().unwrap().reading.is_none());
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| done(s) && last(s.plot.as_ref().unwrap()).unwrap().reading.is_none());
     assert_eq!(s.plot.as_ref().unwrap().column, "pressure");
     assert_eq!(curve(&s, "pressure", 0), [10.0, 11.0, 12.0, 13.0, 14.0, 15.0]);
     assert_eq!(curve(&s, "pressure", 1), [15.0, 16.5, 18.0, 19.5, 21.0, 22.5]);
@@ -120,14 +125,14 @@ fn curves_over_time_are_read_for_the_whole_sequence_and_for_the_probed_particle(
     // Quantiles are worked out when asked for; the rest of what is known stays meanwhile.
     s.plot.as_mut().unwrap().quantiles = true;
     s.update(&ctx, &dev, &q, 0.0);
-    let x = s.plot.as_ref().unwrap().series().unwrap();
+    let x = last(s.plot.as_ref().unwrap()).unwrap();
     assert_eq!((x.known(), x.rows.iter().filter(|r| r.is_some()).count()), (1, 6), "the frame shown has them at once");
     s.calculate_plot(&ctx);
     pump(&mut s, &ctx, &dev, &q, 0.0, done);
     assert_eq!(curve(&s, "pressure", plot::LOW), [12.5, 13.75, 15.0, 16.25, 17.5, 18.75]);
     s.plot.as_mut().unwrap().quantile = 50;
     s.update(&ctx, &dev, &q, 0.0);
-    let x = s.plot.as_ref().unwrap().series().unwrap();
+    let x = last(s.plot.as_ref().unwrap()).unwrap();
     let low = x.line(x.columns.iter().position(|c| c == "pressure").unwrap(), plot::LOW);
     assert_eq!((x.known(), low[3]), (1, 19.5), "the others wait to be measured again");
     assert!(low[0].is_nan());
@@ -148,7 +153,7 @@ fn curves_over_time_are_read_for_the_whole_sequence_and_for_the_probed_particle(
     s.probe_particle(ds, 0);
     s.open_plot(ds, true);
     s.update(&ctx, &dev, &q, 0.0);
-    assert_eq!(s.plot.as_ref().unwrap().series().unwrap().known(), 1, "the frame shown, at once");
+    assert_eq!(last(s.plot.as_ref().unwrap()).unwrap().known(), 1, "the frame shown, at once");
     s.calculate_plot(&ctx);
     pump(&mut s, &ctx, &dev, &q, 0.0, done);
     assert_eq!(curve(&s, "pressure", 1), [20.0, 22.0, 24.0, 26.0, 28.0, 30.0]);
@@ -158,19 +163,81 @@ fn curves_over_time_are_read_for_the_whole_sequence_and_for_the_probed_particle(
     assert!(done(&s));
     s.probe_particle(ds, 1);
     s.update(&ctx, &dev, &q, 0.0);
-    assert_eq!(s.plot.as_ref().unwrap().series().unwrap().subject, plot::Subject::Particle(1, Some(41.0)));
+    assert_eq!(last(s.plot.as_ref().unwrap()).unwrap().subject, plot::Subject::Particle(1, Some(41.0)));
     s.calculate_plot(&ctx);
     pump(&mut s, &ctx, &dev, &q, 0.0, done);
     assert_eq!(curve(&s, "pressure", 1), [10.0, 11.0, 12.0, 13.0, 14.0, 15.0]);
     // Calculator attributes are worked out for the frames read.
     add_calculator(&mut s, ds, "double", "pressure * 2");
-    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.plot.as_ref().unwrap().series().unwrap().columns.iter().any(|c| c == "double"));
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| last(s.plot.as_ref().unwrap()).unwrap().columns.iter().any(|c| c == "double"));
     s.calculate_plot(&ctx);
     pump(&mut s, &ctx, &dev, &q, 0.0, done);
     assert_eq!(curve(&s, "double", 1), [20.0, 22.0, 24.0, 26.0, 28.0, 30.0]);
     s.remove(ds);
     assert!(s.plot.is_none());
     std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn several_datasets_share_one_plot_and_are_read_one_after_the_other() {
+    let Some((dev, q)) = gpu() else { return };
+    let root = std::env::temp_dir().join(format!("kf-plot-many-{}", std::process::id()));
+    let (a, b) = (root.join("a"), root.join("b"));
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    let write = |dir: &std::path::Path, number: usize, pressure: usize| {
+        std::fs::write(
+            dir.join(format!("f_{number:04}.ply")),
+            format!("ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nproperty float pressure\nend_header\n0 0 0 {pressure}\n"),
+        )
+        .unwrap();
+    };
+    // Frames 0 to 5, and frames 3 to 8 of a second sequence.
+    for f in 0..6 {
+        write(&a, f, 10 + f);
+        write(&b, f + 3, 100 + f);
+    }
+    let ctx = egui::Context::default();
+    let mut s = Session::new(&dev, &q);
+    s.open(&ctx, vec![a.join("f_0000.ply")]);
+    s.open(&ctx, vec![b.join("f_0003.ply")]);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets.len() == 2 && s.datasets.iter().all(|d| d.object.is_some()));
+    let (da, db) = (s.datasets[0].id, s.datasets[1].id);
+    s.open_plot(da, false);
+    s.open_plot(db, false);
+    s.open_plot(db, false);
+    {
+        let p = s.plot.as_ref().unwrap();
+        assert_eq!(p.traces.len(), 2, "a dataset is in the plot once");
+        assert_ne!(p.traces[0].slot, p.traces[1].slot, "and has a color of its own");
+    }
+    s.update(&ctx, &dev, &q, 0.0);
+    s.calculate_plot(&ctx);
+    let reading = |s: &Session| s.plot.as_ref().unwrap().traces.iter().filter(|t| t.series.as_ref().is_some_and(|x| x.reading.is_some())).count();
+    assert_eq!(reading(&s), 1, "one after the other");
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| {
+        s.plot.as_ref().is_some_and(|p| !p.calculating && p.traces.iter().all(|t| t.series.as_ref().is_some_and(|x| x.known() == 6)))
+    });
+    let p = s.plot.as_ref().unwrap();
+    assert_eq!(p.column, "pressure");
+    let mean = |i: usize| {
+        let x = p.traces[i].series.as_ref().unwrap();
+        (x.numbers.clone(), x.line(x.columns.iter().position(|c| c == "pressure").unwrap(), plot::MEAN))
+    };
+    assert_eq!(mean(0), (vec![0, 1, 2, 3, 4, 5], vec![10.0, 11.0, 12.0, 13.0, 14.0, 15.0]));
+    assert_eq!(mean(1), (vec![3, 4, 5, 6, 7, 8], vec![100.0, 101.0, 102.0, 103.0, 104.0, 105.0]), "each has the numbers of its own frames");
+    // The probed particle of one of them joins the whole of both.
+    s.probe_particle(db, 0);
+    s.open_plot(db, true);
+    s.update(&ctx, &dev, &q, 0.0);
+    assert_eq!(s.plot.as_ref().unwrap().traces.len(), 3);
+    assert!(s.plot.as_ref().unwrap().traces[2].series.as_ref().is_some_and(|x| x.subject == plot::Subject::Particle(0, None)));
+    // Taking a dataset out leaves the others.
+    s.remove(da);
+    assert_eq!(s.plot.as_ref().unwrap().traces.iter().map(|t| t.ds).collect::<Vec<_>>(), [db, db]);
+    s.remove(db);
+    assert!(s.plot.is_none());
+    std::fs::remove_dir_all(root).ok();
 }
 
 #[test]

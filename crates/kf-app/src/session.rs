@@ -197,6 +197,7 @@ impl Session {
         // (After these, which settle what the modifiers do to the frame shown.)
         self.sync_plot();
         self.fill_plot();
+        self.advance_plot(ctx);
         if self.memory_pressure {
             // Hold everything back: no new loads, and let go of every frame that is not on screen.
             if self.timeline.playing {
@@ -217,7 +218,7 @@ impl Session {
             match msg {
                 Msg::Plot { rows, cancel } => {
                     let Some(plot) = &mut self.plot else { continue };
-                    let Some(series) = [&mut plot.whole, &mut plot.one].into_iter().flatten().find(|s| Arc::ptr_eq(&s.cancel, &cancel)) else { continue };
+                    let Some(series) = plot.traces.iter_mut().filter_map(|t| t.series.as_mut()).find(|s| Arc::ptr_eq(&s.cancel, &cancel)) else { continue };
                     let Some((mut done, total)) = series.reading else { continue };
                     for (i, row) in rows {
                         done += 1;

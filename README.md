@@ -63,7 +63,7 @@ Use release builds: debug builds are much slower with large data.
 - Click a particle of the selected dataset to read its values, and plot them over time
 - Click a volume mesh to read the cell you see (on its surface, a cut face or a slice): its data, the average over its points, and the values at the nearest point
 - Click a surface mesh to read a triangle: area, edge lengths, normal, the average over its corners, and the values at the nearest one
-- Plot the minimum, mean, maximum, sum and quantiles of an attribute over a whole sequence
+- Plot the minimum, mean, maximum, sum and quantiles of an attribute over a whole sequence, for several datasets and probed particles in one plot
 - Save the plotted curves as a CSV table
 - Rulers for measuring distances, and protractors for angles
 

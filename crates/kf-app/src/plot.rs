@@ -256,33 +256,71 @@ pub fn value_range(values: impl Iterator<Item = f32>) -> Option<(f32, f32)> {
     Some((lo - pad, hi + pad))
 }
 
-/// One curve: its name, color and value in every frame (NaN: a gap).
+/// How a curve is drawn, so that several of a color can be told apart.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Line {
+    Solid,
+    Dashed,
+    Dotted,
+}
+
+/// One curve: its name, color and value in every frame it has (NaN: a gap).
 pub struct Curve {
+    /// What it shows: "mean", "max", ...
     pub name: String,
+    /// Whose it is, when more than one dataset is plotted.
+    pub owner: Option<String>,
     pub color: Color32,
+    pub line: Line,
+    /// The frame numbers, one for each value.
+    pub numbers: Vec<i64>,
     pub values: Vec<f32>,
     /// Drawn against a scale of its own on the right (a sum is far larger than what it is the sum of).
     pub right: bool,
 }
 
-/// The curves as a CSV table: the frame number, then a column for each curve, named after `column` and the
-/// curve. Where a curve has no value (a frame not read yet, or no number there) the field is empty.
-pub fn csv(numbers: &[i64], column: &str, curves: &[Curve]) -> String {
+impl Curve {
+    /// What it is called where there is no table around it.
+    pub fn label(&self) -> String {
+        match &self.owner {
+            Some(o) => format!("{o} {}", self.name),
+            None => self.name.clone(),
+        }
+    }
+
+    /// Its value at frame `n`, if it has the frame and a number there.
+    pub fn at(&self, n: i64) -> Option<f32> {
+        let i = self.numbers.iter().position(|&m| m == n)?;
+        self.values.get(i).copied().filter(|v| v.is_finite())
+    }
+}
+
+/// The curves as a CSV table: the frame number, then a column for each curve, named after `column`, the curve and
+/// its dataset. A row for every frame any curve has. Where a curve has no value (a frame not read yet, one it does
+/// not have, or no number there) the field is empty.
+pub fn csv(column: &str, curves: &[Curve]) -> String {
     let field = |text: String| if text.contains([',', '"', '\n', '\r']) { format!("\"{}\"", text.replace('"', "\"\"")) } else { text };
     let mut out = String::from("frame");
     for c in curves {
         // The one curve of a particle is the attribute itself.
         let name = if c.name == column || c.name == "value" { column.to_string() } else { format!("{column} {}", c.name) };
+        let name = match &c.owner {
+            Some(o) => format!("{name} ({o})"),
+            None => name,
+        };
         out.push(',');
         out.push_str(&field(name));
     }
     out.push('\n');
-    for (i, n) in numbers.iter().enumerate() {
+    let mut numbers: Vec<i64> = curves.iter().flat_map(|c| c.numbers.iter().copied()).collect();
+    numbers.sort_unstable();
+    numbers.dedup();
+    for n in numbers {
         out.push_str(&n.to_string());
         for c in curves {
             out.push(',');
             // (All the digits there are: this is for working with, not for reading at a glance.)
-            if let Some(v) = c.values.get(i).filter(|v| v.is_finite()) {
+            if let Some(v) = c.at(n) {
                 out.push_str(&format!("{v:?}"));
             }
         }
@@ -293,7 +331,7 @@ pub fn csv(numbers: &[i64], column: &str, curves: &[Curve]) -> String {
 
 /// Draw the curves over the frame numbers, with a line at `cursor`. Returns the frame number that was clicked
 /// or dragged to.
-pub fn draw(ui: &mut egui::Ui, numbers: &[i64], curves: &[Curve], cursor: Option<i64>, notation: Notation) -> Option<i64> {
+pub fn draw(ui: &mut egui::Ui, curves: &[Curve], cursor: Option<i64>, notation: Notation) -> Option<i64> {
     let size = ui.available_size().max(vec2(100.0, 60.0));
     let (outer, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
     let painter = ui.painter().with_clip_rect(outer);
@@ -302,6 +340,10 @@ pub fn draw(ui: &mut egui::Ui, numbers: &[i64], curves: &[Curve], cursor: Option
     let ink = ui.visuals().weak_text_color();
     let grid = Stroke::new(1.0, ink.gamma_multiply(0.25));
     painter.rect_stroke(area, 0.0, Stroke::new(1.0, ink.gamma_multiply(0.5)), egui::StrokeKind::Inside);
+    // Every frame any curve has.
+    let mut numbers: Vec<i64> = curves.iter().flat_map(|c| c.numbers.iter().copied()).collect();
+    numbers.sort_unstable();
+    numbers.dedup();
     let (Some(&first), Some(&last)) = (numbers.first(), numbers.last()) else { return None };
     let (first, last) = if last > first { (first as f64, last as f64) } else { (first as f64 - 1.0, first as f64 + 1.0) };
     let x = |n: f64| area.left() + ((n - first) / (last - first)) as f32 * area.width();
@@ -322,8 +364,12 @@ pub fn draw(ui: &mut egui::Ui, numbers: &[i64], curves: &[Curve], cursor: Option
     };
     for right in [false, true] {
         let Some((lo, hi)) = ranges[usize::from(right)] else { continue };
-        // (The right scale is written in the color of its curve, and only the left one draws grid lines.)
-        let color = if right { curves.iter().find(|c| c.right).map_or(ink, |c| c.color) } else { ink };
+        // (The right scale is written in the color of its curve if it has one, and only the left one draws grid lines.)
+        let mut on_right = curves.iter().filter(|c| c.right);
+        let color = match (right, on_right.next(), on_right.next()) {
+            (true, Some(c), None) => c.color,
+            _ => ink,
+        };
         for v in ticks(lo as f64, hi as f64, (area.height() / 35.0).max(2.0) as f64) {
             let at = y(v as f32, right);
             if !right {
@@ -342,13 +388,21 @@ pub fn draw(ui: &mut egui::Ui, numbers: &[i64], curves: &[Curve], cursor: Option
                 1 => {
                     painter.circle_filled(run[0], 2.0, curve.color);
                 }
-                _ => {
-                    painter.add(egui::Shape::line(run.clone(), stroke));
-                }
+                _ => match curve.line {
+                    Line::Solid => {
+                        painter.add(egui::Shape::line(run.clone(), stroke));
+                    }
+                    Line::Dashed => {
+                        painter.extend(egui::Shape::dashed_line(run, stroke, 7.0, 4.0));
+                    }
+                    Line::Dotted => {
+                        painter.extend(egui::Shape::dashed_line(run, stroke, 1.5, 3.5));
+                    }
+                },
             }
             run.clear();
         };
-        for (&n, &v) in numbers.iter().zip(&curve.values) {
+        for (&n, &v) in curve.numbers.iter().zip(&curve.values) {
             if v.is_finite() {
                 run.push(pos2(x(n as f64), y(v, curve.right)));
             } else {
@@ -361,11 +415,9 @@ pub fn draw(ui: &mut egui::Ui, numbers: &[i64], curves: &[Curve], cursor: Option
     if let Some(n) = cursor.map(|n| n as f64).filter(|n| (first..=last).contains(n)) {
         let at = x(n);
         painter.line_segment([pos2(at, area.top()), pos2(at, area.bottom())], Stroke::new(1.5, ui.visuals().selection.stroke.color));
-        if let Some(i) = numbers.iter().position(|&m| m as f64 == n) {
-            for c in curves {
-                if let Some(v) = c.values.get(i).filter(|v| v.is_finite()) {
-                    painter.circle_filled(pos2(at, y(*v, c.right)), 3.0, c.color);
-                }
+        for c in curves {
+            if let Some(v) = c.at(n as i64) {
+                painter.circle_filled(pos2(at, y(v, c.right)), 3.0, c.color);
             }
         }
     }
@@ -376,11 +428,10 @@ pub fn draw(ui: &mut egui::Ui, numbers: &[i64], curves: &[Curve], cursor: Option
     };
     if let Some(p) = response.hover_pos().filter(|p| area.contains(*p))
         && let Some(n) = frame_at(p)
-        && let Some(i) = numbers.iter().position(|&m| m == n)
     {
         painter.line_segment([pos2(x(n as f64), area.top()), pos2(x(n as f64), area.bottom())], Stroke::new(1.0, ink));
         let lines: Vec<String> = std::iter::once(format!("frame {n}"))
-            .chain(curves.iter().filter_map(|c| c.values.get(i).map(|v| format!("{} {}", c.name, if v.is_finite() { notation.exact(*v) } else { "-".into() }))))
+            .chain(curves.iter().filter(|c| c.numbers.contains(&n)).map(|c| format!("{} {}", c.label(), c.at(n).map_or("-".into(), |v| notation.exact(v)))))
             .collect();
         response.clone().on_hover_text_at_pointer(lines.join("\n"));
     }
@@ -398,10 +449,23 @@ mod tests {
 
     #[test]
     fn curves_become_a_table_with_a_row_per_frame_and_gaps_left_empty() {
-        let curve = |name: &str, values: Vec<f32>| Curve { name: name.into(), color: Color32::WHITE, values, right: false };
-        let table = csv(&[3, 4, 7], "p", &[curve("min", vec![1.5, f32::NAN, 1.0e-9]), curve("sum", vec![2.0, f32::INFINITY, -3.0e12])]);
+        let curve = |name: &str, numbers: Vec<i64>, values: Vec<f32>| Curve {
+            name: name.into(),
+            owner: None,
+            color: Color32::WHITE,
+            line: Line::Solid,
+            numbers,
+            values,
+            right: false,
+        };
+        let table = csv("p", &[curve("min", vec![3, 4, 7], vec![1.5, f32::NAN, 1.0e-9]), curve("sum", vec![3, 4, 7], vec![2.0, f32::INFINITY, -3.0e12])]);
         assert_eq!(table, "frame,p min,p sum\n3,1.5,2.0\n4,,\n7,1e-9,-3000000000000.0\n");
-        assert_eq!(csv(&[1], "a,\"b\"", &[curve("value", vec![0.1])]), "frame,\"a,\"\"b\"\"\"\n1,0.1\n", "a name with commas or quotes is quoted");
+        assert_eq!(csv("a,\"b\"", &[curve("value", vec![1], vec![0.1])]), "frame,\"a,\"\"b\"\"\"\n1,0.1\n", "a name with commas or quotes is quoted");
+        // Datasets with frames of their own: a row for every frame there is, named after the dataset.
+        let mut a = curve("mean", vec![1, 2], vec![10.0, 20.0]);
+        let mut b = curve("mean", vec![2, 3], vec![5.0, 6.0]);
+        (a.owner, b.owner) = (Some("sum".into()), Some("cont".into()));
+        assert_eq!(csv("v", &[a, b]), "frame,v mean (sum),v mean (cont)\n1,10.0,\n2,20.0,5.0\n3,,6.0\n");
     }
 
     fn whole(columns: &[String], positions: &[Vec3], attrs: &[Attribute], cut: &Cut, q: Option<u32>) -> Vec<Cell> {
@@ -499,10 +563,26 @@ mod tests {
             let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(474.0, 200.0))), time: Some(t), events, ..Default::default() };
             let _ = ctx.run_ui(input, |ui| {
                 let curves = [
-                    Curve { name: "value".into(), color: Color32::WHITE, values: vec![1.0, f32::NAN, 3.0, 4.0], right: false },
-                    Curve { name: "sum".into(), color: Color32::RED, values: vec![100.0; 4], right: true },
+                    Curve {
+                        name: "value".into(),
+                        owner: None,
+                        color: Color32::WHITE,
+                        line: Line::Solid,
+                        numbers: numbers.to_vec(),
+                        values: vec![1.0, f32::NAN, 3.0, 4.0],
+                        right: false,
+                    },
+                    Curve {
+                        name: "sum".into(),
+                        owner: None,
+                        color: Color32::RED,
+                        line: Line::Dashed,
+                        numbers: numbers.to_vec(),
+                        values: vec![100.0; 4],
+                        right: true,
+                    },
                 ];
-                if let Some(n) = draw(ui, &numbers, &curves, Some(10), Notation::Auto) {
+                if let Some(n) = draw(ui, &curves, Some(10), Notation::Auto) {
                     picked = Some(n);
                 }
             });

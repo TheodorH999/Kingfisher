@@ -67,7 +67,7 @@ fn the_plot_panel_keeps_its_height_while_the_curves_come_in() {
         });
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
-    assert!(h.session.plot.as_ref().unwrap().series().unwrap().known() >= 1);
+    assert!(h.session.plot.as_ref().unwrap().traces[0].series.as_ref().unwrap().known() >= 1);
     assert!(heights[5..].iter().all(|v| (v - heights[5]).abs() < 0.5) && (150.0..300.0).contains(&heights[39]), "{heights:?}");
     std::fs::remove_dir_all(dir).ok();
 }
