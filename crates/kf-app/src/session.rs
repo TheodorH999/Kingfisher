@@ -54,6 +54,13 @@ enum Msg {
         ds: u64,
         res: Result<Geometry, String>,
     },
+    /// The first file of another source for a dataset, read; its files take the place of the old ones if it could be.
+    Switch {
+        ds: u64,
+        group: FileGroup,
+        folder: Option<PathBuf>,
+        res: Result<Geometry, String>,
+    },
     /// A loaded frame, with how long reading it took and how big its file is.
     Frame {
         ds: u64,
@@ -258,6 +265,7 @@ impl Session {
                 }
                 Msg::First { ds, res } => self.first_loaded(device, ds, res),
                 Msg::Reload { ds, res } => self.reloaded(device, ds, res),
+                Msg::Switch { ds, group, folder, res } => self.switched(device, ds, group, folder, res),
                 Msg::Frame { ds, idx, res, secs, bytes } => {
                     let Some(d) = self.datasets.iter_mut().find(|d| d.id == ds) else { continue };
                     // A frame that was asked for before a reload changed the numbering is of no use.

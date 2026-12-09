@@ -222,6 +222,61 @@ impl Session {
         Some(result)
     }
 
+    /// Let a dataset read another file, or the sequence in another folder, instead of its own. How it is shown
+    /// and its modifiers stay; everything that was read from the old files is dropped. If the new files cannot be
+    /// read, nothing changes.
+    pub fn change_source(&mut self, ctx: &egui::Context, ds: u64, path: PathBuf) {
+        if !self.datasets.iter().any(|d| d.id == ds) {
+            return;
+        }
+        let folder = path.is_dir().then(|| path.clone());
+        let all = kf_io::expand_dirs(vec![path.clone()]);
+        let ok: Vec<PathBuf> = all.into_iter().filter(|p| kf_io::is_supported(p)).collect();
+        // (A folder with several sequences gives the longest.)
+        let group = if folder.is_some() {
+            kf_io::group(&ok).into_iter().max_by_key(|g| g.frames.len())
+        } else {
+            ok.first().and_then(|p| kf_io::find_siblings(p).or_else(|| kf_io::group(std::slice::from_ref(p)).into_iter().next()))
+        };
+        let Some(group) = group else {
+            self.status = format!("Nothing to read in {}", path.display());
+            return;
+        };
+        let first = group.frames[0].path.clone();
+        self.status = format!("Reading {}…", group.name);
+        self.spawn(ctx, move || Msg::Switch { ds, group, folder, res: kf_io::load(&first).map_err(|e| e.to_string()) });
+    }
+
+    pub(in crate::session) fn switched(&mut self, device: &wgpu::Device, ds: u64, group: FileGroup, folder: Option<PathBuf>, res: Result<Geometry, String>) {
+        let Some(d) = self.datasets.iter_mut().find(|d| d.id == ds) else { return };
+        if let Err(e) = &res {
+            self.status = format!("Could not read {}, kept {}: {e}", group.name, d.name);
+            return;
+        }
+        // Whatever is still being worked out for the old files is of no use.
+        d.cancel.store(true, Ordering::Relaxed);
+        if d.name == d.default_name {
+            d.name = group.name.clone();
+        }
+        d.default_name = group.name.clone();
+        d.stamps = stamps_of(&group.frames);
+        d.frames = group.frames;
+        if let Some(folder) = folder {
+            let seen = files_in(&folder).into_iter().collect();
+            match self.folders.iter_mut().find(|f| f.path == folder) {
+                Some(f) => f.seen = seen,
+                None => self.folders.push(Folder { path: folder, seen }),
+            }
+        }
+        // (Without a keep_view the camera is fitted to the new data, as it was a different one.)
+        self.reloaded(device, ds, res);
+        self.times_key.clear();
+        self.rebuild_times();
+        if let Some(d) = self.datasets.iter().find(|d| d.id == ds) {
+            self.status = format!("{} now reads {} ({})", d.name, d.default_name, d.info);
+        }
+    }
+
     pub(in crate::session) fn add_dataset(&mut self, ctx: &egui::Context, g: FileGroup) {
         let id = self.next_id;
         self.next_id += 1;

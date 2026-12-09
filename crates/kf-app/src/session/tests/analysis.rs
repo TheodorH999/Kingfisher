@@ -310,6 +310,34 @@ fn particles_without_neighbours_are_hidden_colored_or_zero() {
 }
 
 #[test]
+fn a_dataset_can_read_another_folder_and_forgets_the_old_one() {
+    let Some((dev, q)) = gpu() else { return };
+    let root = std::env::temp_dir().join(format!("kf-switch-{}", std::process::id()));
+    let (a, b) = (root.join("a"), root.join("b"));
+    write_lattice_frames(&a, 3, 3, 1.0, 0.0, 0.0, &[]);
+    write_lattice_frames(&b, 5, 4, 1.0, 0.0, 7.0, &[]);
+    let ctx = egui::Context::default();
+    let mut s = Session::new(&dev, &q);
+    s.open(&ctx, vec![a.join("f_0000.ply")]);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].object.is_some());
+    let ds = s.datasets[0].id;
+    s.add_modifier(ds, None, NewModifier::Threshold).unwrap();
+    s.timeline.cur = 1;
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].cache.contains_key(&1));
+    assert_eq!(s.datasets[0].frames.len(), 3);
+    // Nothing to read there: nothing changes.
+    s.change_source(&ctx, ds, root.join("nowhere"));
+    assert_eq!(s.datasets[0].frames.len(), 3);
+    s.change_source(&ctx, ds, b.clone());
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].frames.len() == 5 && s.datasets[0].object.is_some());
+    let d = &s.datasets[0];
+    assert!(d.frames.iter().all(|f| f.path.starts_with(&b)));
+    assert!(d.cache.keys().all(|&i| i < 5) && d.cache.values().all(|c| c.data.positions.len() == 64), "only what the new files hold");
+    assert_eq!(s.modifiers_of(ds.into()).unwrap().len(), 1, "the modifiers stay");
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
 fn several_datasets_share_one_plot_and_are_read_one_after_the_other() {
     let Some((dev, q)) = gpu() else { return };
     let root = std::env::temp_dir().join(format!("kf-plot-many-{}", std::process::id()));

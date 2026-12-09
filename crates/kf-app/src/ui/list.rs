@@ -116,6 +116,8 @@ pub(crate) struct ListActions {
     pub(crate) remove: Option<u64>,
     /// Look in the folder of this sequence for new frames.
     pub(crate) reload: Option<u64>,
+    /// Read this dataset from another file or folder (which one is asked for after the list is drawn).
+    pub(crate) change_source: Option<(u64, bool)>,
     /// Show the curves over time of this sequence.
     pub(crate) plot: Option<u64>,
     pub(crate) frame: Option<Bounds>,
@@ -1000,6 +1002,20 @@ pub(crate) fn dataset_menu(ui: &mut egui::Ui, d: &mut Dataset, groups: &[(u64, S
     {
         act.plot = Some(d.id);
         ui.close();
+    }
+    for (folder, label, hover) in [
+        (false, "Change file…", "Read another file (or the sequence it belongs to) in place of this one; the look and modifiers stay"),
+        (true, "Change folder…", "Read the sequence in another folder in place of this one; the look and modifiers stay"),
+    ] {
+        if ui
+            .add_enabled(d.object.is_some() || d.load_error.is_some(), egui::Button::new(label))
+            .on_hover_text(hover)
+            .on_disabled_hover_text("Still loading")
+            .clicked()
+        {
+            act.change_source = Some((d.id, folder));
+            ui.close();
+        }
     }
     let reload = if d.is_animated() {
         "Look in the folder for frames that are new or were written again (R reloads everything)"

@@ -99,6 +99,17 @@ impl App {
         {
             ctx.copy_text(format!("Kingfisher modifier: {}", c.name()));
         }
+        if let Some((id, folder)) = act.change_source {
+            let dialog = rfd::FileDialog::new();
+            let picked = if folder {
+                dialog.set_title("Folder with the new frames").pick_folder()
+            } else {
+                dialog.set_title("File to read instead").add_filter("Geometry", &["stl", "ply", "vtk", "vtu", "vtp"]).pick_file()
+            };
+            if let Some(path) = picked {
+                self.session.change_source(&ctx, id, path);
+            }
+        }
         if let Some(id) = act.reload {
             self.session.reload(&ctx, id);
         }
