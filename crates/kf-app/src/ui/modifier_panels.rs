@@ -564,7 +564,7 @@ pub(crate) fn compare_panel(
         ui,
         "Compare",
         enabled,
-        "Sets an attribute against the same attribute of another sequence of particles, frame by frame (the frames with the same number), and makes the difference an attribute of this one, to color, cut, plot and so on. The other sequence has other particles: its values are brought to the places of these, from the particles around. Both sit where their transforms put them.",
+        "Sets an attribute against the same attribute of another sequence, of particles or of a surface, frame by frame (the frames with the same number), and makes the difference an attribute of this one, to color, cut, plot and so on. The other sequence has other particles or vertices: its values are brought to the places of these, from the particles around, or from the surface under them. Both sit where their transforms put them.",
     );
     if !animated {
         ui.label("A comparison works frame by frame, so it needs a sequence.");
@@ -573,7 +573,7 @@ pub(crate) fn compare_panel(
     // (A restored session names the other sequence by its first file.)
     let chosen = c.other.filter(|id| others.iter().any(|o| o.0 == *id)).or_else(|| others.iter().find(|o| c.file.is_some() && o.2 == c.file).map(|o| o.0));
     if others.is_empty() {
-        ui.label("There is no other sequence of particles to compare with.");
+        ui.label("There is no other sequence to compare with.");
         return;
     }
     ui.horizontal(|ui| {
@@ -606,12 +606,12 @@ pub(crate) fn compare_panel(
     ui.horizontal(|ui| {
         ui.label("Values from");
         ui.selectable_value(&mut c.method, CompareMethod::Average, "Average")
-            .on_hover_text("A weighted average of the particles around, the nearer the heavier: smooth, and the same wherever the particles are laid out");
+            .on_hover_text("Particles: a weighted average of the ones around, the nearer the heavier. A surface: the value on the surface nearest to the place, between its corners. Smooth, and the same wherever the particles or vertices are laid out");
         ui.selectable_value(&mut c.method, CompareMethod::Nearest, "Nearest")
-            .on_hover_text("The value of the nearest particle: exact, but as jumpy as the particles are");
+            .on_hover_text("The value of the nearest particle, or of the nearest corner of the surface: exact, but as jumpy as they are");
     });
     ui.add(egui::DragValue::new(&mut c.reach).range(0.5..=20.0).speed(0.05).prefix("reach ").suffix(" x spacing").max_decimals(2))
-        .on_hover_text("How far a particle of the other sequence counts, in times the usual distance between its particles. Larger smooths more and fills gaps; smaller is truer to the places.");
+        .on_hover_text("How far a particle or surface of the other sequence counts, in times the usual distance between its particles (or the length of an edge of its surface). Larger smooths more and fills gaps; smaller is truer to the places.");
     ui.horizontal(|ui| {
         ui.label("Name");
         let auto = c.difference_name();
@@ -619,7 +619,7 @@ pub(crate) fn compare_panel(
     });
     ui.checkbox(&mut c.keep_other, "Keep the values of the other")
         .on_hover_text("Also makes an attribute with the values of the other sequence at these places");
-    ui.label("Particles with none of the other within reach").on_hover_text("They have no value to compare");
+    ui.label("Places with none of the other within reach").on_hover_text("They have no value to compare");
     ui.horizontal(|ui| {
         let before = c.uncovered;
         if ui
@@ -761,7 +761,7 @@ pub(crate) fn modifier_text(which: NewModifier) -> (&'static str, &'static str) 
         NewModifier::Displace => ("Displace", "Move the points by a vector, such as a displacement"),
         NewModifier::Streaklines => ("Streaklines", "Lines for the points that pass through a box"),
         NewModifier::Outliers => ("Outliers", "Mark the points with broken values, far from the rest or too fast"),
-        NewModifier::Compare => ("Compare", "Set an attribute against the same one of another sequence of points"),
+        NewModifier::Compare => ("Compare", "Set an attribute against the same one of another sequence of points or of a surface"),
     }
 }
 
@@ -786,7 +786,7 @@ pub(crate) struct PanelEnv {
     pub(crate) meshes: Vec<(u64, String)>,
     /// The data is a sequence (pathlines need one).
     pub(crate) animated: bool,
-    /// The other sequences of particles a compare can use: id, name, first file and attribute names.
+    /// The other sequences a compare can use: id, name, first file and attribute names.
     pub(crate) others: Vec<(u64, String, Option<std::path::PathBuf>, Vec<String>)>,
 }
 

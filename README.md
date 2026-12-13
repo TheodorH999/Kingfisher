@@ -58,7 +58,7 @@ Use release builds: debug builds are much slower with large data.
 | Pathlines | The recent paths of some particles |
 | Streaklines | Lines for the particles that pass through a box |
 | Outliers | Marks broken values, stray particles and too fast ones |
-| Compare | Sets an attribute of a sequence of particles against the same attribute of another sequence (other particles, same frame numbers): the difference, and optionally the other's values, become attributes. The other's values are brought to the places of these by a smooth average of the particles around or by the nearest one; particles with none within reach are left out |
+| Compare | Sets an attribute of a sequence (of particles or of a surface) against the same attribute of another sequence (other particles or vertices, same frame numbers): the difference, and optionally the other's values, become attributes. The other's values are brought to the places of these by a smooth average of the particles around (on a surface: interpolated on the surface under the place) or by the nearest one; places with none within reach are hidden, colored or given a difference of 0 |
 
 **Analysis**
 - Click a particle of the selected dataset to read its values, and plot them over time

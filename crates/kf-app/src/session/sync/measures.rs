@@ -170,7 +170,10 @@ impl Session {
                                     break;
                                 }
                                 comparisons_left -= 1;
-                                compare_frames(&mut calcs[k], &spec, &f.data, &model, &theirs.data, &other.model)
+                                // (A surface is compared with along itself, the points of a cloud one by one.)
+                                let surface =
+                                    theirs.data.mesh.as_ref().map(|m| &m.indices).or_else(|| other.topology.as_ref().and_then(|t| t.indices.as_ref()));
+                                compare_frames(&mut calcs[k], &spec, &f.data, &model, &theirs.data, surface.map(|i| i.as_slice()), &other.model)
                             }
                         };
                         if let Some(a) = made {
@@ -233,7 +236,15 @@ fn in_world<'a>(points: &'a [Vec3], model: &Mat4) -> Cow<'a, [Vec3]> {
 
 /// The values of `spec.attribute` of frame `theirs` at the places of the particles of `mine`, or what they differ by.
 /// Both sit in the world where their transforms put them.
-fn compare_frames(c: &mut Calc, spec: &CompareSpec, mine: &FrameData, mine_model: &Mat4, theirs: &FrameData, theirs_model: &Mat4) -> Option<Attribute> {
+fn compare_frames(
+    c: &mut Calc,
+    spec: &CompareSpec,
+    mine: &FrameData,
+    mine_model: &Mat4,
+    theirs: &FrameData,
+    surface: Option<&[u32]>,
+    theirs_model: &Mat4,
+) -> Option<Attribute> {
     c.error = None;
     let fail = |c: &mut Calc, e: String| {
         c.error = Some(e);
@@ -251,13 +262,13 @@ fn compare_frames(c: &mut Calc, spec: &CompareSpec, mine: &FrameData, mine_model
     let kept = spec.from.as_ref().and_then(|n| mine.attrs.iter().find(|a| a.name == *n));
     let sampled: Cow<[f32]> = match kept {
         Some(k) if !spec.values => Cow::Borrowed(&k.values),
-        _ => Cow::Owned(kf_core::compare::sample(
-            &in_world(&theirs.positions, theirs_model),
-            &b.values,
-            &in_world(&mine.positions, mine_model),
-            spec.method,
-            spec.reach,
-        )),
+        _ => {
+            let (from, to) = (in_world(&theirs.positions, theirs_model), in_world(&mine.positions, mine_model));
+            Cow::Owned(match surface {
+                Some(indices) => kf_core::compare::sample_surface(&from, indices, &b.values, &to, spec.method, spec.reach),
+                None => kf_core::compare::sample(&from, &b.values, &to, spec.method, spec.reach),
+            })
+        }
     };
     let values: Vec<f32> = match (spec.values, a) {
         (false, Some(a)) => a.values.iter().zip(sampled.iter()).map(|(x, y)| if spec.zero && y.is_nan() { 0.0 } else { x - y }).collect(),

@@ -274,6 +274,75 @@ fn a_sequence_is_compared_with_another_one_that_has_other_particles() {
     std::fs::remove_dir_all(root).ok();
 }
 
+/// `frames` files of a flat sheet in the z = 0 plane from 0 to `width` along x and to 1 along y, `n` x `n` quads, with
+/// a temperature of 20 + 30 x + 2 frame + `offset` on its vertices.
+fn write_sheet_frames(dir: &std::path::Path, frames: usize, n: usize, width: f32, offset: f32) {
+    std::fs::create_dir_all(dir).unwrap();
+    for f in 0..frames {
+        let mut text = format!(
+            "ply\nformat ascii 1.0\nelement vertex {}\nproperty float x\nproperty float y\nproperty float z\nproperty float temperature\nelement face {}\nproperty list uchar int vertex_indices\nend_header\n",
+            (n + 1) * (n + 1),
+            2 * n * n
+        );
+        for j in 0..=n {
+            for i in 0..=n {
+                let x = width * i as f32 / n as f32;
+                text += &format!("{x} {} 0 {}\n", j as f32 / n as f32, 20.0 + 30.0 * x + 2.0 * f as f32 + offset);
+            }
+        }
+        for j in 0..n {
+            for i in 0..n {
+                let (a, b, c, d) = (j * (n + 1) + i, j * (n + 1) + i + 1, (j + 1) * (n + 1) + i + 1, (j + 1) * (n + 1) + i);
+                text += &format!("3 {a} {b} {c}\n3 {a} {c} {d}\n");
+            }
+        }
+        std::fs::write(dir.join(format!("f_{f:04}.ply")), text).unwrap();
+    }
+}
+
+#[test]
+fn a_surface_is_compared_with_another_one_of_other_vertices() {
+    let Some((dev, q)) = gpu() else { return };
+    let root = std::env::temp_dir().join(format!("kf-compare-mesh-{}", std::process::id()));
+    let (a, b) = (root.join("a"), root.join("b"));
+    // A fine sheet, and a coarser one that reaches to x = 0.8 only and is 1 warmer.
+    write_sheet_frames(&a, 3, 8, 1.0, 0.0);
+    write_sheet_frames(&b, 3, 5, 0.8, 1.0);
+    let ctx = egui::Context::default();
+    let mut s = Session::new(&dev, &q);
+    s.open(&ctx, vec![a.join("f_0000.ply")]);
+    s.open(&ctx, vec![b.join("f_0000.ply")]);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets.len() == 2 && s.datasets.iter().all(|d| d.object.is_some()));
+    assert!(!s.datasets[0].is_points() && !s.datasets[1].is_points());
+    let (da, db) = (s.datasets[0].id, s.datasets[1].id);
+    let m = s.add_modifier(da, None, NewModifier::Compare).unwrap();
+    if let Some(ModifierKind::Compare(c)) = s.modifiers_of_mut(da.into()).unwrap().iter_mut().find(|x| x.id == m).map(|x| &mut x.kind) {
+        assert_eq!((c.other, c.attribute.as_deref()), (Some(db), Some("temperature")));
+        c.reach = 0.5;
+    }
+    let diff = |s: &Session, frame: usize| s.datasets[0].cache.get(&frame).and_then(|c| c.data.attrs.iter().find(|x| x.name == "temperature diff").cloned());
+    s.timeline.cur = 1;
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].shown == Some(1) && diff(s, 1).is_some());
+    let d = diff(&s, 1).unwrap();
+    let positions = &s.datasets[0].cache[&1].data.positions;
+    let (mut inside, mut outside) = (0, 0);
+    for (p, v) in positions.iter().zip(&d.values) {
+        if p.x <= 0.8 + 1e-4 {
+            // The field is linear, so the other sheet gives it exactly between its vertices: lower by the 1 it is warmer by.
+            assert!((v + 1.0).abs() < 1e-3, "{p}: {v}");
+            inside += 1;
+        } else if p.x > 0.99 {
+            assert!(v.is_nan(), "{p}: {v}");
+            outside += 1;
+        }
+    }
+    assert!(inside > 40 && outside >= 9);
+    // What has no counterpart is left out of the picture; with a zero there it is drawn.
+    s.update(&ctx, &dev, &q, 0.0);
+    assert_eq!(s.renderer.object(s.datasets[0].object.unwrap()).unwrap().active_filter.as_deref(), Some("temperature diff"));
+    std::fs::remove_dir_all(root).ok();
+}
+
 #[test]
 fn particles_without_neighbours_are_hidden_colored_or_zero() {
     let Some((dev, q)) = gpu() else { return };

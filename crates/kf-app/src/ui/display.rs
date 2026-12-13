@@ -161,7 +161,7 @@ impl App {
                 .session
                 .datasets
                 .iter()
-                .filter(|d| Some(d.id) != own && d.object.is_some() && d.is_points() && d.is_animated())
+                .filter(|d| Some(d.id) != own && d.object.is_some() && d.is_animated())
                 .map(|d| (d.id, shown_name(d).to_string(), d.frames.first().map(|f| f.path.clone()), d.attr_names.clone()))
                 .collect();
             let size = match owner {
