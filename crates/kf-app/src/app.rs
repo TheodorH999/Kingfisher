@@ -281,7 +281,9 @@ impl App {
             if transport_button(ui, Transport::Last).on_hover_text("Last frame (Shift+Right)").clicked() {
                 tl.go_last();
             }
-            ui.spacing_mut().slider_width = (ui.available_width() - 300.0).max(100.0);
+            // The slider takes what the three number fields leave, so that they end at the right edge.
+            let fields = 56.0 + 86.0 + 86.0 + ui.spacing().item_spacing.x * 3.0;
+            ui.spacing_mut().slider_width = (ui.available_width() - fields).max(100.0);
             ui.add(egui::Slider::new(&mut tl.cur, 0..=n - 1).show_value(false));
             // Like Blender's: the frame you are on (type or drag a number), then the first and the last frame that play.
             let (first, last) = (tl.times[0], tl.times[n - 1]);
