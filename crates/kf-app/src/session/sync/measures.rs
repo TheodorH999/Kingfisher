@@ -116,23 +116,58 @@ impl Session {
                 if d.static_calc_done >= d.calcs.len() {
                     continue;
                 }
-                let wants_positions = d.calcs[d.static_calc_done..].iter().any(|c| {
-                    kf_core::Expr::parse(&c.expr)
-                        .is_ok_and(|e| e.variables().iter().any(|v| ["x", "y", "z"].contains(&v.as_str()) && !d.static_attrs.iter().any(|a| a.name == *v)))
-                });
+                let compares = d.calcs[d.static_calc_done..].iter().any(|c| c.compare.is_some());
+                let wants_positions = compares
+                    || d.calcs[d.static_calc_done..].iter().any(|c| {
+                        kf_core::Expr::parse(&c.expr)
+                            .is_ok_and(|e| e.variables().iter().any(|v| ["x", "y", "z"].contains(&v.as_str()) && !d.static_attrs.iter().any(|a| a.name == *v)))
+                    });
                 let positions = match &d.rest {
                     _ if !wants_positions => None,
                     Some((rest, _)) => Some(rest.as_ref().clone()),
                     None => self.renderer.read_positions(device, queue, obj),
                 };
-                for i in d.static_calc_done..d.calcs.len() {
-                    if let Some(a) = compute_calc(&mut d.calcs[i], &d.static_attrs, positions.as_deref()) {
-                        d.calcs[i].produced = true;
+                let (own, model, start) = (d.id, d.model, d.static_calc_done);
+                // (Out of the dataset while this goes on, so that the others can be looked at.)
+                let (mut calcs, mut attrs) = (std::mem::take(&mut d.calcs), std::mem::take(&mut d.static_attrs));
+                let mut done = start;
+                for calc in calcs.iter_mut().skip(start) {
+                    let made = match calc.compare.clone() {
+                        None => compute_calc(calc, &attrs, positions.as_deref()),
+                        Some(spec) => {
+                            let Some(other) = self.datasets.iter().find(|o| o.id == spec.other && o.id != own) else {
+                                calc.error = Some("the other mesh is gone".into());
+                                done += 1;
+                                continue;
+                            };
+                            if other.is_animated() {
+                                calc.error = Some("a single mesh can only be compared with another single one".into());
+                                done += 1;
+                                continue;
+                            }
+                            // (Its own calculator attributes may be what is compared; unless it waits for this one in turn.)
+                            if other.object.is_none() || (other.static_calc_done < other.calcs.len() && !other.calcs.iter().any(|c| c.compare.is_some())) {
+                                break;
+                            }
+                            let theirs = match &other.rest {
+                                Some((rest, _)) => Some(rest.as_ref().clone()),
+                                None => other.object.and_then(|o| self.renderer.read_positions(device, queue, o)),
+                            };
+                            let Some(theirs) = theirs else { break };
+                            let surface = other.topology.as_ref().and_then(|t| t.indices.as_deref());
+                            let mine = Side { positions: positions.as_deref().unwrap_or(&[]), attrs: &attrs, model: &model };
+                            compare_values(calc, &spec, mine, Side { positions: &theirs, attrs: &other.static_attrs, model: &other.model }, surface)
+                        }
+                    };
+                    if let Some(a) = made {
+                        calc.produced = true;
                         fresh.push((a.name.clone(), a.range));
-                        d.static_attrs.push(a);
+                        attrs.push(a);
                     }
+                    done += 1;
                 }
-                d.static_calc_done = d.calcs.len();
+                let d = &mut self.datasets[di];
+                (d.calcs, d.static_attrs, d.static_calc_done) = (calcs, attrs, done);
             } else {
                 // (Out of the dataset while this goes on, so that the others can be looked at.)
                 let (own, target) = (d.id, wanted_at.map(|t| d.target_frame(t)));
@@ -173,7 +208,14 @@ impl Session {
                                 // (A surface is compared with along itself, the points of a cloud one by one.)
                                 let surface =
                                     theirs.data.mesh.as_ref().map(|m| &m.indices).or_else(|| other.topology.as_ref().and_then(|t| t.indices.as_ref()));
-                                compare_frames(&mut calcs[k], &spec, &f.data, &model, &theirs.data, surface.map(|i| i.as_slice()), &other.model)
+                                let mine = Side { positions: &f.data.positions, attrs: &f.data.attrs, model: &model };
+                                compare_values(
+                                    &mut calcs[k],
+                                    &spec,
+                                    mine,
+                                    Side { positions: &theirs.data.positions, attrs: &theirs.data.attrs, model: &other.model },
+                                    surface.map(|i| i.as_slice()),
+                                )
                             }
                         };
                         if let Some(a) = made {
@@ -234,17 +276,16 @@ fn in_world<'a>(points: &'a [Vec3], model: &Mat4) -> Cow<'a, [Vec3]> {
     if *model == Mat4::IDENTITY { Cow::Borrowed(points) } else { Cow::Owned(points.iter().map(|p| model.transform_point3(*p)).collect()) }
 }
 
-/// The values of `spec.attribute` of frame `theirs` at the places of the particles of `mine`, or what they differ by.
-/// Both sit in the world where their transforms put them.
-fn compare_frames(
-    c: &mut Calc,
-    spec: &CompareSpec,
-    mine: &FrameData,
-    mine_model: &Mat4,
-    theirs: &FrameData,
-    surface: Option<&[u32]>,
-    theirs_model: &Mat4,
-) -> Option<Attribute> {
+/// Where the points of a frame or a single mesh are, what is known of them, and the transform that puts them in the world.
+struct Side<'a> {
+    positions: &'a [Vec3],
+    attrs: &'a [Attribute],
+    model: &'a Mat4,
+}
+
+/// The values of `spec.attribute` of `theirs` at the places of the points of `mine`, or what they differ by.
+/// Both sit in the world where their transforms put them. `surface`: the triangles of `theirs`, if it is one.
+fn compare_values(c: &mut Calc, spec: &CompareSpec, mine: Side, theirs: Side, surface: Option<&[u32]>) -> Option<Attribute> {
     c.error = None;
     let fail = |c: &mut Calc, e: String| {
         c.error = Some(e);
@@ -263,7 +304,7 @@ fn compare_frames(
     let sampled: Cow<[f32]> = match kept {
         Some(k) if !spec.values => Cow::Borrowed(&k.values),
         _ => {
-            let (from, to) = (in_world(&theirs.positions, theirs_model), in_world(&mine.positions, mine_model));
+            let (from, to) = (in_world(theirs.positions, theirs.model), in_world(mine.positions, mine.model));
             Cow::Owned(match surface {
                 Some(indices) => kf_core::compare::sample_surface(&from, indices, &b.values, &to, spec.method, spec.reach),
                 None => kf_core::compare::sample(&from, &b.values, &to, spec.method, spec.reach),

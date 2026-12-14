@@ -247,8 +247,8 @@ pub fn dataset_fits(d: &Dataset, which: NewModifier) -> bool {
         // These need a surface.
         NewModifier::Slice | NewModifier::FaceOrientation => !d.is_points(),
         NewModifier::Outliers => d.is_points(),
-        // Compares two sequences, of particles or of surfaces.
-        NewModifier::Compare => d.is_animated(),
+        // Compares two sequences, or two single files, of particles or of surfaces.
+        NewModifier::Compare => true,
         // These follow particles from frame to frame.
         NewModifier::Pathlines | NewModifier::Streaklines => d.is_points() && d.is_animated(),
         // Arrows stand on the normals of a mesh, or show a vector among the attributes.

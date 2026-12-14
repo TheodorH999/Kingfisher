@@ -344,6 +344,48 @@ fn a_surface_is_compared_with_another_one_of_other_vertices() {
 }
 
 #[test]
+fn a_single_surface_is_compared_with_another_single_one() {
+    let Some((dev, q)) = gpu() else { return };
+    let root = std::env::temp_dir().join(format!("kf-compare-static-{}", std::process::id()));
+    let (a, b) = (root.join("a"), root.join("b"));
+    write_sheet_frames(&a, 1, 8, 1.0, 0.0);
+    write_sheet_frames(&b, 1, 5, 0.8, 1.0);
+    let ctx = egui::Context::default();
+    let mut s = Session::new(&dev, &q);
+    s.open(&ctx, vec![a.join("f_0000.ply")]);
+    s.open(&ctx, vec![b.join("f_0000.ply")]);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets.len() == 2 && s.datasets.iter().all(|d| d.object.is_some()));
+    assert!(!s.datasets[0].is_animated() && !s.datasets[1].is_animated());
+    let (da, db) = (s.datasets[0].id, s.datasets[1].id);
+    let m = s.add_modifier(da, None, NewModifier::Compare).unwrap();
+    if let Some(ModifierKind::Compare(c)) = s.modifiers_of_mut(da.into()).unwrap().iter_mut().find(|x| x.id == m).map(|x| &mut x.kind) {
+        assert_eq!((c.other, c.attribute.as_deref()), (Some(db), Some("temperature")));
+        c.reach = 0.5;
+    }
+    let diff = |s: &Session| s.datasets[0].static_attrs.iter().find(|x| x.name == "temperature diff").cloned();
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| diff(s).is_some());
+    let d = diff(&s).unwrap();
+    let positions = s.renderer.read_positions(&dev, &q, s.datasets[0].object.unwrap()).unwrap();
+    assert_eq!(positions.len(), d.values.len());
+    for (p, v) in positions.iter().zip(&d.values) {
+        if p.x <= 0.8 + 1e-4 {
+            assert!((v + 1.0).abs() < 1e-3, "{p}: {v}");
+        } else if p.x > 0.99 {
+            assert!(v.is_nan(), "{p}: {v}");
+        }
+    }
+    assert!(s.datasets[0].attr_names.iter().any(|n| n == "temperature diff"));
+    // What has no counterpart is left out of the picture.
+    s.update(&ctx, &dev, &q, 0.0);
+    assert_eq!(s.renderer.object(s.datasets[0].object.unwrap()).unwrap().active_filter.as_deref(), Some("temperature diff"));
+    // Taking the other away takes the difference with it.
+    s.remove(db);
+    s.update(&ctx, &dev, &q, 0.0);
+    assert!(s.datasets[0].calcs.is_empty() && !s.datasets[0].static_attrs.iter().any(|a| a.name == "temperature diff"));
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
 fn particles_without_neighbours_are_hidden_colored_or_zero() {
     let Some((dev, q)) = gpu() else { return };
     let root = std::env::temp_dir().join(format!("kf-uncovered-{}", std::process::id()));

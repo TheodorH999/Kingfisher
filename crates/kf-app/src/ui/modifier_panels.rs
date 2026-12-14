@@ -564,16 +564,12 @@ pub(crate) fn compare_panel(
         ui,
         "Compare",
         enabled,
-        "Sets an attribute against the same attribute of another sequence, of particles or of a surface, frame by frame (the frames with the same number), and makes the difference an attribute of this one, to color, cut, plot and so on. The other sequence has other particles or vertices: its values are brought to the places of these, from the particles around, or from the surface under them. Both sit where their transforms put them.",
+        "Sets an attribute against the same attribute of another sequence, or single file, of particles or of a surface (frame by frame: the frames with the same number), and makes the difference an attribute of this one, to color, cut, plot and so on. The other sequence has other particles or vertices: its values are brought to the places of these, from the particles around, or from the surface under them. Both sit where their transforms put them.",
     );
-    if !animated {
-        ui.label("A comparison works frame by frame, so it needs a sequence.");
-        return;
-    }
     // (A restored session names the other sequence by its first file.)
     let chosen = c.other.filter(|id| others.iter().any(|o| o.0 == *id)).or_else(|| others.iter().find(|o| c.file.is_some() && o.2 == c.file).map(|o| o.0));
     if others.is_empty() {
-        ui.label("There is no other sequence to compare with.");
+        ui.label(if animated { "There is no other sequence to compare with." } else { "There is no other single file to compare with." });
         return;
     }
     ui.horizontal(|ui| {

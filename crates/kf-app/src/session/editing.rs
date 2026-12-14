@@ -192,7 +192,12 @@ impl Session {
             NewModifier::Outliers => ModifierKind::Outliers(Outliers::around(self.owner_bounds(owner), &attrs.iter().map(|a| a.0.clone()).collect::<Vec<_>>())),
             NewModifier::Compare => {
                 // An attribute that both have, if there is one; the first other sequence.
-                let others = self.datasets.iter().filter(|d| d.is_animated() && owner != ModOwner::Dataset(d.id));
+                let animated = match owner {
+                    ModOwner::Dataset(id) => self.datasets.iter().any(|d| d.id == id && d.is_animated()),
+                    ModOwner::Group(_) => true,
+                };
+                // (A single file is compared with another single one.)
+                let others = self.datasets.iter().filter(|d| (d.is_animated() || !animated) && owner != ModOwner::Dataset(d.id));
                 let other = others.clone().find(|d| attrs.iter().any(|a| d.attr_names.contains(&a.0)));
                 let attribute = other
                     .and_then(|o| attrs.iter().find(|a| o.attr_names.contains(&a.0) && a.0 != "id"))
