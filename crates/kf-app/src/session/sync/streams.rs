@@ -1,6 +1,6 @@
 //! Streamlines: lines that follow a vector attribute through a volume mesh.
 use super::*;
-use kf_core::streamline::{Line, StreamOptions, cells_to_points, lattice, streamlines};
+use kf_core::streamline::{Line, StreamOptions, box_grid, cells_to_points, jittered, streamlines};
 
 /// Most points all the lines of one modifier have together.
 const MAX_STREAM_POINTS: usize = 2_000_000;
@@ -78,8 +78,18 @@ pub(in crate::session) fn sync_streams(
     let model = d.model;
     let mut calcs: Vec<(String, String)> = d.calcs.iter().map(|c| (c.name.clone(), c.expr.clone())).collect();
     // Everything that decides the lines, as text.
-    calcs
-        .push(("<streamlines>".into(), format!("{vector}|{}|{}|{center:?}|{size:?}|{colored}|{:?}", s.seeds, s.both, model.to_cols_array().map(f32::to_bits))));
+    calcs.push((
+        "<streamlines>".into(),
+        format!(
+            "{vector}|{}|{:?}|{}|{}|{}|{center:?}|{size:?}|{colored}|{:?}",
+            s.jittered,
+            s.grid,
+            s.seeds,
+            s.jitter_seed,
+            s.both,
+            model.to_cols_array().map(f32::to_bits)
+        ),
+    ));
     let key = DerivedKey { planes: vec![], crinkle: vec![], threshold: None, calcs, all: vec![], chains: vec![], source };
     if d.streams.as_ref().map(|c| &c.key) != Some(&key) {
         if let Some(o) = d.streams.take().and_then(|c| c.object) {
@@ -89,8 +99,8 @@ pub(in crate::session) fn sync_streams(
         if let Some(field) = field_of(&volume, &d.calcs, &vector) {
             // The box is given where the data is shown; the mesh is in its own space.
             let to_object = model.inverse();
-            let seeds: Vec<Vec3> =
-                lattice(center, size, s.seeds as usize).into_iter().map(|p| to_object.transform_point3(p)).filter(|p| p.is_finite()).collect();
+            let places = if s.jittered { jittered(center, size, s.seeds as usize, s.jitter_seed) } else { box_grid(center, size, s.grid.map(|n| n as usize)) };
+            let seeds: Vec<Vec3> = places.into_iter().take(s.seed_count()).map(|p| to_object.transform_point3(p)).filter(|p| p.is_finite()).collect();
             let step = step_of(&volume);
             let sides = if s.both { 2 } else { 1 };
             let max_steps = (MAX_STREAM_POINTS / (seeds.len().max(1) * sides)).clamp(2, 4000);

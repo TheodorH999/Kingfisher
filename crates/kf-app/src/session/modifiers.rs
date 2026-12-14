@@ -617,6 +617,8 @@ impl Isosurface {
 
 /// The most seed points one streamlines modifier has.
 pub const MAX_STREAM_SEEDS: u32 = 5000;
+/// The most cells of a seed grid along one axis.
+pub const MAX_STREAM_GRID: u32 = 100;
 
 /// Lines that follow a vector attribute through a volume mesh, from seed points spread through a box.
 #[derive(Clone, Debug, PartialEq)]
@@ -625,8 +627,13 @@ pub struct Streamlines {
     pub vector: Option<String>,
     /// The box the seeds are spread in (`shape` is always a box here), with the widget flag of the viewport box.
     pub region: ClipPlane,
-    /// About this many seed points.
+    /// Seeds in the middle of the cells of a grid (`grid` cells along each axis), or, if `jittered`, `seeds` of them at
+    /// random places, an even spread but not a regular one.
+    pub jittered: bool,
+    pub grid: [u32; 3],
     pub seeds: u32,
+    /// Decides the places of the jittered seeds, and nothing else does: they stay where they are while frames change.
+    pub jitter_seed: u32,
     /// Follow the flow back to where it came from as well as forward.
     pub both: bool,
     /// Draw the mesh the lines run through; off shows only the lines.
@@ -640,22 +647,30 @@ impl Streamlines {
         Self {
             vector,
             region: ClipPlane { shape: ClipShape::Box { center, size }, ..ClipPlane::plane(center, Vec3::X) },
+            jittered: false,
+            grid: [5, 3, 3],
             seeds: 100,
+            jitter_seed: 1,
             both: true,
             show_data: false,
         }
     }
 
-    /// Settings from saved numbers, kept inside what makes sense.
-    pub fn sanitised(vector: Option<String>, center: Vec3, size: Vec3, show_widget: bool, seeds: u32, both: bool, show_data: bool) -> Self {
-        let (center, size) = if center.is_finite() && size.is_finite() { (center, size.abs()) } else { (Vec3::ZERO, Vec3::ONE) };
-        Self {
-            vector,
-            region: ClipPlane { show_widget, shape: ClipShape::Box { center, size }, ..ClipPlane::plane(center, Vec3::X) },
-            seeds: seeds.clamp(1, MAX_STREAM_SEEDS),
-            both,
-            show_data,
-        }
+    /// The settings with every number kept inside what makes sense.
+    pub fn clamped(mut self) -> Self {
+        let (center, size) = match self.region.shape {
+            ClipShape::Box { center, size } if center.is_finite() && size.is_finite() => (center, size.abs()),
+            _ => (Vec3::ZERO, Vec3::ONE),
+        };
+        self.region = ClipPlane { show_widget: self.region.show_widget, shape: ClipShape::Box { center, size }, ..ClipPlane::plane(center, Vec3::X) };
+        self.grid = self.grid.map(|n| n.clamp(1, MAX_STREAM_GRID));
+        self.seeds = self.seeds.clamp(1, MAX_STREAM_SEEDS);
+        self
+    }
+
+    /// How many seeds there are.
+    pub fn seed_count(&self) -> usize {
+        if self.jittered { self.seeds as usize } else { (self.grid.iter().map(|&n| n as usize).product::<usize>()).min(MAX_STREAM_SEEDS as usize) }
     }
 }
 

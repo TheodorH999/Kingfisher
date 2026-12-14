@@ -448,8 +448,33 @@ pub(crate) fn streamlines_panel(ui: &mut egui::Ui, enabled: &mut bool, s: &mut S
     if let ClipShape::Box { center, size } = &mut s.region.shape {
         box_panel(ui, &mut s.region.show_widget, center, size, bounds);
     }
-    ui.add(egui::DragValue::new(&mut s.seeds).range(1..=MAX_STREAM_SEEDS).speed(1.0).prefix("seeds "))
-        .on_hover_text("About this many lines, spread evenly through the box");
+    ui.horizontal(|ui| {
+        ui.selectable_value(&mut s.jittered, false, "Grid").on_hover_text("A seed in the middle of every cell of a grid through the box");
+        ui.selectable_value(&mut s.jittered, true, "Jittered").on_hover_text("Seeds at random places, spread evenly through the box but not in rows");
+    });
+    if s.jittered {
+        ui.horizontal(|ui| {
+            ui.add(egui::DragValue::new(&mut s.seeds).range(1..=MAX_STREAM_SEEDS).speed(1.0).prefix("seeds "));
+            ui.add(egui::DragValue::new(&mut s.jitter_seed).speed(1.0).prefix("seed number "))
+                .on_hover_text("Decides where the seeds are. They stay there while the frames change; another number places them anew.");
+            if ui.button("Reshuffle").on_hover_text("Place the seeds anew").clicked() {
+                s.jitter_seed = s.jitter_seed.wrapping_add(1);
+            }
+        });
+    } else {
+        ui.horizontal(|ui| {
+            for (n, axis) in s.grid.iter_mut().zip(["x", "y", "z"]) {
+                ui.add(egui::DragValue::new(n).range(1..=MAX_STREAM_GRID).speed(0.1).prefix(format!("{axis} ")))
+                    .on_hover_text(format!("Cells along {axis}, with a seed in the middle of each"));
+            }
+        });
+        let total: usize = s.grid.iter().map(|&n| n as usize).product();
+        if total > MAX_STREAM_SEEDS as usize {
+            ui.weak(format!("{total} cells: only the first {MAX_STREAM_SEEDS} get a seed"));
+        } else {
+            ui.weak(format!("{total} seeds"));
+        }
+    }
     ui.checkbox(&mut s.show_data, "Show data").on_hover_text("Off: only the lines are drawn, the mesh steps aside");
     ui.checkbox(&mut s.both, "Also backwards").on_hover_text("Follow the flow back to where it came from as well as forward");
 }

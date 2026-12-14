@@ -268,13 +268,13 @@ pub fn streamlines(vol: &Volume, keep: Option<&[bool]>, field: &[Vec3], seeds: &
     out.into_iter().flatten().collect()
 }
 
-/// About `count` seeds on a regular lattice in a box: more along its long sides, one across a side that is flat (so a
-/// flat box is a plane of seeds, a thin one a line).
-pub fn lattice(center: Vec3, size: Vec3, count: usize) -> Vec<Vec3> {
+/// How many seeds go along each side for about `count` on a regular lattice in a box: more along its long sides, one
+/// across a side that is flat (so a flat box is a plane of seeds, a thin one a line).
+fn lattice_dims(size: Vec3, count: usize) -> [usize; 3] {
     let size = size.abs();
     let longest = size.max_element();
     if longest <= 0.0 || longest.is_nan() || !longest.is_finite() || count == 0 {
-        return vec![center];
+        return [1; 3];
     }
     let flat = |k: usize| size[k] < longest * 1e-3;
     // The density that gives about `count` points: how many along a side is its length times it.
@@ -289,7 +289,16 @@ pub fn lattice(center: Vec3, size: Vec3, count: usize) -> Vec<Vec3> {
             lo = mid;
         }
     }
-    let n = [per(lo, 0), per(lo, 1), per(lo, 2)];
+    [per(lo, 0), per(lo, 1), per(lo, 2)]
+}
+
+/// About `count` seeds on a regular lattice in a box (see `lattice_dims`), the sides included.
+pub fn lattice(center: Vec3, size: Vec3, count: usize) -> Vec<Vec3> {
+    let size = size.abs();
+    let n = lattice_dims(size, count);
+    if n == [1; 3] && !(size.max_element() > 0.0 && size.max_element().is_finite()) {
+        return vec![center];
+    }
     let at = |i: usize, k: usize| if n[k] == 1 { 0.0 } else { (i as f32 / (n[k] - 1) as f32 - 0.5) * size[k] };
     let mut out = Vec::with_capacity(n[0] * n[1] * n[2]);
     for z in 0..n[2] {
@@ -300,6 +309,61 @@ pub fn lattice(center: Vec3, size: Vec3, count: usize) -> Vec<Vec3> {
         }
     }
     out
+}
+
+/// A box cut into `n` cells along each axis, with a seed in the middle of every cell.
+pub fn box_grid(center: Vec3, size: Vec3, n: [usize; 3]) -> Vec<Vec3> {
+    let (size, n) = (size.abs(), n.map(|v| v.max(1)));
+    let at = |i: usize, k: usize| ((i as f32 + 0.5) / n[k] as f32 - 0.5) * size[k];
+    let mut out = Vec::with_capacity(n[0] * n[1] * n[2]);
+    for z in 0..n[2] {
+        for y in 0..n[1] {
+            for x in 0..n[0] {
+                out.push(center + Vec3::new(at(x, 0), at(y, 1), at(z, 2)));
+            }
+        }
+    }
+    out
+}
+
+/// A number from `seed` and `n` that looks random (splitmix64), in [0, 1).
+fn unit(seed: u32, n: u64) -> f32 {
+    let mut z = (seed as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(n.wrapping_mul(0xbf58_476d_1ce4_e5b9)).wrapping_add(0x94d0_49bb_1331_11eb);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^= z >> 31;
+    (z >> 40) as f32 / (1u64 << 24) as f32
+}
+
+/// `count` seeds spread through a box: it is cut into about as many cells, and each seed lies at a random place in its cell, so
+/// they are even but not regular. The places come from `seed` alone (not from any data or frame), so the same seed gives the
+/// same seeds every time; another seed gives others.
+pub fn jittered(center: Vec3, size: Vec3, count: usize, seed: u32) -> Vec<Vec3> {
+    let size = size.abs();
+    if count == 0 {
+        return vec![];
+    }
+    // Cells at least as many as seeds.
+    let mut ask = count;
+    let mut n = lattice_dims(size, ask);
+    while n[0] * n[1] * n[2] < count && ask < count * 8 {
+        ask += count / 2 + 1;
+        n = lattice_dims(size, ask);
+    }
+    let cells = n[0] * n[1] * n[2];
+    let mut all: Vec<(f32, Vec3)> = Vec::with_capacity(cells);
+    for c in 0..cells {
+        let (x, y, z) = (c % n[0], c / n[0] % n[1], c / (n[0] * n[1]));
+        let at = |i: usize, k: usize| {
+            // A side that is flat has nothing to spread over.
+            let span = if n[k] == 1 && size[k] < size.max_element() * 1e-3 { 0.0 } else { size[k] };
+            ((i as f32 + unit(seed, c as u64 * 4 + k as u64)) / n[k] as f32 - 0.5) * span
+        };
+        // Which cells are kept when there are more than seeds: those with the smallest keys, which is the same few every time.
+        all.push((unit(seed, c as u64 * 4 + 3), center + Vec3::new(at(x, 0), at(y, 1), at(z, 2))));
+    }
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    all.into_iter().take(count).map(|p| p.1).collect()
 }
 
 /// A value on the cells as a value at the points: the mean over the cells a point belongs to.
@@ -422,6 +486,33 @@ mod tests {
         let line = lattice(Vec3::ZERO, Vec3::new(4.0, 0.0, 0.0), 9);
         assert_eq!((line.len(), line[0].x, line[8].x), (9, -2.0, 2.0));
         assert_eq!(lattice(Vec3::ZERO, Vec3::ZERO, 10), vec![Vec3::ZERO]);
+    }
+
+    #[test]
+    fn a_grid_has_a_seed_in_the_middle_of_every_cell() {
+        let g = box_grid(Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 2.0, 2.0), [2, 1, 1]);
+        assert_eq!(g, vec![Vec3::new(0.5, 0.0, 0.0), Vec3::new(1.5, 0.0, 0.0)]);
+        assert_eq!(box_grid(Vec3::ZERO, Vec3::ONE, [3, 4, 5]).len(), 60);
+        assert_eq!(box_grid(Vec3::ZERO, Vec3::ONE, [0, 0, 0]).len(), 1);
+    }
+
+    #[test]
+    fn jittered_seeds_are_even_in_the_box_and_come_from_the_seed_alone() {
+        let (c, s) = (Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 2.0, 1.0));
+        let a = jittered(c, s, 100, 7);
+        assert_eq!(a.len(), 100);
+        assert!(a.iter().all(|p| (*p - c).abs().cmple(s * 0.5 + Vec3::splat(1e-5)).all()));
+        assert_eq!(a, jittered(c, s, 100, 7), "the same seed, the same places");
+        assert_ne!(a, jittered(c, s, 100, 8), "another seed, others");
+        // Not regular: hardly any coordinate repeats along an axis.
+        let mut xs: Vec<f32> = a.iter().map(|p| p.x).collect();
+        xs.sort_by(f32::total_cmp);
+        xs.dedup();
+        assert!(xs.len() > 90);
+        // A flat box gives a plane.
+        let flat = jittered(Vec3::ZERO, Vec3::new(2.0, 2.0, 0.0), 30, 1);
+        assert!(flat.len() == 30 && flat.iter().all(|p| p.z == 0.0));
+        assert!(jittered(Vec3::ZERO, Vec3::ONE, 0, 1).is_empty());
     }
 
     #[test]
