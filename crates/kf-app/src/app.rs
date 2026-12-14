@@ -137,6 +137,7 @@ impl eframe::App for App {
         self.colormap_maker_window(&ctx, &rs);
         self.delete_asked_colormap(&ctx);
         self.export_asked_colormap(&ctx);
+        self.adapt_asked_colormap(&ctx);
         self.settings_window(&ctx);
         self.load_picked_colormap(&rs);
         egui::Panel::bottom("status").show(ui, |ui| {
@@ -461,6 +462,14 @@ impl App {
         }
         self.save_settings();
         self.session.status = format!("Deleted colormap {name}");
+    }
+
+    /// Open the maker with the colors of the colormap the menu asked to adapt (turned around if it is reversed).
+    fn adapt_asked_colormap(&mut self, ctx: &egui::Context) {
+        let Some((cm, reversed, below, above)) = ctx.data_mut(|d| d.remove_temp::<crate::cmap_maker::Adapt>(egui::Id::NULL)).and_then(|d| d.0) else { return };
+        let name = self.session.renderer.colormap_name(cm);
+        let renderer = &self.session.renderer;
+        self.cmap_maker.adapt(&name, |t| renderer.colormap_sample(cm, if reversed { 1.0 - t } else { t }), below, above);
     }
 
     /// Save a colormap the menu asked to export, to a file the user names.

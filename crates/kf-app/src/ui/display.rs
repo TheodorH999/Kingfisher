@@ -560,6 +560,15 @@ fn colormap_settings(ui: &mut egui::Ui, d: &mut Dataset, o: &mut SceneObject, cm
                         ui.close();
                     }
                     if ui
+                        .button("Adapt…")
+                        .on_hover_text("Open the colormap maker with the colors of this one, to change them and keep the result as a new colormap")
+                        .clicked()
+                    {
+                        let st = &o.style;
+                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::NULL, crate::cmap_maker::Adapt(Some((st.colormap, st.reverse_map, st.below, st.above)))));
+                        ui.close();
+                    }
+                    if ui
                         .button("Export…")
                         .on_hover_text(
                             "Save the colormap as a text file with one #rrggbb per line, which Load from file reads (turned around if it is reversed)",

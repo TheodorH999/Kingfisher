@@ -28,6 +28,17 @@ pub(crate) struct Deleted(pub(crate) Option<kf_render::Colormap>);
 #[derive(Clone, Default)]
 pub(crate) struct Export(pub(crate) Option<(kf_render::Colormap, bool)>);
 
+/// Left in the context by the colormap menu to start the maker from a colormap: it, whether it is run backwards, and the colors
+/// below and above the range.
+#[derive(Clone, Default)]
+pub(crate) struct Adapt(pub(crate) Option<AdaptFrom>);
+
+/// A colormap, whether it is run backwards, and the colors below and above the range.
+pub(crate) type AdaptFrom = (kf_render::Colormap, bool, Option<[f32; 3]>, Option<[f32; 3]>);
+
+/// How many colors a colormap is taken apart in to be adapted.
+pub(crate) const ADAPT_STOPS: usize = 9;
+
 /// The text of a file for colors: one `#rrggbb` per line.
 pub(crate) fn text_of(colors: &[[u8; 3]]) -> String {
     colors.iter().map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}\n")).collect()
@@ -95,6 +106,12 @@ pub(crate) fn file_text(stops: &[[f32; 3]], steps: u32, count: usize) -> String 
 }
 
 impl Maker {
+    /// Start from the colors of an existing map, sampled evenly (`sample` gives the color at 0..1), under a new name.
+    pub(crate) fn adapt(&mut self, name: &str, sample: impl Fn(f32) -> [u8; 3], below: Option<[f32; 3]>, above: Option<[f32; 3]>) {
+        self.stops = (0..ADAPT_STOPS).map(|i| sample(i as f32 / (ADAPT_STOPS - 1) as f32).map(|v| v as f32 / 255.0)).collect();
+        (self.name, self.steps, self.below, self.above, self.open) = (format!("{name} adapted"), 0, below, above, true);
+    }
+
     /// Show the window. Returns what the user asked for.
     pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<Wish> {
         if !self.open {
@@ -227,6 +244,16 @@ mod tests {
         assert_eq!(free_file(&dir, "///").file_name().unwrap(), "___.txt");
         assert_eq!(free_file(&dir, "  ").file_name().unwrap(), "colormap.txt");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn adapting_starts_from_the_colors_of_a_map_and_a_new_name() {
+        let mut m = Maker::default();
+        m.adapt("Sea", |t| [(t * 255.0) as u8, 0, 255], Some([0.1, 0.2, 0.3]), None);
+        assert!(m.open && m.name == "Sea adapted" && m.steps == 0);
+        assert_eq!(m.stops.len(), ADAPT_STOPS);
+        assert_eq!((m.stops[0], m.stops[ADAPT_STOPS - 1]), ([0.0, 0.0, 1.0], [1.0, 0.0, 1.0]));
+        assert_eq!((m.below, m.above), (Some([0.1, 0.2, 0.3]), None));
     }
 
     #[test]
