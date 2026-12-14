@@ -61,12 +61,12 @@ impl Session {
                         d.slice.as_ref(),
                         d.slice_cap.as_ref(),
                         d.slice_points.as_ref(),
-                        d.iso.as_ref(),
                         d.paths.as_ref(),
                         d.streak_lines.as_ref(),
                     ]
                     .into_iter()
                     .flatten()
+                    .chain(d.iso.iter())
                     .any(|c| c.object == Some(object))
             })
             .map(|d| d.id)
@@ -182,7 +182,12 @@ impl Session {
             // The first attribute, at the middle of its values.
             NewModifier::Isosurface => {
                 let first = attrs.iter().find(|a| a.0 != "id").or(attrs.first());
-                ModifierKind::Isosurface(Isosurface::sanitised(first.map(|a| a.0.clone()), first.map_or(0.0, |a| (a.1.0 + a.1.1) * 0.5), true, true))
+                ModifierKind::Isosurface(Isosurface::sanitised(
+                    first.map(|a| a.0.clone()),
+                    vec![IsoLevel { value: first.map_or(0.0, |a| (a.1.0 + a.1.1) * 0.5), opacity: 1.0 }],
+                    true,
+                    true,
+                ))
             }
             NewModifier::Threshold => {
                 let first = attrs.first();

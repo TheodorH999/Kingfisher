@@ -221,13 +221,13 @@ fn an_iso_surface_is_cut_where_a_value_is_reached_also_of_a_calculated_one() {
     assert!(first.attribute.is_some() && first.hide_data);
     let set = |s: &mut Session, name: &str, level: f32, hide: bool| {
         if let Some(ModifierKind::Isosurface(i)) = s.modifiers_of_mut(ds.into()).unwrap().iter_mut().find(|x| x.id == m).map(|x| &mut x.kind) {
-            (i.attribute, i.level, i.hide_data) = (Some(name.into()), level, hide);
+            (i.attribute, i.levels, i.hide_data) = (Some(name.into()), vec![IsoLevel { value: level, opacity: 1.0 }], hide);
             i.smooth = true;
         }
     };
     set(&mut s, "blob", 500.0, true);
     update(&mut s);
-    let iso = s.datasets[0].iso.as_ref().expect("a surface");
+    let iso = s.datasets[0].iso.first().expect("a surface");
     let (vertices, o) = (iso.attrs[0].values.len(), iso.object.unwrap());
     assert!(vertices > 100);
     // It lies at the level, inside the box, and the data steps aside.
@@ -257,17 +257,31 @@ fn an_iso_surface_is_cut_where_a_value_is_reached_also_of_a_calculated_one() {
     }
     set(&mut s, "twice", 1000.0, true);
     update(&mut s);
-    let again = s.datasets[0].iso.as_ref().unwrap();
+    let again = &s.datasets[0].iso[0];
     assert_eq!(again.attrs.iter().find(|a| a.name == "blob").unwrap().values.len(), vertices);
     // Colored by an attribute it carries, the surface is colored by it.
     s.datasets[0].color_by = ColorBy::Attribute("blob".into());
     update(&mut s);
-    assert_eq!(s.datasets[0].iso.as_ref().unwrap().scalar.as_deref(), Some("blob"));
+    assert_eq!(s.datasets[0].iso[0].scalar.as_deref(), Some("blob"));
+    // Several levels make several surfaces, each as opaque as asked; fewer levels take the last away.
+    if let Some(ModifierKind::Isosurface(i)) = s.modifiers_of_mut(ds.into()).unwrap().iter_mut().find(|x| x.id == m).map(|x| &mut x.kind) {
+        (i.attribute, i.levels) = (Some("blob".into()), vec![IsoLevel { value: 300.0, opacity: 0.25 }, IsoLevel { value: 600.0, opacity: 1.0 }]);
+    }
+    update(&mut s);
+    assert_eq!(s.datasets[0].iso.len(), 2);
+    let (o1, o2) = (s.datasets[0].iso[0].object.unwrap(), s.datasets[0].iso[1].object.unwrap());
+    assert!(o1 != o2 && s.renderer.object(o1).unwrap().style.opacity == 0.25 && s.renderer.object(o2).unwrap().style.opacity == 1.0);
+    if let Some(ModifierKind::Isosurface(i)) = s.modifiers_of_mut(ds.into()).unwrap().iter_mut().find(|x| x.id == m).map(|x| &mut x.kind) {
+        i.levels.pop();
+    }
+    update(&mut s);
+    assert_eq!(s.datasets[0].iso.len(), 1);
+    assert!(s.renderer.object(o2).is_none() && s.renderer.object(o1).is_some());
     // Taking the modifier away takes the surface with it, and brings the data back.
     s.remove_modifier(ds, m);
     update(&mut s);
-    assert!(s.datasets[0].iso.is_none() && !s.renderer.object(obj).unwrap().masked);
-    assert!(s.renderer.object(o).is_none());
+    assert!(s.datasets[0].iso.is_empty() && !s.renderer.object(obj).unwrap().masked);
+    assert!(s.renderer.object(o1).is_none());
     let _ = std::fs::remove_file(path);
 }
 

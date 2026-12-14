@@ -569,21 +569,40 @@ impl Outliers {
     }
 }
 
-/// The surface where `attribute` has the value `level`, inside the cells of a volume mesh.
+/// One value of an iso-surface, and how opaque its surface is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IsoLevel {
+    pub value: f32,
+    pub opacity: f32,
+}
+
+/// The most levels one iso-surface modifier has.
+pub const MAX_ISO_LEVELS: usize = 16;
+
+/// The surfaces where `attribute` has each of the values `levels`, inside the cells of a volume mesh.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Isosurface {
     /// The attribute, `None` until one is chosen.
     pub attribute: Option<String>,
-    pub level: f32,
-    /// Show only the surface: the data it lies in steps aside.
+    pub levels: Vec<IsoLevel>,
+    /// Show only the surfaces: the data they lie in steps aside.
     pub hide_data: bool,
-    /// Shade it smooth, from the normals at its vertices, instead of facet by facet.
+    /// Shade them smooth, from the normals at their vertices, instead of facet by facet.
     pub smooth: bool,
 }
 
 impl Isosurface {
-    pub fn sanitised(attribute: Option<String>, level: f32, hide_data: bool, smooth: bool) -> Self {
-        Self { attribute, level: if level.is_finite() { level } else { 0.0 }, hide_data, smooth }
+    pub fn sanitised(attribute: Option<String>, levels: Vec<IsoLevel>, hide_data: bool, smooth: bool) -> Self {
+        let mut levels: Vec<IsoLevel> = levels
+            .into_iter()
+            .filter(|l| l.value.is_finite())
+            .map(|l| IsoLevel { value: l.value, opacity: if l.opacity.is_finite() { l.opacity.clamp(0.0, 1.0) } else { 1.0 } })
+            .take(MAX_ISO_LEVELS)
+            .collect();
+        if levels.is_empty() {
+            levels.push(IsoLevel { value: 0.0, opacity: 1.0 });
+        }
+        Self { attribute, levels, hide_data, smooth }
     }
 }
 

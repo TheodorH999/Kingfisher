@@ -270,15 +270,15 @@ fn cells_to_points(volume: &Volume, per_cell: &[f32]) -> Vec<f32> {
     sum.iter().zip(&count).map(|(s, c)| if *c > 0 { s / *c as f32 } else { f32::NAN }).collect()
 }
 
-/// The surface where an attribute has one value inside a volume mesh, in the cells that are kept.
+/// The surfaces where an attribute has each of some values inside a volume mesh, in the cells that are kept.
 pub(in crate::session) fn sync_iso(renderer: &mut Renderer, device: &wgpu::Device, queue: &wgpu::Queue, d: &mut Dataset, active: &[Modifier], hidden: bool) {
     let Some(parent) = d.object else { return };
     let wanted = active.iter().find_map(|m| match &m.kind {
-        ModifierKind::Isosurface(i) => i.attribute.clone().map(|a| (a, i.level, i.hide_data, i.smooth)),
+        ModifierKind::Isosurface(i) => i.attribute.clone().map(|a| (a, i.levels.clone(), i.hide_data, i.smooth)),
         _ => None,
     });
-    let (Some((name, level, hide, smooth)), Some(volume)) = (wanted, d.active_volume()) else {
-        if let Some(o) = d.iso.take().and_then(|c| c.object) {
+    let (Some((name, levels, hide, smooth)), Some(volume)) = (wanted, d.active_volume()) else {
+        for o in d.iso.drain(..).filter_map(|c| c.object) {
             renderer.remove(o);
         }
         return;
@@ -294,15 +294,34 @@ pub(in crate::session) fn sync_iso(renderer: &mut Renderer, device: &wgpu::Devic
     let keep = d.shell.as_ref().and_then(|s| s.mask.clone());
     let calcs: Vec<(String, String)> = d.calcs.iter().map(|c| (c.name.clone(), c.expr.clone())).collect();
     let source = (Arc::as_ptr(&volume) as usize as u64) ^ keep.as_ref().map_or(0, |k| (Arc::as_ptr(k) as usize as u64).rotate_left(21));
-    let key = DerivedKey { planes: vec![], crinkle: vec![], threshold: Some((name.clone(), level, 0.0)), calcs, all: vec![], chains: vec![], source };
-    if d.iso.as_ref().map(|c| &c.key) != Some(&key) {
-        if let Some(o) = d.iso.take().and_then(|c| c.object) {
+    while d.iso.len() > levels.len() {
+        if let Some(o) = d.iso.pop().and_then(|c| c.object) {
             renderer.remove(o);
         }
+    }
+    // The values of the attribute are worked out once, for all the levels that need them.
+    let mut values: Option<Option<Vec<f32>>> = None;
+    for (i, level) in levels.iter().enumerate() {
+        let key = DerivedKey {
+            planes: vec![],
+            crinkle: vec![],
+            threshold: Some((name.clone(), level.value, 0.0)),
+            calcs: calcs.clone(),
+            all: vec![],
+            chains: vec![],
+            source,
+        };
+        if d.iso.get(i).map(|c| &c.key) == Some(&key) {
+            continue;
+        }
+        if let Some(o) = d.iso.get_mut(i).and_then(|c| c.object.take()) {
+            renderer.remove(o);
+        }
+        let points =
+            values.get_or_insert_with(|| cell_values(&volume, &d.calcs, &name).map(|(v, per_cell)| if per_cell { cells_to_points(&volume, &v) } else { v }));
         let mut iso = Derived { object: None, key, attrs: vec![], scalar: None, mask: None, arrow_places: None };
-        if let Some((values, per_cell)) = cell_values(&volume, &d.calcs, &name) {
-            let values = if per_cell { cells_to_points(&volume, &values) } else { values };
-            let section = volume.iso_surface(&values, level, keep.as_ref().map(|k| k.as_slice()));
+        if let Some(points) = points {
+            let section = volume.iso_surface(points, level.value, keep.as_ref().map(|k| k.as_slice()));
             if !section.indices.is_empty() {
                 let mut attrs = section.attrs;
                 add_calcs(&mut attrs, &d.calcs, &section.positions);
@@ -318,13 +337,18 @@ pub(in crate::session) fn sync_iso(renderer: &mut Renderer, device: &wgpu::Devic
                 iso.attrs = attrs;
             }
         }
-        d.iso = Some(iso);
+        if i < d.iso.len() {
+            d.iso[i] = iso;
+        } else {
+            d.iso.push(iso);
+        }
     }
-    if let Some(iso) = d.iso.as_mut() {
+    for (iso, level) in d.iso.iter_mut().zip(&levels) {
         mirror(renderer, queue, parent, iso, &d.color_by, false, hidden);
-        // (It takes the look of the data, except for how it is shaded.)
+        // (Each takes the look of the data, except for how it is shaded and how opaque it is.)
         if let Some(o) = iso.object.and_then(|o| renderer.object_mut(o)) {
             o.style.flat_shading = !smooth;
+            o.style.opacity = level.opacity;
         }
     }
 }

@@ -245,7 +245,7 @@ pub struct Dataset {
     /// The points where a slice of a slice of a surface cuts.
     pub(in crate::session) slice_points: Option<Derived>,
     /// The surface of an iso-surface modifier.
-    pub(in crate::session) iso: Option<Derived>,
+    pub(in crate::session) iso: Vec<Derived>,
     /// The lines of pathlines, and what they were made from: shown frame, frames, tracked particles, points.
     pub(in crate::session) paths: Option<Derived>,
     pub(in crate::session) paths_key: Option<(usize, usize, usize, usize)>,
@@ -325,7 +325,7 @@ impl Dataset {
             slice: None,
             slice_cap: None,
             slice_points: None,
-            iso: None,
+            iso: vec![],
             paths: None,
             paths_key: None,
             streak_run: None,
@@ -385,7 +385,10 @@ impl Dataset {
 
     /// Forget everything worked out from where the points are: it is made again from where they are now.
     pub(in crate::session) fn forget_geometry(&mut self, renderer: &mut Renderer) {
-        for c in [self.shell.take(), self.cap.take(), self.slice.take(), self.slice_cap.take(), self.slice_points.take(), self.iso.take()].into_iter().flatten()
+        for c in [self.shell.take(), self.cap.take(), self.slice.take(), self.slice_cap.take(), self.slice_points.take()]
+            .into_iter()
+            .flatten()
+            .chain(self.iso.drain(..))
         {
             if let Some(o) = c.object {
                 renderer.remove(o);

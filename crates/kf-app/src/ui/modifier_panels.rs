@@ -555,16 +555,37 @@ pub(crate) fn isosurface_panel(ui: &mut egui::Ui, enabled: &mut bool, x: &mut Is
         ui.label("attribute");
     });
     let range = attrs.iter().find(|(n, _)| Some(n) == x.attribute.as_ref()).map(|a| a.1);
+    let (lo, hi) = range.filter(|(lo, hi)| lo.is_finite() && hi.is_finite() && hi > lo).unwrap_or((0.0, 1.0));
+    let ranged = range.is_some_and(|(lo, hi)| lo.is_finite() && hi.is_finite() && hi > lo);
     // A level typed for one quantity means nothing for another: start in the middle of the values.
-    if x.attribute != before
-        && let Some((lo, hi)) = range
-    {
-        x.level = (lo + hi) * 0.5;
+    if x.attribute != before && ranged {
+        for l in &mut x.levels {
+            l.value = (lo + hi) * 0.5;
+        }
     }
-    if let Some((lo, hi)) = range.filter(|(lo, hi)| lo.is_finite() && hi.is_finite() && hi > lo) {
-        ui.add(egui::Slider::new(&mut x.level, lo..=hi).text("level").clamping(egui::SliderClamping::Never).max_decimals(6));
-    } else {
-        ui.add(egui::DragValue::new(&mut x.level).prefix("level ").speed(0.01));
+    let mut remove = None;
+    let several = x.levels.len() > 1;
+    for (i, l) in x.levels.iter_mut().enumerate() {
+        ui.horizontal(|ui| {
+            if ranged {
+                ui.add(egui::Slider::new(&mut l.value, lo..=hi).clamping(egui::SliderClamping::Never).max_decimals(6));
+            } else {
+                ui.add(egui::DragValue::new(&mut l.value).speed(0.01));
+            }
+            ui.add(egui::DragValue::new(&mut l.opacity).range(0.0..=1.0).speed(0.01).fixed_decimals(2).prefix("opacity "));
+            if several && ui.small_button("✕").on_hover_text("Remove this level").clicked() {
+                remove = Some(i);
+            }
+        });
+    }
+    if let Some(i) = remove {
+        x.levels.remove(i);
+    }
+    if x.levels.len() < MAX_ISO_LEVELS && ui.button("Add level").on_hover_text("Another surface, at another value").clicked() {
+        let last = x.levels.last().map_or((lo + hi) * 0.5, |l| l.value);
+        // (Halfway between the last level and the top, or the bottom when the last is already near the top.)
+        let value = if last < (lo + hi) * 0.5 + (hi - lo) * 0.4 { (last + hi) * 0.5 } else { (last + lo) * 0.5 };
+        x.levels.push(IsoLevel { value, opacity: 1.0 });
     }
     ui.checkbox(&mut x.smooth, "Smooth shading").on_hover_text("Shade from the normals at the vertices, so the facets do not show");
     ui.checkbox(&mut x.hide_data, "Hide the data").on_hover_text("Show only the surface, not the mesh it lies in");
