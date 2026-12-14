@@ -4,6 +4,10 @@ A desktop viewer for meshes, point clouds and numbered file sequences, built for
 
 ![Kingfisher showing an SPH simulation of 640,000 particles, colored by velocity magnitude, with the dataset panel and timeline](docs/images/screenshot.png)
 
+## Download
+
+Prebuilt programs for macOS (Apple silicon), Linux (x86-64) and Windows (x86-64) are on the [Releases](https://github.com/TheodorH999/Kingfisher/releases) page, with a `SHA256SUMS.txt`. Unpack the archive and run `Kingfisher`. They are not signed, so the system asks first: on macOS, right-click the program and choose Open (or run `xattr -d com.apple.quarantine Kingfisher`); on Windows, choose "More info", then "Run anyway". Linux needs a Vulkan driver. Intel Macs build from source (below).
+
 ## Build and run
 
 You need a recent stable Rust (1.95 or newer). The video encoder has assembly code for speed, so you also need [NASM](https://www.nasm.us) on x86-64 machines (`brew install nasm`, `apt install nasm`, or `choco install nasm`), and a C compiler on ARM ones (on macOS: the Xcode command line tools).

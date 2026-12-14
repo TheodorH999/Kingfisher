@@ -1,0 +1,95 @@
+name: Release
+
+# Pushing a tag such as v1.1.0 builds the program for macOS, Linux and Windows and puts the downloads in a DRAFT
+# release, to look over and publish by hand. Run by hand (workflow_dispatch) it only builds, and keeps the files as
+# an artifact of the run.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, name: macos-arm64, exe: Kingfisher, pack: tar }
+          - { os: ubuntu-latest, name: linux-x86_64, exe: Kingfisher, pack: tar }
+          - { os: windows-latest, name: windows-x86_64, exe: Kingfisher.exe, pack: zip }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+
+      - name: NASM (the video encoder's assembly, on x86-64)
+        if: runner.os != 'macOS'
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then sudo apt-get install -y nasm; else choco install nasm -y && echo "C:\\Program Files\\NASM" >> "$GITHUB_PATH"; fi
+        shell: bash
+
+      - name: Rust
+        run: rustup update stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release -p kf-app
+
+      - name: Package
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then version="$(git rev-parse --short HEAD)"; fi
+          dir="Kingfisher-${version}-${{ matrix.name }}"
+          mkdir "$dir"
+          cp "target/release/${{ matrix.exe }}" README.md LICENSE THIRD_PARTY.md "$dir/"
+          cp -R licenses "$dir/licenses"
+          mkdir dist
+          if [ "${{ matrix.pack }}" = "zip" ]; then
+            7z a -tzip "dist/${dir}.zip" "$dir"
+          else
+            tar -czf "dist/${dir}.tar.gz" "$dir"
+          fi
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    # Only for a pushed tag.
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Kingfisher ${GITHUB_REF_NAME}" \
+            --generate-notes \
+            --draft
