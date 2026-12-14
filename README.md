@@ -6,16 +6,6 @@ A desktop viewer for meshes, point clouds and file sequences, built for looking 
 
 ![Playing back a sequence of 101 frames of particles, with the timeline at the bottom](docs/images/screencap.gif)
 
-## Why
-
-A quick way to look at simulation results without the weight of a full post-processing suite:
-
-- Drop in a folder of frames and it plays them back; `R` picks up what the solver wrote since
-- Compare two runs, particle by particle or across surfaces, and see where they differ
-- Pathlines, streaklines and outlier detection for particle data
-- Element quality checks that find inverted and badly shaped cells
-- Navigation and shortcuts like Blender
-
 ## Download
 
 Prebuilt programs for macOS (Apple silicon), Linux (x86-64) and Windows (x86-64) are on the [Releases](https://github.com/TheodorH999/Kingfisher/releases) page, with a `SHA256SUMS.txt`. Unpack the archive and run `Kingfisher`. They are not signed, so the system asks before opening them the first time:
