@@ -440,6 +440,8 @@ pub(crate) enum Icon {
     Funnel,
     /// A pathlines modifier.
     Path,
+    /// A streamlines modifier.
+    Streamlines,
     /// A streaklines modifier (a placeholder drawing).
     Streak,
     Outlier,
@@ -487,7 +489,7 @@ pub(crate) fn modifier_icon(which: NewModifier) -> Icon {
         NewModifier::Pathlines => Icon::Path,
         NewModifier::Displace => Icon::Displace,
         NewModifier::Streaklines => Icon::Streak,
-        NewModifier::Streamlines => Icon::Path,
+        NewModifier::Streamlines => Icon::Streamlines,
         NewModifier::Outliers => Icon::Outlier,
         NewModifier::Compare => Icon::Compare,
     }
@@ -881,6 +883,126 @@ pub(crate) fn paint_icon(ui: &egui::Ui, rect: egui::Rect, kind: Icon) {
             }
             for (x, y, r, alpha) in DOTS {
                 dot(painter, p((x, y)), r * 2.0 / 3.0, teal.gamma_multiply(alpha));
+            }
+        }
+        // Follows assets/icons/streamlines_cylinder.svg: four streamlines bending around a cylinder, with arrow heads.
+        Icon::Streamlines => {
+            const LINES: [&[(f32, f32)]; 4] = [
+                &[
+                    (2.00, 17.31),
+                    (2.78, 17.40),
+                    (3.57, 17.51),
+                    (4.35, 17.63),
+                    (5.14, 17.77),
+                    (5.92, 17.92),
+                    (6.70, 18.09),
+                    (7.49, 18.25),
+                    (8.27, 18.40),
+                    (9.06, 18.54),
+                    (9.84, 18.64),
+                    (10.62, 18.71),
+                    (11.41, 18.73),
+                    (12.19, 18.72),
+                    (12.97, 18.66),
+                    (13.76, 18.56),
+                    (14.54, 18.44),
+                    (15.33, 18.29),
+                    (16.11, 18.13),
+                    (16.89, 17.96),
+                    (17.68, 17.81),
+                    (18.46, 17.66),
+                    (19.12, 17.56),
+                ],
+                &[
+                    (2.00, 13.99),
+                    (2.78, 14.05),
+                    (3.57, 14.13),
+                    (4.35, 14.25),
+                    (5.14, 14.41),
+                    (5.92, 14.65),
+                    (6.70, 14.98),
+                    (7.49, 15.38),
+                    (8.27, 15.79),
+                    (9.06, 16.15),
+                    (9.84, 16.42),
+                    (10.62, 16.58),
+                    (11.41, 16.65),
+                    (12.19, 16.61),
+                    (12.97, 16.46),
+                    (13.76, 16.22),
+                    (14.54, 15.88),
+                    (15.33, 15.48),
+                    (16.11, 15.07),
+                    (16.89, 14.72),
+                    (17.68, 14.46),
+                    (18.46, 14.28),
+                    (19.11, 14.18),
+                ],
+                &[
+                    (2.00, 10.01),
+                    (2.78, 9.95),
+                    (3.57, 9.87),
+                    (4.35, 9.75),
+                    (5.14, 9.59),
+                    (5.92, 9.35),
+                    (6.70, 9.02),
+                    (7.49, 8.62),
+                    (8.27, 8.21),
+                    (9.06, 7.85),
+                    (9.84, 7.58),
+                    (10.62, 7.42),
+                    (11.41, 7.35),
+                    (12.19, 7.39),
+                    (12.97, 7.54),
+                    (13.76, 7.78),
+                    (14.54, 8.12),
+                    (15.33, 8.52),
+                    (16.11, 8.93),
+                    (16.89, 9.28),
+                    (17.68, 9.54),
+                    (18.46, 9.72),
+                    (19.11, 9.82),
+                ],
+                &[
+                    (2.00, 6.69),
+                    (2.78, 6.60),
+                    (3.57, 6.49),
+                    (4.35, 6.37),
+                    (5.14, 6.23),
+                    (5.92, 6.08),
+                    (6.70, 5.91),
+                    (7.49, 5.75),
+                    (8.27, 5.60),
+                    (9.06, 5.46),
+                    (9.84, 5.36),
+                    (10.62, 5.29),
+                    (11.41, 5.27),
+                    (12.19, 5.28),
+                    (12.97, 5.34),
+                    (13.76, 5.44),
+                    (14.54, 5.56),
+                    (15.33, 5.71),
+                    (16.11, 5.87),
+                    (16.89, 6.04),
+                    (17.68, 6.19),
+                    (18.46, 6.34),
+                    (19.12, 6.44),
+                ],
+            ];
+            const HEADS: [[(f32, f32); 3]; 4] = [
+                [(21.50, 17.26), (19.30, 19.05), (18.93, 16.07)],
+                [(21.50, 13.96), (19.25, 15.67), (18.97, 12.68)],
+                [(21.50, 10.04), (18.97, 11.32), (19.25, 8.33)],
+                [(21.50, 6.74), (18.93, 7.93), (19.30, 4.95)],
+            ];
+            let teal = Color32::from_rgb(79, 209, 181);
+            let p = |(x, y): (f32, f32)| at(x * 2.0 / 3.0, y * 2.0 / 3.0);
+            painter.circle(p((11.5, 12.0)), 2.35 * 2.0 / 3.0, teal.gamma_multiply(0.3), Stroke::new(0.8, teal));
+            for line in LINES {
+                painter.add(Shape::line(line.iter().map(|&q| p(q)).collect(), Stroke::new(1.0, teal)));
+            }
+            for head in HEADS {
+                painter.add(Shape::convex_polygon(head.iter().map(|&q| p(q)).collect(), teal, Stroke::NONE));
             }
         }
         Icon::Streak => {

@@ -657,6 +657,7 @@ pub(crate) fn dataset_row(
                 | Icon::Faces
                 | Icon::Calc
                 | Icon::Path
+                | Icon::Streamlines
                 | Icon::Streak
                 | Icon::Outlier
                 | Icon::Compare
@@ -753,7 +754,7 @@ pub(crate) fn dataset_row(
                         ui.close();
                     }
                     if fits(NewModifier::Streamlines)
-                        && menu_item(ui, Icon::Path, "Streamlines")
+                        && menu_item(ui, Icon::Streamlines, "Streamlines")
                             .on_hover_text("Lines that follow a vector, such as a velocity, through a volume mesh")
                             .clicked()
                     {
@@ -940,7 +941,7 @@ pub(crate) fn modifier_row(
             ModifierKind::Size => Icon::Size,
             ModifierKind::Pathlines(_) => Icon::Path,
             ModifierKind::Streaklines(_) => Icon::Streak,
-            ModifierKind::Streamlines(_) => Icon::Path,
+            ModifierKind::Streamlines(_) => Icon::Streamlines,
             ModifierKind::Outliers(_) => Icon::Outlier,
             ModifierKind::Displace(_) => Icon::Displace,
             ModifierKind::Compare(_) => Icon::Compare,
