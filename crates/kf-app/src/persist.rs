@@ -82,6 +82,9 @@ pub struct SavedView {
     pub valley: f32,
     #[serde(default)]
     pub random_colors: bool,
+    /// The shine of surfaces.
+    #[serde(default = "yes")]
+    pub highlights: bool,
     /// Where the colour bar's middle is, as fractions of the viewport.
     #[serde(default = "colorbar_home")]
     pub colorbar: [f32; 2],
@@ -931,6 +934,7 @@ mod tests {
                 ridge: 0.5,
                 valley: 2.0,
                 random_colors: true,
+                highlights: true,
                 colorbar: [0.25, 0.5],
                 colorbar_size: Some([0.6, 0.05]),
                 outline: false,

@@ -68,7 +68,7 @@ struct VsOut {
         let l = normalize(vec3<f32>(-0.4, 0.5, 0.75));
         let diffuse = max(dot(n, l), 0.0);
         let h = normalize(l + vec3<f32>(0.0, 0.0, 1.0));
-        let spec = pow(max(dot(n, h), 0.0), 24.0) * 0.4;
+        let spec = pow(max(dot(n, h), 0.0), 24.0) * 0.4 * g.specular;
         return vec4<f32>(in.color * (0.22 + 0.78 * diffuse) + vec3<f32>(spec), 1.0);
     }
     return vec4<f32>(in.color, 1.0);

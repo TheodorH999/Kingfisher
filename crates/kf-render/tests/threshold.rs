@@ -738,3 +738,16 @@ fn cavity_leaves_points_alone() {
     let worst = plain.iter().zip(&with).map(|(a, b)| (*a as i32 - *b as i32).abs()).max().unwrap();
     assert!(worst <= 3, "points are drawn the same with cavity on (largest difference {worst})");
 }
+
+#[test]
+fn highlights_can_be_turned_off_and_leave_a_matt_surface() {
+    let Some(mut sc) = Scene::new(Geometry::Mesh(grid_mesh())) else { return };
+    let (mid, id) = ((SIZE as usize / 2 * SIZE as usize + SIZE as usize / 2) * 4, sc.id);
+    let style = &mut sc.renderer.object_mut(id).unwrap().style;
+    (style.color_mode, style.color) = (kf_render::ColorMode::Solid, [0.4, 0.4, 0.4, 1.0]);
+    // The surface faces the viewer: that is where the shine is.
+    let shiny = sc.shot()[mid];
+    sc.renderer.highlights = false;
+    let matt = sc.shot()[mid];
+    assert!(shiny > matt + 20, "shiny {shiny}, matt {matt}");
+}

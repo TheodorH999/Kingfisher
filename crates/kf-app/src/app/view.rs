@@ -303,6 +303,7 @@ impl App {
                 background: &mut open_background,
                 cavity: &mut self.session.renderer.cavity,
                 object_colors: &mut self.session.renderer.object_colors,
+                highlights: &mut self.session.renderer.highlights,
                 outline: &mut self.show_outline,
             },
         );

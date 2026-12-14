@@ -255,6 +255,7 @@ pub struct ViewBar<'a> {
     pub background: &'a mut bool,
     pub cavity: &'a mut Cavity,
     pub object_colors: &'a mut ObjectColors,
+    pub highlights: &'a mut bool,
     /// The orange line around the selected dataset.
     pub outline: &'a mut bool,
 }
@@ -328,9 +329,9 @@ pub fn view_bar(ui: &mut egui::Ui, area: Rect, bar: ViewBar) {
                 // Overlays: a button with a drop-down.
                 let button = egui::Button::new("").min_size(vec2(40.0, 24.0));
                 let config = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-                let (resp, _) = egui::containers::menu::MenuButton::from_button(button)
-                    .config(config)
-                    .ui(ui, |ui| overlays_menu(ui, bar.grid, bar.axes, bar.stats, bar.ruler, bar.background, bar.cavity, bar.object_colors, bar.outline));
+                let (resp, _) = egui::containers::menu::MenuButton::from_button(button).config(config).ui(ui, |ui| {
+                    overlays_menu(ui, bar.grid, bar.axes, bar.stats, bar.ruler, bar.background, bar.cavity, bar.object_colors, bar.highlights, bar.outline)
+                });
                 let p = ui.painter();
                 let c = resp.rect.center() + vec2(-6.0, 0.0);
                 let col = if resp.hovered() { Color32::WHITE } else { Color32::from_gray(225) };
@@ -364,6 +365,7 @@ fn overlays_menu(
     background: &mut bool,
     cavity: &mut Cavity,
     object_colors: &mut ObjectColors,
+    highlights: &mut bool,
     outline: &mut bool,
 ) {
     ui.set_min_width(230.0);
@@ -401,6 +403,7 @@ fn overlays_menu(
         );
         *object_colors = if random { ObjectColors::Random } else { ObjectColors::Own };
     });
+    ui.checkbox(highlights, "Highlights").on_hover_text("The shine where a surface faces the viewer. Off: matt surfaces");
     ui.checkbox(stats, "Statistics").on_hover_text("Frame time and GPU memory in the viewport corner");
 }
 

@@ -117,6 +117,7 @@ impl Session {
                 ridge: self.renderer.cavity.ridge,
                 valley: self.renderer.cavity.valley,
                 random_colors: self.renderer.object_colors == kf_render::ObjectColors::Random,
+                highlights: self.renderer.highlights,
                 colorbar: [0.5, 1.0],
                 colorbar_size: None,
                 outline: true,
@@ -316,6 +317,7 @@ impl Session {
                 valley: if v.valley.is_finite() { v.valley.clamp(0.0, 4.0) } else { 1.0 },
             };
             self.renderer.object_colors = if v.random_colors { kf_render::ObjectColors::Random } else { kf_render::ObjectColors::Own };
+            self.renderer.highlights = v.highlights;
             self.renderer.grid = kf_render::GridSettings {
                 show: v.grid,
                 scale: if v.grid_scale > 0.0 { v.grid_scale } else { 1.0 },

@@ -268,6 +268,8 @@ struct Globals {
     inv_view_proj: [[f32; 4]; 4],
     cam_right: [f32; 4],
     cam_up: [f32; 4],
+    specular: f32,
+    _pad: [f32; 3],
 }
 
 #[repr(C)]
@@ -603,6 +605,8 @@ pub struct Renderer {
     pub grid: GridSettings,
     pub cavity: Cavity,
     pub object_colors: ObjectColors,
+    /// The shine of lit surfaces: a bright spot where they face the viewer.
+    pub highlights: bool,
     /// Viewport background: colour at the top and at the bottom (equal for a flat background).
     pub background: [[f32; 3]; 2],
     /// The object (an id `add` returned) to draw an outline around, if any.
@@ -1372,6 +1376,7 @@ impl Renderer {
             grid: GridSettings::default(),
             cavity: Cavity::default(),
             object_colors: ObjectColors::Own,
+            highlights: true,
             background: DEFAULT_BACKGROUND,
             outline: None,
         }
@@ -2140,6 +2145,8 @@ impl Renderer {
             inv_view_proj: camera.view_proj(w as f32 / h as f32).inverse().to_cols_array_2d(),
             cam_right: camera.view().row(0).truncate().extend(0.0).to_array(),
             cam_up: camera.view().row(1).truncate().extend(0.0).to_array(),
+            specular: if self.highlights { 1.0 } else { 0.0 },
+            _pad: [0.0; 3],
         };
         queue.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&globals));
         for o in &self.objects {
