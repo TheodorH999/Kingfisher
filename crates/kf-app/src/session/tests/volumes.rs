@@ -389,3 +389,36 @@ fn an_openfoam_case_opens_as_a_sequence_of_its_times_with_its_cell_fields() {
     assert!(d.active_volume().is_some_and(|v| v.cell_attrs.iter().any(|a| a.name == "p")));
     let _ = std::fs::remove_dir_all(&case);
 }
+
+#[test]
+fn an_ensight_case_with_time_steps_opens_as_a_sequence() {
+    let Some((dev, q)) = gpu() else { return };
+    let dir = std::env::temp_dir().join(format!("kf-ensight-case-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // One cube, and a value at its points that changes from step to step.
+    let mut geo = String::from("g\ng\nnode id off\nelement id off\npart\n1\ncube\ncoordinates\n8\n");
+    let corners = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]];
+    for axis in 0..3 {
+        for c in &corners {
+            geo += &format!("{}\n", c[axis]);
+        }
+    }
+    geo += "hexa8\n1\n1 2 3 4 5 6 7 8\n";
+    std::fs::write(dir.join("c.geo"), geo).unwrap();
+    for step in 0..3 {
+        let values: String = (0..8).map(|i| format!("{}\n", i + step * 10)).collect();
+        std::fs::write(dir.join(format!("p.{step}")), format!("d\npart\n1\ncoordinates\n{values}")).unwrap();
+    }
+    let case = dir.join("c.case");
+    std::fs::write(&case, "FORMAT\ntype: ensight gold\nGEOMETRY\nmodel: c.geo\nVARIABLE\nscalar per node: 1 p p.*\nTIME\ntime set: 1\nnumber of steps: 3\nfilename start number: 0\nfilename increment: 1\ntime values: 0 1 2\n").unwrap();
+    let ctx = egui::Context::default();
+    let mut s = Session::new(&dev, &q);
+    s.open(&ctx, vec![case]);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].object.is_some());
+    let d = &s.datasets[0];
+    assert_eq!(d.frames.len(), 3);
+    assert_eq!(d.frames.iter().map(|f| f.number).collect::<Vec<_>>(), vec![0, 1, 2]);
+    assert!(d.active_volume().is_some_and(|v| v.types == vec![kf_core::volume::HEX]));
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -170,7 +170,7 @@ impl Session {
             groups: vec![],
             timeline: Timeline::new(),
             memory_pressure: false,
-            status: "Open or drop .stl / .ply / .obj / .vtk / .vtu / .vtp / .vti / .vts / .vtr / .pvtu / .pvd / .foam files, an OpenFOAM case, or a folder of numbered files".into(),
+            status: "Open or drop .stl / .ply / .obj / .vtk / .vtu / .vtp / .vti / .vts / .vtr / .pvtu / .pvd / .msh / .case / .foam files, an OpenFOAM case, or a folder of numbered files".into(),
             load_stats: LoadStats::default(),
             need_fit: false,
             tx,

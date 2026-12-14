@@ -18,9 +18,10 @@ pub struct Group {
 
 pub fn is_supported(p: &Path) -> bool {
     crate::foam::case_of(p).is_some()
+        || crate::ensight::case_of(p).is_some()
         || matches!(
             p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(),
-            Some("stl" | "ply" | "vtk" | "vtu" | "vtp" | "vti" | "vts" | "vtr" | "pvtu" | "pvtp" | "pvd" | "obj")
+            Some("stl" | "ply" | "vtk" | "vtu" | "vtp" | "vti" | "vts" | "vtr" | "pvtu" | "pvtp" | "pvd" | "obj" | "msh")
         )
 }
 
@@ -98,11 +99,23 @@ pub fn group(paths: &[PathBuf]) -> Vec<Group> {
     let mut seqs: BTreeMap<Key, Vec<FrameFile>> = BTreeMap::new();
     let mut singles = vec![];
     let mut cases = vec![];
+    let mut seen_cases: Vec<PathBuf> = vec![];
     for p in paths {
         if p.is_dir()
             && let Some(case) = crate::foam::case_of(p)
         {
             cases.push(foam_group(&case));
+            continue;
+        }
+        if let Some((case, _)) = crate::ensight::case_of(p) {
+            // (Each of the steps of a case is the case.)
+            if !seen_cases.contains(&case) {
+                let frames = crate::ensight::frames(&case);
+                let numbers = crate::foam::numbers(&frames);
+                let name = case.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                cases.push(Group { name, frames: frames.into_iter().zip(numbers).map(|((_, path), number)| FrameFile { number, path }).collect() });
+                seen_cases.push(case);
+            }
             continue;
         }
         if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pvd"))
@@ -139,6 +152,10 @@ pub fn group(paths: &[PathBuf]) -> Vec<Group> {
 
 /// For one numbered file, every file of the same sequence in its folder (itself included), sorted by number.
 pub fn sequence_of(path: &Path) -> Option<Group> {
+    // (The steps of an EnSight case are found again by the case, not by their names.)
+    if crate::ensight::case_of(path).is_some() {
+        return None;
+    }
     if path.is_dir() {
         return crate::foam::case_of(path).map(|c| foam_group(&c));
     }
@@ -159,6 +176,14 @@ pub fn find_siblings(path: &Path) -> Option<Group> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_format_that_can_be_read_is_supported() {
+        for f in ["a.stl", "a.ply", "a.obj", "a.vtk", "a.vtu", "a.vtp", "a.vti", "a.vts", "a.vtr", "a.pvtu", "a.pvtp", "a.pvd", "a.msh", "a.case", "a.CASE"] {
+            assert!(is_supported(Path::new(f)), "{f}");
+        }
+        assert!(!is_supported(Path::new("a.txt")));
+    }
 
     #[test]
     fn splits_trailing_numbers() {

@@ -396,7 +396,7 @@ fn cells_of(mut points: Vec<Vec3>, face_points: &[u32], starts: &[usize], owner:
     let mut mesh = Mesh { points: vec![], types: Vec::with_capacity(cells), conn: Vec::with_capacity(cells * 8), parent: Vec::with_capacity(cells), cells };
     // The faces of the cell that is being looked at, each pointing out of it.
     let (mut flat, mut at_face, mut ids): (Vec<u32>, Vec<usize>, Vec<u32>) = (vec![], vec![0], vec![]);
-    let mut centres: FxHashMap<u32, u32> = FxHashMap::default();
+    let mut centres: FxHashMap<u64, u32> = FxHashMap::default();
     for c in 0..cells {
         flat.clear();
         at_face.truncate(1);
@@ -412,47 +412,67 @@ fn cells_of(mut points: Vec<Vec3>, face_points: &[u32], starts: &[usize], owner:
             ids.push(f);
         }
         let faces: Vec<&[u32]> = at_face.windows(2).map(|w| &flat[w[0]..w[1]]).collect();
-        if let Some((ty, nodes)) = shape(&faces) {
-            mesh.types.push(ty);
-            mesh.conn.extend_from_slice(&nodes[..kf_core::volume::nodes_of(ty).unwrap_or(0)]);
-            mesh.parent.push(c as u32);
-            continue;
-        }
-        // Any other cell is cut into pyramids and tetrahedra around its centre.
-        let mut unique: Vec<u32> = flat.clone();
-        unique.sort_unstable();
-        unique.dedup();
-        if unique.len() < 4 {
-            continue;
-        }
-        let centre = unique.iter().map(|&p| points[p as usize]).sum::<Vec3>() / unique.len() as f32;
-        let apex = points.len() as u32;
-        points.push(centre);
-        let mut cut = |ty: u8, nodes: &[u32]| {
+        let keys: Vec<u64> = ids.iter().map(|&f| f as u64).collect();
+        polyhedron(&mut points, &faces, &keys, &mut centres, &mut |ty, nodes| {
             mesh.types.push(ty);
             mesh.conn.extend_from_slice(nodes);
             mesh.parent.push(c as u32);
-        };
-        for (f, face) in ids.iter().zip(&faces) {
-            match face.len() {
-                0..=2 => {}
-                3 => cut(kf_core::volume::TET, &[face[0], face[2], face[1], apex]),
-                4 => cut(kf_core::volume::PYRAMID, &[face[0], face[3], face[2], face[1], apex]),
-                n => {
-                    // The same point in the middle of the face for the cell on its other side, so that they fit.
-                    let middle = *centres.entry(*f).or_insert_with(|| {
-                        points.push(face.iter().map(|&p| points[p as usize]).sum::<Vec3>() / n as f32);
-                        points.len() as u32 - 1
-                    });
-                    for i in 0..n {
-                        cut(kf_core::volume::TET, &[face[i], middle, face[(i + 1) % n], apex]);
-                    }
-                }
-            }
-        }
+        });
     }
     mesh.points = points;
     mesh
+}
+
+/// A cell that is given by its faces, each pointing out of it: if it is a tetrahedron, hexahedron, prism or pyramid, as
+/// that; any other cell is cut into pyramids and tetrahedra around its centre (and the centres of its faces with
+/// more than four corners, which are the same points for the cell on the other side of the face: `keys` tell the faces
+/// apart, `centres` remembers their points). Each piece is handed to `emit` with its type, and how many there were is
+/// returned.
+pub(crate) fn polyhedron(
+    points: &mut Vec<Vec3>,
+    faces: &[&[u32]],
+    keys: &[u64],
+    centres: &mut FxHashMap<u64, u32>,
+    emit: &mut impl FnMut(u8, &[u32]),
+) -> usize {
+    if let Some((ty, nodes)) = shape(faces) {
+        emit(ty, &nodes[..kf_core::volume::nodes_of(ty).unwrap_or(0)]);
+        return 1;
+    }
+    let mut unique: Vec<u32> = faces.iter().flat_map(|f| f.iter().copied()).collect();
+    unique.sort_unstable();
+    unique.dedup();
+    if unique.len() < 4 || unique.iter().any(|&p| p as usize >= points.len()) {
+        return 0;
+    }
+    let centre = unique.iter().map(|&p| points[p as usize]).sum::<Vec3>() / unique.len() as f32;
+    let apex = points.len() as u32;
+    points.push(centre);
+    let mut made = 0;
+    for (key, face) in keys.iter().zip(faces) {
+        match face.len() {
+            0..=2 => {}
+            3 => {
+                emit(kf_core::volume::TET, &[face[0], face[2], face[1], apex]);
+                made += 1;
+            }
+            4 => {
+                emit(kf_core::volume::PYRAMID, &[face[0], face[3], face[2], face[1], apex]);
+                made += 1;
+            }
+            n => {
+                let middle = *centres.entry(*key).or_insert_with(|| {
+                    points.push(face.iter().map(|&p| points[p as usize]).sum::<Vec3>() / n as f32);
+                    points.len() as u32 - 1
+                });
+                for i in 0..n {
+                    emit(kf_core::volume::TET, &[face[i], middle, face[(i + 1) % n], apex]);
+                }
+                made += n;
+            }
+        }
+    }
+    made
 }
 
 /// If the faces (each pointing out) are those of a tetrahedron, hexahedron, prism or pyramid: its type and its points

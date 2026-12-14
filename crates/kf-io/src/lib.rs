@@ -2,7 +2,9 @@
 use kf_core::{FrameData, Geometry, Topology};
 use std::path::Path;
 
+mod ensight;
 mod foam;
+mod gmsh;
 mod grid;
 mod obj;
 mod ply;
@@ -54,11 +56,14 @@ pub fn load_lite(path: &Path) -> Result<Geometry, LoadError> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let mut g = if foam::case_of(path).is_some() {
         foam::load(path)
+    } else if ensight::case_of(path).is_some() {
+        ensight::load(path)
     } else {
         match ext.as_str() {
             "stl" => stl::load(path),
             "ply" => ply::load(path),
             "obj" => obj::load(path),
+            "msh" => gmsh::load(path),
             "vtk" => vtk::load(path),
             "vtu" | "vtp" | "vti" | "vts" | "vtr" | "pvtu" | "pvtp" => vtu::load(path),
             _ => Err(LoadError::UnsupportedExtension(ext)),
@@ -73,6 +78,7 @@ pub fn load_lite(path: &Path) -> Result<Geometry, LoadError> {
 /// solver may remesh). Their frames bring their own connectivity.
 pub fn meshes_may_change(path: &Path) -> bool {
     foam::case_of(path).is_some()
+        || ensight::case_of(path).is_some()
         || matches!(
             path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(),
             Some("vtk" | "vtu" | "vtp" | "vti" | "vts" | "vtr" | "pvtu" | "pvtp")
