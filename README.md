@@ -1,12 +1,29 @@
 # Kingfisher
 
-A desktop viewer for meshes, point clouds and numbered file sequences, built for looking at simulation results such as SPH particle data or structural analyses. It borrows from ParaView (data, attributes, a stack of modifiers) and Blender (viewport navigation and shortcuts). It is written in Rust with [wgpu](https://wgpu.rs) and [egui](https://github.com/emilk/egui).
+[![CI](https://github.com/TheodorH999/Kingfisher/actions/workflows/ci.yml/badge.svg)](https://github.com/TheodorH999/Kingfisher/actions/workflows/ci.yml) [![Latest release](https://img.shields.io/github/v/release/TheodorH999/Kingfisher)](https://github.com/TheodorH999/Kingfisher/releases) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-![Kingfisher showing an SPH simulation of 640,000 particles, colored by velocity magnitude, with the dataset panel and timeline](docs/images/screenshot.png)
+A desktop viewer for meshes, point clouds and file sequences, built for looking at simulation results such as SPH particle data, CFD cases (OpenFOAM, EnSight) or structural analyses. It borrows from ParaView (data, attributes, a stack of modifiers) and Blender (viewport navigation and shortcuts). It is written in Rust with [wgpu](https://wgpu.rs) and [egui](https://github.com/emilk/egui).
+
+![Playing back a sequence of 101 frames of particles, with the timeline at the bottom](docs/images/screencap.gif)
+
+## Why
+
+A quick way to look at simulation results without the weight of a full post-processing suite:
+
+- Drop in a folder of frames and it plays them back; `R` picks up what the solver wrote since
+- Compare two runs, particle by particle or across surfaces, and see where they differ
+- Pathlines, streaklines and outlier detection for particle data
+- Element quality checks that find inverted and badly shaped cells
+- Navigation and shortcuts like Blender
 
 ## Download
 
-Prebuilt programs for macOS (Apple silicon), Linux (x86-64) and Windows (x86-64) are on the [Releases](https://github.com/TheodorH999/Kingfisher/releases) page, with a `SHA256SUMS.txt`. Unpack the archive and run `Kingfisher`. They are not signed, so the system asks first: on macOS, try to open it once, then go to System Settings → Privacy & Security and press "Open Anyway" next to the message about Kingfisher (or run `xattr -d com.apple.quarantine Kingfisher` in the folder, which skips the message); on Windows, choose "More info", then "Run anyway". Linux needs a Vulkan driver. Intel Macs build from source (below).
+Prebuilt programs for macOS (Apple silicon), Linux (x86-64) and Windows (x86-64) are on the [Releases](https://github.com/TheodorH999/Kingfisher/releases) page, with a `SHA256SUMS.txt`. Unpack the archive and run `Kingfisher`. They are not signed, so the system asks before opening them the first time:
+
+- **macOS (Apple silicon):** try to open it once, then go to System Settings → Privacy & Security and press "Open Anyway" next to the message about Kingfisher. Or run `xattr -d com.apple.quarantine Kingfisher` in the folder, which skips the message.
+- **Windows (x86-64):** choose "More info", then "Run anyway".
+- **Linux (x86-64):** needs a Vulkan driver.
+- **Intel Macs:** build from source (see [Build and run](#build-and-run)).
 
 ## Build and run
 
@@ -30,19 +47,19 @@ Use release builds: debug builds are much slower with large data.
 | STL | ASCII and binary |
 | Wavefront OBJ | Vertices (with colors if given) and faces of any size (cut into triangles); without faces a point cloud. Normals, textures and materials are not used |
 | VTK (legacy `.vtk`) | ASCII and binary unstructured grids, polydata, structured points, structured and rectilinear grids (these are shown as hexahedra, or quadrilaterals if flat): surface cells and volume cells (tetrahedra, hexahedra, voxels, wedges, pyramids), point and cell data |
-| VTK XML (`.vtu`, `.vtp`, `.vti`, `.vts`, `.vtr`, `.pvtu`, `.pvtp`, `.pvd`) | Unstructured grids, polydata, image data, structured and rectilinear grids (the last three as hexahedra, or quadrilaterals if flat), with the data as text, base64 or appended (raw or base64), zlib-compressed or not, in one or several pieces. A parallel file (`.pvtu`, `.pvtp`) is its piece files joined, points at the same place with the same values welded. A ParaView collection (`.pvd`) opens as a sequence, one frame for each time (the first part of it) |
+| VTK XML (`.vtu`, `.vtp`, `.vti`, `.vts`, `.vtr`, `.pvtu`, `.pvtp`, `.pvd`) | Unstructured grids, polydata, image data, structured and rectilinear grids (the last three as hexahedra, or quadrilaterals if flat), with the data as text, base64 or appended (raw or base64), zlib-compressed or not, in one or several pieces. A parallel file (`.pvtu`, `.pvtp`) is its piece files joined, points at the same place with the same values welded. A ParaView collection (`.pvd`) opens as a sequence with one frame for each time; if a time lists several files, only the first is read |
 | Gmsh (`.msh`) | Versions 2.2 and 4.1, text or binary: nodes, elements (points, lines, triangles, quadrilaterals, tetrahedra, hexahedra, prisms, pyramids; of higher order the corner nodes) and the `$NodeData` and `$ElementData` views. Only the elements of the highest dimension are shown; their tags become `physical` (2.2) and `entity` cell data |
 | EnSight Gold (`.case`) | Text or C Binary geometry with unstructured parts (triangles, quadrilaterals, tetrahedra, pyramids, prisms, hexahedra, polygons, polyhedra) and structured blocks; scalars, vectors and tensors per node and per element; the time steps of the case are its frames. Only the elements of the highest dimension are shown. Fortran Binary files and moving parts that change their number of nodes inside one file are not read |
 | OpenFOAM (a case folder, or the `.foam` file in it) | `constant/polyMesh` and the cell fields of the time folders (`volScalarField`, `volVectorField`, symmetric and full tensors), ASCII or binary, also gzipped. Each time folder is a frame. Hexahedra, prisms, pyramids and tetrahedra stay what they are; other polyhedra are cut into tetrahedra and pyramids. Boundary patches, point fields and decomposed (`processor*`) cases are not read |
 
-- **Sequences:** files that differ only in a trailing number (`frame_0001.ply`, `frame_0002.ply`, ...) open as one animated dataset. A point cloud may change its number of points. STL and PLY meshes must keep their connectivity; VTK and VTK XML meshes may change completely from frame to frame (a solver that remeshes).
+- **Sequences:** these open as one animated dataset: files that differ only in a trailing number (`frame_0001.ply`, `frame_0002.ply`, ...), a ParaView collection (`.pvd`, one frame for each time), the time steps of an EnSight case, and the time folders of an OpenFOAM case. A point cloud may change its number of points. For meshes, PLY, STL, OBJ and Gmsh frames must keep their vertex count and connectivity (only the positions and data change). VTK, VTK XML, EnSight and OpenFOAM meshes may change completely from frame to frame (a solver that remeshes).
 - **Tensors:** components named `stress_xx`, `stress_xy`, ... or numbered `stress_0` ... (as VTK files load) are understood by the calculator's `von_mises` (symmetric or full) and `q_criterion` (a velocity gradient with all 9; it is not derived from the velocity).
 - **Vectors:** three attributes ending in `x`, `y`, `z` (`vx vy vz`, `force_x force_y force_z`) are treated as one vector and get a magnitude.
 
 ## Features
 
 **Viewing**
-- Color by any attribute or coordinate, with built-in colormaps, ones you make (picked colors, flat steps, own colors below and above the range) or load from a file (any can be deleted; Settings brings the built-in ones back), log and reversed scales, a histogram and a movable color bar
+- Color by any attribute or coordinate, with built-in colormaps, ones you make (picked colors, flat steps, custom colors below and above the range) or load from a file (any can be deleted; Settings brings the built-in ones back), log and reversed scales, a histogram and a movable color bar
 - Points drawn as discs, outlined discs or spheres; meshes with edges and flat or smooth shading; transparency
 - Volume rendering of volume meshes (representation "Volume"): the colored value as see-through fog, with density, an opacity ramp over the color range and a choice of grid resolution
 - Several datasets at once, arranged in groups
@@ -69,8 +86,8 @@ Use release builds: debug builds are much slower with large data.
 | Size | Bounding box, area, volume and element sizes |
 | Pathlines | The recent paths of some particles |
 | Streaklines | Lines for the particles that pass through a box |
-| Outliers | Marks broken values, stray particles and too fast ones |
-| Compare | Sets an attribute of a sequence or of a single file (of particles or of a surface; a single file with another single one) against the same attribute of another sequence (other particles or vertices, same frame numbers): the difference, and optionally the other's values, become attributes. The other's values are brought to the places of these by a smooth average of the particles around (on a surface: interpolated on the surface under the place) or by the nearest one; places with none within reach are hidden, colored or given a difference of 0 |
+| Outliers | Marks broken values, stray particles and particles moving unrealistically fast |
+| Compare | Compares an attribute with the same attribute of another dataset: two sequences frame by frame (same frame numbers), or two single files. Works on particles and surfaces. The difference (and optionally the other dataset's values) become new attributes. The other dataset's values are mapped onto this one's points by a smooth average of nearby particles, by interpolation on the surface under the point, or by the nearest point. Points with no match within reach can be hidden, colored, or given a difference of 0 |
 
 **Analysis**
 - Click a particle of the selected dataset to read its values, and plot them over time
@@ -82,7 +99,7 @@ Use release builds: debug builds are much slower with large data.
 
 **Output and workflow**
 - PNG screenshots at any size, optionally with a transparent background
-- Text on renders and videos: frame number, time, own labels and the color bar (drag it to move it, drag its corner to resize it), previewed in the view
+- Text on renders and videos: frame number, time, custom labels and the color bar (drag it to move it, drag its corner to resize it), previewed in the view
 - Export of a sequence as PNG frames or as an MP4 video (AV1, which some older players cannot show)
 - Reload (`R`) files that were written again (settings and modifiers stay), pick up the new frames of sequences and new files in opened folders
 - Sessions: save and reopen the whole setup; the last session is saved automatically
@@ -117,14 +134,14 @@ Floating windows (Render, shortcuts, background, history, the add menus) close o
 | `.` | Zoom to the picked particle, cell or triangle, else to the selection |
 | `?`, `F1` | Show all shortcuts |
 | `Cmd/Ctrl` + `C`, `V` | Copy the selected modifier, paste it on the selected dataset or group |
-| `Esc` | Close the last window or menu, then let go of the picked particle |
+| `Esc` | Close the last window or menu, then deselect the picked particle |
 | `Cmd/Ctrl` + `S` | Save the session |
 | `Cmd/Ctrl` + `Z` | Undo |
 | `Cmd/Ctrl` + `Shift` + `Z`, `Cmd/Ctrl` + `Y` | Redo |
 
 ## Status and limits
 
-- Developed and tried only on macOS. Linux and Windows are untested.
+- Used day to day on macOS. The Linux and Windows builds pass the tests in CI but have seen little real use, so reports from those systems are especially welcome.
 - Pathlines and streaklines follow a particle by its place in the file, so all frames must list the particles in the same order.
 - Clipping to a mesh needs a closed surface, and samples it on a 128³ grid.
 - Volume rendering samples the cells on a regular grid (256 along the longest side by default), so smaller cells are lost; every new frame of a sequence is sampled again. Translucent surfaces and overlapping volumes do not blend exactly with it, and a click picks the cell on the outer surface.
@@ -161,6 +178,10 @@ cargo fmt --all
 ```
 
 With `KF_REQUIRE_GPU=1` a missing GPU is a failure instead; the [CI workflow](.github/workflows/ci.yml) sets it and runs on Linux and Windows.
+
+## Feedback
+
+Bug reports and datasets that break it are welcome as [issues](https://github.com/TheodorH999/Kingfisher/issues).
 
 ## License
 
