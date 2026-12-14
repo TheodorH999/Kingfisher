@@ -81,9 +81,6 @@ pub(crate) struct App {
     pub(crate) cmap_file: Option<PathBuf>,
     /// The window that makes a colormap.
     pub(crate) cmap_maker: crate::cmap_maker::Maker,
-    /// The settings window, and whether its reset also forgets the colormaps the user made or loaded.
-    pub(crate) settings_open: bool,
-    pub(crate) reset_own_colormaps: bool,
     pub(crate) shot: capture::ShotSettings,
     /// A running image-sequence export.
     pub(crate) export: Option<capture::Export>,
@@ -133,7 +130,6 @@ impl eframe::App for App {
         self.welcome_window(&ctx);
         self.colormap_maker_window(&ctx, &rs);
         self.delete_asked_colormap(&ctx);
-        self.settings_window(&ctx);
         self.load_picked_colormap(&rs);
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.label(&self.session.status);
@@ -201,8 +197,6 @@ impl App {
             recent: recent::path().map(|p| recent::load(&p)).unwrap_or_default(),
             cmap_file: None,
             cmap_maker: Default::default(),
-            settings_open: false,
-            reset_own_colormaps: false,
             shot: Default::default(),
             export: None,
             frame_ms: 0.0,
@@ -434,9 +428,14 @@ impl App {
                 if render_button(ui, self.shot_open).on_hover_text("Save pictures and videos, with text on them if you like").clicked() {
                     self.shot_open = !self.shot_open;
                 }
-                if ui.selectable_label(self.settings_open, "Settings").on_hover_text("Reset what was changed in Kingfisher itself").clicked() {
-                    self.settings_open = !self.settings_open;
-                }
+                ui.menu_button("Settings", |ui| {
+                    if ui.button("Reset Kingfisher").on_hover_text("Bring back the built-in colormaps you deleted").clicked() {
+                        self.session.hidden_colormaps.clear();
+                        self.save_settings();
+                        self.session.status = "Kingfisher is back to how it came".into();
+                        ui.close();
+                    }
+                });
                 if ui.selectable_label(self.keys_open, "?").on_hover_text("Mouse and keyboard shortcuts (? or F1)").clicked() {
                     self.keys_open = !self.keys_open;
                 }
@@ -471,31 +470,6 @@ impl App {
         {
             let _ = std::fs::remove_file(path);
         }
-    }
-
-    /// The settings window: bring everything about Kingfisher itself back to how it came.
-    fn settings_window(&mut self, ctx: &egui::Context) {
-        let mut open = self.settings_open;
-        egui::Window::new("Settings").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
-            ui.heading("Reset Kingfisher");
-            ui.label("Brings back the colormaps that come with Kingfisher and that you deleted.");
-            let hidden = self.session.hidden_colormaps.len();
-            ui.weak(if hidden == 0 { "None are deleted.".to_string() } else { format!("{hidden} deleted.") });
-            ui.checkbox(&mut self.reset_own_colormaps, "Also remove the colormaps I made or loaded")
-                .on_hover_text("Forgets them; the files of the ones made here are deleted, files you loaded are left where they are");
-            if ui.button("Reset").clicked() {
-                self.session.hidden_colormaps.clear();
-                if self.reset_own_colormaps {
-                    let own: Vec<_> = self.session.renderer.custom_colormaps().into_iter().map(|c| c.0).collect();
-                    for cm in own {
-                        self.forget_own_colormap(cm);
-                    }
-                }
-                self.save_settings();
-                self.session.status = "Kingfisher is back to how it came".into();
-            }
-        });
-        self.settings_open = open;
     }
 
     /// The colormap maker: opened from the colormap menu, it saves what was made and uses it on the selected dataset.
