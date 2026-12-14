@@ -12,7 +12,7 @@ use kf_core::{Attribute, Geometry, PointCloud, TriMesh, Volume, volume::nodes_of
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::{path::Path, sync::Arc};
 
-fn err<T>(s: impl Into<String>) -> Result<T, LoadError> {
+pub(crate) fn err<T>(s: impl Into<String>) -> Result<T, LoadError> {
     Err(LoadError::Format(format!("VTK: {}", s.into())))
 }
 
@@ -174,6 +174,7 @@ fn volume_faces(ty: u8) -> Option<&'static [&'static [usize]]> {
     })
 }
 
+#[derive(Default)]
 pub(crate) struct Section {
     pub point: Vec<(String, Vec<f32>)>,
     pub cell: Vec<(String, Vec<f32>)>,

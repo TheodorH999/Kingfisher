@@ -392,7 +392,7 @@ impl App {
         egui::Panel::top("menu").show(ui, |ui| {
             ui.horizontal(|ui| {
                 if ui.button("Open").clicked()
-                    && let Some(paths) = rfd::FileDialog::new().add_filter("Geometry", &["stl", "ply", "vtk", "vtu", "vtp"]).pick_files()
+                    && let Some(paths) = rfd::FileDialog::new().add_filter("Geometry", &["stl", "ply", "vtk", "vtu", "vtp", "foam"]).pick_files()
                 {
                     self.open_paths(ctx, paths);
                 }

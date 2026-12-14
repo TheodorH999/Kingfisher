@@ -17,7 +17,8 @@ pub struct Group {
 }
 
 pub fn is_supported(p: &Path) -> bool {
-    matches!(p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(), Some("stl" | "ply" | "vtk" | "vtu" | "vtp"))
+    crate::foam::case_of(p).is_some()
+        || matches!(p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(), Some("stl" | "ply" | "vtk" | "vtu" | "vtp"))
 }
 
 /// Replace directories by the supported files they contain.
@@ -25,16 +26,36 @@ pub fn expand_dirs(paths: Vec<PathBuf>) -> Vec<PathBuf> {
     let mut out = vec![];
     for p in paths {
         if p.is_dir() {
+            // An OpenFOAM case is one dataset, whatever it holds.
+            if crate::foam::is_case(&p) {
+                out.push(p);
+                continue;
+            }
             let mut files: Vec<PathBuf> = std::fs::read_dir(&p)
                 .map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.is_file() && is_supported(p)).collect())
                 .unwrap_or_default();
             files.sort();
             out.extend(files);
         } else {
-            out.push(p);
+            // (The `.foam` file stands for its case.)
+            match crate::foam::case_of(&p) {
+                Some(case) => out.push(case),
+                None => out.push(p),
+            }
         }
     }
     out
+}
+
+/// The frames of an OpenFOAM case: its time directories (the case itself if there are none).
+fn foam_group(case: &Path) -> Group {
+    let times = crate::foam::times(case);
+    let name = case.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if times.is_empty() {
+        return Group { name, frames: vec![FrameFile { number: 0, path: case.to_path_buf() }] };
+    }
+    let numbers = crate::foam::numbers(&times);
+    Group { name, frames: times.into_iter().zip(numbers).map(|((_, path), number)| FrameFile { number, path }).collect() }
 }
 
 /// Split the stem into (prefix, trailing number).
@@ -65,7 +86,14 @@ fn group_name(prefix: &str, fallback: &Path) -> String {
 pub fn group(paths: &[PathBuf]) -> Vec<Group> {
     let mut seqs: BTreeMap<Key, Vec<FrameFile>> = BTreeMap::new();
     let mut singles = vec![];
+    let mut cases = vec![];
     for p in paths {
+        if p.is_dir()
+            && let Some(case) = crate::foam::case_of(p)
+        {
+            cases.push(foam_group(&case));
+            continue;
+        }
         match key_of(p) {
             Some((k, n)) => seqs.entry(k).or_default().push(FrameFile { number: n, path: p.clone() }),
             None => singles.push(Group {
@@ -88,11 +116,15 @@ pub fn group(paths: &[PathBuf]) -> Vec<Group> {
         })
         .collect();
     out.extend(singles);
+    out.extend(cases);
     out
 }
 
 /// For one numbered file, every file of the same sequence in its folder (itself included), sorted by number.
 pub fn sequence_of(path: &Path) -> Option<Group> {
+    if path.is_dir() {
+        return crate::foam::case_of(path).map(|c| foam_group(&c));
+    }
     let (key, _) = key_of(path)?;
     let siblings: Vec<PathBuf> = std::fs::read_dir(&key.0)
         .ok()?

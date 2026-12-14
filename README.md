@@ -26,6 +26,7 @@ Use release builds: debug builds are much slower with large data.
 | STL | ASCII and binary |
 | VTK (legacy `.vtk`) | ASCII and binary unstructured grids and polydata: surface cells and volume cells (tetrahedra, hexahedra, voxels, wedges, pyramids), point and cell data |
 | VTK XML (`.vtu`, `.vtp`) | Unstructured grids and polydata, with the data as text, base64 or appended (raw or base64), zlib-compressed or not, in one or several pieces |
+| OpenFOAM (a case folder, or the `.foam` file in it) | `constant/polyMesh` and the cell fields of the time folders (`volScalarField`, `volVectorField`, symmetric and full tensors), ASCII or binary, also gzipped. Each time folder is a frame. Hexahedra, prisms, pyramids and tetrahedra stay what they are; other polyhedra are cut into tetrahedra and pyramids. Boundary patches, point fields and decomposed (`processor*`) cases are not read |
 
 - **Sequences:** files that differ only in a trailing number (`frame_0001.ply`, `frame_0002.ply`, ...) open as one animated dataset. A point cloud may change its number of points. STL and PLY meshes must keep their connectivity; VTK and VTK XML meshes may change completely from frame to frame (a solver that remeshes).
 - **Tensors:** components named `stress_xx`, `stress_xy`, ... or numbered `stress_0` ... (as VTK files load) are understood by the calculator's `von_mises` (symmetric or full) and `q_criterion` (a velocity gradient with all 9; it is not derived from the velocity).

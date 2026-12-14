@@ -345,3 +345,47 @@ fn the_quality_of_cells_and_triangles_is_measured_as_data() {
     assert!(!s.datasets[0].attr_names.iter().any(|n| n == "min angle") && s.datasets[0].quality_report().is_none());
     std::fs::remove_dir_all(root).ok();
 }
+
+#[test]
+fn an_openfoam_case_opens_as_a_sequence_of_its_times_with_its_cell_fields() {
+    let Some((dev, q)) = gpu() else { return };
+    let case = std::env::temp_dir().join(format!("kf-foam-case-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&case);
+    let mesh = case.join("constant").join("polyMesh");
+    std::fs::create_dir_all(&mesh).unwrap();
+    let head = |class: &str, object: &str| format!("FoamFile\n{{\n    version 2.0;\n    format ascii;\n    class {class};\n    object {object};\n}}\n");
+    // One cube.
+    let corners = ["0 0 0", "1 0 0", "1 1 0", "0 1 0", "0 0 1", "1 0 1", "1 1 1", "0 1 1"];
+    std::fs::write(
+        mesh.join("points"),
+        format!("{}8\n(\n{}\n)\n", head("vectorField", "points"), corners.iter().map(|c| format!("({c})")).collect::<Vec<_>>().join("\n")),
+    )
+    .unwrap();
+    let faces = kf_core::volume::faces_of(kf_core::volume::HEX);
+    std::fs::write(
+        mesh.join("faces"),
+        format!(
+            "{}6\n(\n{}\n)\n",
+            head("faceList", "faces"),
+            faces.iter().map(|f| format!("4({} {} {} {})", f[0], f[1], f[2], f[3])).collect::<Vec<_>>().join("\n")
+        ),
+    )
+    .unwrap();
+    std::fs::write(mesh.join("owner"), format!("{}6\n(\n0\n0\n0\n0\n0\n0\n)\n", head("labelList", "owner"))).unwrap();
+    std::fs::write(mesh.join("neighbour"), format!("{}0\n(\n)\n", head("labelList", "neighbour"))).unwrap();
+    for t in 0..3 {
+        let dir = case.join(t.to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("p"), format!("{}dimensions [0 0 0 0 0 0 0];\ninternalField uniform {};\n", head("volScalarField", "p"), t * 10)).unwrap();
+    }
+    let ctx = egui::Context::default();
+    let mut s = Session::new(&dev, &q);
+    s.open(&ctx, vec![case.clone()]);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].object.is_some());
+    let d = &s.datasets[0];
+    assert_eq!(d.frames.len(), 3);
+    assert!(d.name.starts_with("kf-foam-case"), "{}", d.name);
+    assert!(d.active_volume().is_some_and(|v| v.types == vec![kf_core::volume::HEX]));
+    assert!(d.active_volume().is_some_and(|v| v.cell_attrs.iter().any(|a| a.name == "p")));
+    let _ = std::fs::remove_dir_all(&case);
+}

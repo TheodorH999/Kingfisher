@@ -1,7 +1,8 @@
-//! File loaders (STL, PLY, legacy VTK, VTK XML `.vtu` and `.vtp`; HDF5 later).
+//! File loaders (STL, PLY, legacy VTK, VTK XML `.vtu` and `.vtp`, OpenFOAM cases; HDF5 later).
 use kf_core::{FrameData, Geometry, Topology};
 use std::path::Path;
 
+mod foam;
 mod ply;
 mod sequence;
 mod stl;
@@ -49,12 +50,16 @@ pub fn load(path: &Path) -> Result<Geometry, LoadError> {
 /// Like [`load`] but without edge adjacency: for per-frame data that reuses the first frame's edges.
 pub fn load_lite(path: &Path) -> Result<Geometry, LoadError> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    let mut g = match ext.as_str() {
-        "stl" => stl::load(path),
-        "ply" => ply::load(path),
-        "vtk" => vtk::load(path),
-        "vtu" | "vtp" => vtu::load(path),
-        _ => Err(LoadError::UnsupportedExtension(ext)),
+    let mut g = if foam::case_of(path).is_some() {
+        foam::load(path)
+    } else {
+        match ext.as_str() {
+            "stl" => stl::load(path),
+            "ply" => ply::load(path),
+            "vtk" => vtk::load(path),
+            "vtu" | "vtp" => vtu::load(path),
+            _ => Err(LoadError::UnsupportedExtension(ext)),
+        }
     }?;
     // Vectors stored as three scalar properties also get a magnitude to colour or filter by.
     kf_core::add_vector_magnitudes(g.attrs_mut());
@@ -64,7 +69,7 @@ pub fn load_lite(path: &Path) -> Result<Geometry, LoadError> {
 /// Whether the meshes of a sequence in this format may differ from frame to frame (the cell formats, where a
 /// solver may remesh). Their frames bring their own connectivity.
 pub fn meshes_may_change(path: &Path) -> bool {
-    matches!(path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(), Some("vtk" | "vtu" | "vtp"))
+    foam::case_of(path).is_some() || matches!(path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(), Some("vtk" | "vtu" | "vtp"))
 }
 
 /// A loaded geometry as a frame of the sequence it belongs to.

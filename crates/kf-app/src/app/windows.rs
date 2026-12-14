@@ -311,7 +311,7 @@ pub(crate) fn welcome_contents(ui: &mut egui::Ui, icon: &egui::TextureHandle, re
     ui.add_space(6.0);
     ui.columns(2, |cols| {
         cols[0].weak("Start");
-        if menu_item(&mut cols[0], Icon::File, "Open").on_hover_text("Open data files (.stl, .ply, .vtk, .vtu, .vtp)").clicked() {
+        if menu_item(&mut cols[0], Icon::File, "Open").on_hover_text("Open data files (.stl, .ply, .vtk, .vtu, .vtp, .foam)").clicked() {
             action = Some(Welcome::Open);
         }
         if menu_item(&mut cols[0], Icon::Folder, "Open folder").on_hover_text("Open a folder of numbered files as a sequence").clicked() {
@@ -390,7 +390,7 @@ pub(crate) enum AddChoice {
 impl AddChoice {
     pub(crate) fn item(self) -> PickItem {
         let (icon, label, hint) = match self {
-            AddChoice::Open => (Icon::File, "Open", "Open data files (.stl, .ply, .vtk, .vtu, .vtp)"),
+            AddChoice::Open => (Icon::File, "Open", "Open data files (.stl, .ply, .vtk, .vtu, .vtp, .foam)"),
             AddChoice::Folder => (Icon::Folder, "Open folder", "Open a folder of numbered files as a sequence"),
             AddChoice::Recent => (Icon::File, "Open recent", "Pick one of the files and folders opened before"),
             AddChoice::Ruler => (Icon::Ruler, "Ruler", "A line between two points you can drag, with its length"),
@@ -674,7 +674,7 @@ impl App {
             self.welcome = false;
             match action {
                 Welcome::Open => {
-                    if let Some(paths) = rfd::FileDialog::new().add_filter("Geometry", &["stl", "ply", "vtk", "vtu", "vtp"]).pick_files() {
+                    if let Some(paths) = rfd::FileDialog::new().add_filter("Geometry", &["stl", "ply", "vtk", "vtu", "vtp", "foam"]).pick_files() {
                         self.open_paths(ctx, paths);
                     }
                 }
@@ -725,7 +725,7 @@ impl App {
         self.add_pick.open = false;
         match choice {
             AddChoice::Open => {
-                if let Some(paths) = rfd::FileDialog::new().add_filter("Geometry", &["stl", "ply", "vtk", "vtu", "vtp"]).pick_files() {
+                if let Some(paths) = rfd::FileDialog::new().add_filter("Geometry", &["stl", "ply", "vtk", "vtu", "vtp", "foam"]).pick_files() {
                     self.open_paths(ctx, paths);
                 }
             }
