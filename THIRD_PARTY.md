@@ -21,3 +21,7 @@ Copyright (c) 2002 Cynthia Brewer, Mark Harrower, and The Pennsylvania State Uni
 ## Viridis, Plasma, Inferno
 
 Colormaps by Nathaniel Smith, Stéfan van der Walt and (Viridis) Eric Firing, released under [CC0](https://creativecommons.org/publicdomain/zero/1.0/): <https://bids.github.io/colormap/>. The polynomial fits are from <https://www.shadertoy.com/view/WlfXRN>, also CC0.
+
+## Cool-warm
+
+The end and middle colors come from the cool-to-warm diverging colormap by Kenneth Moreland, "Diverging Color Maps for Scientific Visualization", Proceedings of the 5th International Symposium on Visual Computing, 2009: <https://www.kennethmoreland.com/color-maps/>. Only the three colors are taken; between them Kingfisher interpolates linearly in RGB, which is not Moreland's method (he interpolates in the Msh color space), so the result differs slightly.
