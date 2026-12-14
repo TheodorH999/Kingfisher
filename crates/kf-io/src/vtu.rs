@@ -1,12 +1,12 @@
 //! VTK XML reader (`.vtu` unstructured grids, `.vtp` polydata, `.vti` image data, `.vts` structured and `.vtr`
-//! rectilinear grids, and the parallel `.pvtu` and `.pvtp`).
+//! rectilinear grids, and the parallel `.pvtu`, `.pvtp`, `.pvti`, `.pvts` and `.pvtr`).
 //!
 //! Data may be written as text (`ascii`), as base64 inside the element (`binary`) or after the XML in an
 //! `AppendedData` block (raw or base64); zlib compression is understood. Like the legacy reader, volume cells are
 //! shown by their outer surface (and kept for cutting), surface cells as they are, and a file without any surface
 //! becomes a point cloud. Vectors become three attributes `name_x`, `name_y`, `name_z`.
 //! Several pieces are joined into one mesh. Image data, rectilinear and structured grids are made of hexahedra (or
-//! quadrilaterals, if flat). A parallel file (`.pvtu`, `.pvtp`) is the pieces it names, joined where they meet.
+//! quadrilaterals, if flat). A parallel file (`.pvtu`, `.pvtp`, `.pvti`, `.pvts`, `.pvtr`) is the pieces it names, joined where they meet.
 use crate::LoadError;
 use crate::vtk::{Cells, Section, build, push_components};
 use glam::Vec3;
@@ -452,7 +452,7 @@ fn join(parts: Vec<Parts>, weld: bool) -> Result<Parts, LoadError> {
     Ok((points, cells, data))
 }
 
-/// The points, cells and data of a VTK XML file; of a parallel one (`.pvtu`, `.pvtp`), of all the pieces it names.
+/// The points, cells and data of a VTK XML file; of a parallel one (`.pvtu`, `.pvtp`, `.pvti`, `.pvts`, `.pvtr`), of all the pieces it names.
 pub(crate) fn read(path: &Path) -> Result<Parts, LoadError> {
     let bytes = std::fs::read(path)?;
     // The appended data is not XML: it begins after an underscore and may hold anything.
@@ -465,7 +465,7 @@ pub(crate) fn read(path: &Path) -> Result<Parts, LoadError> {
         Some("ImageData") => Kind::Image,
         Some("RectilinearGrid") => Kind::Rectilinear,
         Some("StructuredGrid") => Kind::Structured,
-        Some(t @ ("PUnstructuredGrid" | "PPolyData")) => {
+        Some(t @ ("PUnstructuredGrid" | "PPolyData" | "PImageData" | "PStructuredGrid" | "PRectilinearGrid")) => {
             // The pieces are files of their own, next to this one.
             let Some(grid) = file.children.iter().find(|c| c.name == t) else { return err("the file holds no data set") };
             let dir = path.parent().unwrap_or(Path::new("."));
@@ -874,6 +874,90 @@ mod tests {
         // The file of one piece alone still has its own surface.
         let Geometry::Mesh(m) = crate::load(&dir.join("p_0.vtu")).unwrap() else { panic!() };
         assert_eq!(m.indices.len() / 3, 4);
+    }
+
+    /// Two pieces of a grid 0..4 in x that share the points at x = 2, written as the files of a parallel run.
+    fn parallel_grid(kind: &str, extension: &str, piece: impl Fn(i64, i64) -> String) -> std::path::PathBuf {
+        let dir = file(&format!("{kind}_0.{extension}"), &piece(0, 2)).parent().unwrap().to_path_buf();
+        std::fs::write(dir.join(format!("{kind}_1.{extension}")), piece(2, 4)).unwrap();
+        let whole = "0 4 0 1 0 1";
+        let xml = format!(
+            "<VTKFile type=\"P{kind}\"><P{kind} WholeExtent=\"{whole}\" GhostLevel=\"0\"><PPointData><PDataArray type=\"Float32\" Name=\"f\"/></PPointData>\
+             <Piece Extent=\"0 2 0 1 0 1\" Source=\"{kind}_0.{extension}\"/><Piece Extent=\"2 4 0 1 0 1\" Source=\"{kind}_1.{extension}\"/></P{kind}></VTKFile>"
+        );
+        let path = dir.join(format!("{kind}.p{extension}"));
+        std::fs::write(&path, xml).unwrap();
+        path
+    }
+
+    /// What the joined grid must be: 4 cells in a row, 5 x 2 x 2 points where the pieces share a layer, and the data in place.
+    fn check_parallel_grid(path: &std::path::Path) {
+        let g = crate::load(path).unwrap();
+        let v = volume(&g);
+        assert_eq!(v.types, vec![12; 4]);
+        assert_eq!(v.positions.len(), 20, "the points where the pieces meet are one");
+        // Every cell has its data, in the order of the pieces, and every point its value: the x it lies at.
+        assert_eq!(v.cell_attrs.iter().find(|a| a.name == "c").unwrap().values, vec![1.0, 2.0, 3.0, 4.0]);
+        let f = &v.point_attrs.iter().find(|a| a.name == "f").unwrap().values;
+        assert!(v.positions.iter().zip(f).all(|(p, f)| (p.x - f).abs() < 1e-6));
+        // The shared layer is inside, so only the outside of the box shows: 18 quads (4 + 4 on top and bottom, 4 + 4 on
+        // the sides, 1 + 1 at the ends), two triangles each.
+        let Geometry::Mesh(m) = &g else { panic!() };
+        assert_eq!(m.indices.len() / 3, 36);
+        // (And the joined grid reaches from 0 to 4.)
+        assert_eq!((m.positions.iter().map(|p| p.x).fold(f32::MAX, f32::min), m.positions.iter().map(|p| p.x).fold(f32::MIN, f32::max)), (0.0, 4.0));
+    }
+
+    #[test]
+    fn a_parallel_image_file_joins_its_pieces_where_their_extents_meet() {
+        let piece = |lo: i64, hi: i64| {
+            let n = ((hi - lo + 1) * 4) as usize;
+            let f: Vec<String> = (0..4).flat_map(|_| (lo..=hi).map(|x| x.to_string())).collect();
+            let c: Vec<String> = (lo..hi).map(|x| (x + 1).to_string()).collect();
+            assert_eq!(f.len(), n);
+            format!(
+                "<VTKFile type=\"ImageData\"><ImageData WholeExtent=\"0 4 0 1 0 1\" Origin=\"0 0 0\" Spacing=\"1 1 1\"><Piece Extent=\"{lo} {hi} 0 1 0 1\"><PointData>{}</PointData><CellData>{}</CellData></Piece></ImageData></VTKFile>",
+                array("Float32", "f", 1, &f.join(" ")),
+                array("Float32", "c", 1, &c.join(" "))
+            )
+        };
+        check_parallel_grid(&parallel_grid("ImageData", "vti", piece));
+    }
+
+    #[test]
+    fn a_parallel_rectilinear_file_joins_its_pieces_where_their_extents_meet() {
+        let piece = |lo: i64, hi: i64| {
+            let xs: Vec<String> = (lo..=hi).map(|x| x.to_string()).collect();
+            let f: Vec<String> = (0..4).flat_map(|_| (lo..=hi).map(|x| x.to_string())).collect();
+            let c: Vec<String> = (lo..hi).map(|x| (x + 1).to_string()).collect();
+            format!(
+                "<VTKFile type=\"RectilinearGrid\"><RectilinearGrid WholeExtent=\"0 4 0 1 0 1\"><Piece Extent=\"{lo} {hi} 0 1 0 1\"><PointData>{}</PointData><CellData>{}</CellData>\
+                 <Coordinates>{}{}{}</Coordinates></Piece></RectilinearGrid></VTKFile>",
+                array("Float32", "f", 1, &f.join(" ")),
+                array("Float32", "c", 1, &c.join(" ")),
+                array("Float32", "x", 1, &xs.join(" ")),
+                array("Float32", "y", 1, "0 1"),
+                array("Float32", "z", 1, "0 1")
+            )
+        };
+        check_parallel_grid(&parallel_grid("RectilinearGrid", "vtr", piece));
+    }
+
+    #[test]
+    fn a_parallel_structured_file_joins_its_pieces_where_their_extents_meet() {
+        let piece = |lo: i64, hi: i64| {
+            // x runs fastest, then y, then z.
+            let points: Vec<String> = (0..2).flat_map(|z| (0..2).flat_map(move |y| (lo..=hi).map(move |x| format!("{x} {y} {z}")))).collect();
+            let f: Vec<String> = (0..4).flat_map(|_| (lo..=hi).map(|x| x.to_string())).collect();
+            let c: Vec<String> = (lo..hi).map(|x| (x + 1).to_string()).collect();
+            format!(
+                "<VTKFile type=\"StructuredGrid\"><StructuredGrid WholeExtent=\"0 4 0 1 0 1\"><Piece Extent=\"{lo} {hi} 0 1 0 1\"><PointData>{}</PointData><CellData>{}</CellData><Points>{}</Points></Piece></StructuredGrid></VTKFile>",
+                array("Float32", "f", 1, &f.join(" ")),
+                array("Float32", "c", 1, &c.join(" ")),
+                array("Float32", "", 3, &points.join(" "))
+            )
+        };
+        check_parallel_grid(&parallel_grid("StructuredGrid", "vts", piece));
     }
 
     #[test]

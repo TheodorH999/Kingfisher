@@ -21,7 +21,7 @@ pub fn is_supported(p: &Path) -> bool {
         || crate::ensight::case_of(p).is_some()
         || matches!(
             p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(),
-            Some("stl" | "ply" | "vtk" | "vtu" | "vtp" | "vti" | "vts" | "vtr" | "pvtu" | "pvtp" | "pvd" | "obj" | "msh")
+            Some("stl" | "ply" | "vtk" | "vtu" | "vtp" | "vti" | "vts" | "vtr" | "pvtu" | "pvtp" | "pvti" | "pvts" | "pvtr" | "pvd" | "obj" | "msh")
         )
 }
 

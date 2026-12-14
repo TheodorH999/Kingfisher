@@ -65,7 +65,7 @@ pub fn load_lite(path: &Path) -> Result<Geometry, LoadError> {
             "obj" => obj::load(path),
             "msh" => gmsh::load(path),
             "vtk" => vtk::load(path),
-            "vtu" | "vtp" | "vti" | "vts" | "vtr" | "pvtu" | "pvtp" => vtu::load(path),
+            "vtu" | "vtp" | "vti" | "vts" | "vtr" | "pvtu" | "pvtp" | "pvti" | "pvts" | "pvtr" => vtu::load(path),
             _ => Err(LoadError::UnsupportedExtension(ext)),
         }
     }?;
@@ -81,7 +81,7 @@ pub fn meshes_may_change(path: &Path) -> bool {
         || ensight::case_of(path).is_some()
         || matches!(
             path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(),
-            Some("vtk" | "vtu" | "vtp" | "vti" | "vts" | "vtr" | "pvtu" | "pvtp")
+            Some("vtk" | "vtu" | "vtp" | "vti" | "vts" | "vtr" | "pvtu" | "pvtp" | "pvti" | "pvts" | "pvtr")
         )
 }
 

@@ -412,7 +412,13 @@ impl App {
             ui.horizontal(|ui| {
                 if ui.button("Open").clicked()
                     && let Some(paths) = rfd::FileDialog::new()
-                        .add_filter("Geometry", &["stl", "ply", "vtk", "vtu", "vtp", "vti", "vts", "vtr", "pvtu", "pvtp", "pvd", "obj", "msh", "case", "foam"])
+                        .add_filter(
+                            "Geometry",
+                            &[
+                                "stl", "ply", "vtk", "vtu", "vtp", "vti", "vts", "vtr", "pvtu", "pvtp", "pvti", "pvts", "pvtr", "pvd", "obj", "msh", "case",
+                                "foam",
+                            ],
+                        )
                         .pick_files()
                 {
                     self.open_paths(ctx, paths);
