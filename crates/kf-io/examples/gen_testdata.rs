@@ -1,5 +1,5 @@
 //! Dev tool: writes sample STL/PLY/VTK files. Usage: gen_testdata <out_dir> [--parallel-only]
-//! With `--parallel-only` only the parallel VTK XML files (`<out_dir>/vtk/parallel`) are written.
+//! With `--parallel-only` only the parallel VTK XML files (`<out_dir>/vtk/parallel` and `<out_dir>/vtk/parallel_series`) are written.
 use std::{
     fs::File,
     io::{BufWriter, Write},
@@ -194,6 +194,7 @@ fn main() {
     std::fs::create_dir_all(d).unwrap();
     if std::env::args().nth(2).as_deref() == Some("--parallel-only") {
         write_parallel(&d.join("vtk").join("parallel"));
+        write_parallel_series(&d.join("vtk").join("parallel_series"));
         return;
     }
     let tris = torus(120, 60);
@@ -380,6 +381,7 @@ fn sequences(d: &Path, big: bool) {
 
     // Parallel VTK XML files: a grid in three pieces that share their border points.
     write_parallel(&vtk.join("parallel"));
+    write_parallel_series(&vtk.join("parallel_series"));
 
     // Optional: 6 frames of 10M points (stress test for cache and eviction).
     if big {
@@ -401,7 +403,42 @@ fn sequences(d: &Path, big: bool) {
 /// belongs to (it shows where the pieces meet).
 fn write_parallel(dir: &Path) {
     std::fs::create_dir_all(dir).unwrap();
-    write_parallel_unstructured(dir);
+    for ext in ["vti", "vtr", "vts", "vtu", "vtp"] {
+        write_parallel_frame(dir, ext, &format!("wave_{ext}"), 0.0);
+    }
+}
+
+/// Ten time steps of each kind of parallel file, in a folder of its own per kind (`vti`, `vtr`, `vts`, `vtu`, `vtp`):
+/// `wave_0000.pvti` with its pieces `wave_0000_0.vti` and so on, then `wave_0001.pvti`, ... The wave in the data travels
+/// along x (and the sheet of the `.vtp` moves with it). `pvd` holds the same for `.pvtu` as a ParaView collection:
+/// `run.pvd` lists the index files of the time steps, which lie in `pvd/frames`.
+fn write_parallel_series(dir: &Path) {
+    const FRAMES: usize = 10;
+    for ext in ["vti", "vtr", "vts", "vtu", "vtp"] {
+        let sub = dir.join(ext);
+        std::fs::create_dir_all(&sub).unwrap();
+        for f in 0..FRAMES {
+            write_parallel_frame(&sub, ext, &format!("wave_{f:04}"), f as f32 * 0.5);
+        }
+    }
+    let frames = dir.join("pvd").join("frames");
+    std::fs::create_dir_all(&frames).unwrap();
+    let mut pvd = String::from("<?xml version=\"1.0\"?>\n<VTKFile type=\"Collection\" version=\"0.1\" byte_order=\"LittleEndian\">\n  <Collection>\n");
+    for f in 0..FRAMES {
+        write_parallel_frame(&frames, "vtu", &format!("wave_{f:04}"), f as f32 * 0.5);
+        pvd += &format!("    <DataSet timestep=\"{}\" group=\"\" part=\"0\" file=\"frames/wave_{f:04}.pvtu\"/>\n", f as f32 * 0.1);
+    }
+    pvd += "  </Collection>\n</VTKFile>\n";
+    std::fs::write(dir.join("pvd").join("run.pvd"), pvd).unwrap();
+}
+
+/// One time step of one kind of parallel file (`only`: its extension), named `name` (`{name}.pvti`, `{name}_0.vti`, ...), the
+/// wave in its data at time `t`.
+fn write_parallel_frame(dir: &Path, only: &str, name: &str, t: f32) {
+    if matches!(only, "vtu" | "vtp") {
+        write_parallel_unstructured(dir, only, name, t);
+        return;
+    }
     const N: [usize; 3] = [24, 12, 12];
     const CUTS: [usize; 4] = [0, 8, 16, 24];
     let numbers = |v: &[f32]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" ");
@@ -419,7 +456,9 @@ fn write_parallel(dir: &Path) {
         ("RectilinearGrid", "vtr", &rectilinear),
         ("StructuredGrid", "vts", &structured),
     ] {
-        let name = format!("wave_{}", ext);
+        if ext != only {
+            continue;
+        }
         let whole = format!("0 {} 0 {} 0 {}", N[0], N[1], N[2]);
         let mut pvt = format!(
             "<?xml version=\"1.0\"?>\n<VTKFile type=\"P{kind}\" version=\"0.1\" byte_order=\"LittleEndian\">\n  <P{kind} WholeExtent=\"{whole}\" GhostLevel=\"0\"{}>\n    <PPointData Scalars=\"wave\">\n      <PDataArray type=\"Float32\" Name=\"wave\"/>\n    </PPointData>\n    <PCellData Scalars=\"piece\">\n      <PDataArray type=\"Float32\" Name=\"piece\"/>\n    </PCellData>\n",
@@ -431,7 +470,7 @@ fn write_parallel(dir: &Path) {
             // x runs fastest, then y, then z.
             let points: Vec<[f32; 3]> =
                 (0..=N[2]).flat_map(|k| (0..=N[1]).flat_map(move |j| (lo..=hi).map(move |i| (i, j, k)))).map(|(i, j, k)| at(i, j, k)).collect();
-            let wave: Vec<f32> = points.iter().map(|p| (p[0] * 0.8).sin() * (p[1] * 0.9).cos() + p[2] * 0.2).collect();
+            let wave: Vec<f32> = points.iter().map(|p| (p[0] * 0.8 - 0.6 * t).sin() * (p[1] * 0.9).cos() + p[2] * 0.2).collect();
             let cells = (hi - lo) * N[1] * N[2];
             let marks = vec![piece as f32; cells];
             let mut xml = format!("<?xml version=\"1.0\"?>\n<VTKFile type=\"{kind}\" version=\"0.1\" byte_order=\"LittleEndian\">\n");
@@ -482,10 +521,10 @@ fn write_parallel(dir: &Path) {
 /// 2 triangles each), each in three pieces along x. As a parallel run writes them, every piece has the points it needs
 /// of its own, so the points where pieces meet are there twice and are welded when the file is read. The point data
 /// `wave` depends on where a point lies; the cell data `piece` is the number of the piece.
-fn write_parallel_unstructured(dir: &Path) {
+fn write_parallel_unstructured(dir: &Path, only: &str, name: &str, t: f32) {
     let numbers = |v: &[f32]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" ");
     let ints = |v: &[u32]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" ");
-    let wave = |p: [f32; 3]| (p[0] * 0.8).sin() * (p[1] * 0.9).cos() + p[2] * 0.2;
+    let wave = |p: [f32; 3]| (p[0] * 0.8 - 0.6 * t).sin() * (p[1] * 0.9).cos() + p[2] * 0.2;
     // One piece: points, point data, cells (connectivity, ends, type) and the cell data.
     let piece = |kind: &str, points: &[[f32; 3]], conn: &[u32], width: u32, ty: u32, piece: usize| {
         let cells = conn.len() as u32 / width;
@@ -533,67 +572,71 @@ fn write_parallel_unstructured(dir: &Path) {
     };
     const CUTS: [usize; 4] = [0, 8, 16, 24];
 
-    // Tetrahedra: the points of x = lo..=hi, x running fastest; each box is cut into 6 around its diagonal from corner 0 to 6.
-    let (ny, nz) = (12usize, 12usize);
-    let mut files = vec![];
-    for (n, w) in CUTS.windows(2).enumerate() {
-        let (lo, hi) = (w[0], w[1]);
-        let nx = hi - lo;
-        let at = |i: usize, j: usize, k: usize| (i + (nx + 1) * (j + (ny + 1) * k)) as u32;
-        let points: Vec<[f32; 3]> =
-            (0..=nz).flat_map(|k| (0..=ny).flat_map(move |j| (0..=nx).map(move |i| [(lo + i) as f32 * 0.5, j as f32 * 0.5, k as f32 * 0.5]))).collect();
-        let mut conn = vec![];
-        for k in 0..nz {
-            for j in 0..ny {
-                for i in 0..nx {
-                    let c = [
-                        at(i, j, k),
-                        at(i + 1, j, k),
-                        at(i + 1, j + 1, k),
-                        at(i, j + 1, k),
-                        at(i, j, k + 1),
-                        at(i + 1, j, k + 1),
-                        at(i + 1, j + 1, k + 1),
-                        at(i, j + 1, k + 1),
-                    ];
-                    for t in [[0, 1, 2, 6], [0, 2, 3, 6], [0, 3, 7, 6], [0, 7, 4, 6], [0, 4, 5, 6], [0, 5, 1, 6]] {
-                        conn.extend(t.map(|v| c[v]));
+    if only == "vtu" {
+        // Tetrahedra: the points of x = lo..=hi, x running fastest; each box is cut into 6 around its diagonal from corner 0 to 6.
+        let (ny, nz) = (12usize, 12usize);
+        let mut files = vec![];
+        for (n, w) in CUTS.windows(2).enumerate() {
+            let (lo, hi) = (w[0], w[1]);
+            let nx = hi - lo;
+            let at = |i: usize, j: usize, k: usize| (i + (nx + 1) * (j + (ny + 1) * k)) as u32;
+            let points: Vec<[f32; 3]> =
+                (0..=nz).flat_map(|k| (0..=ny).flat_map(move |j| (0..=nx).map(move |i| [(lo + i) as f32 * 0.5, j as f32 * 0.5, k as f32 * 0.5]))).collect();
+            let mut conn = vec![];
+            for k in 0..nz {
+                for j in 0..ny {
+                    for i in 0..nx {
+                        let c = [
+                            at(i, j, k),
+                            at(i + 1, j, k),
+                            at(i + 1, j + 1, k),
+                            at(i, j + 1, k),
+                            at(i, j, k + 1),
+                            at(i + 1, j, k + 1),
+                            at(i + 1, j + 1, k + 1),
+                            at(i, j + 1, k + 1),
+                        ];
+                        for t in [[0, 1, 2, 6], [0, 2, 3, 6], [0, 3, 7, 6], [0, 7, 4, 6], [0, 4, 5, 6], [0, 5, 1, 6]] {
+                            conn.extend(t.map(|v| c[v]));
+                        }
                     }
                 }
             }
+            let file = format!("{name}_{n}.vtu");
+            std::fs::write(dir.join(&file), piece("UnstructuredGrid", &points, &conn, 4, 10, n)).unwrap();
+            files.push(file);
         }
-        let name = format!("wave_vtu_{n}.vtu");
-        std::fs::write(dir.join(&name), piece("UnstructuredGrid", &points, &conn, 4, 10, n)).unwrap();
-        files.push(name);
+        std::fs::write(dir.join(format!("{name}.pvtu")), index("UnstructuredGrid", &files)).unwrap();
     }
-    std::fs::write(dir.join("wave_vtu.pvtu"), index("UnstructuredGrid", &files)).unwrap();
 
-    // A sheet: z follows a wave over x and y; the squares are cut into two triangles.
-    let ny = 24usize;
-    let cuts = [0usize, 16, 32, 48];
-    let mut files = vec![];
-    for (n, w) in cuts.windows(2).enumerate() {
-        let (lo, hi) = (w[0], w[1]);
-        let nx = hi - lo;
-        let at = |i: usize, j: usize| (i + (nx + 1) * j) as u32;
-        let height = |x: f32, y: f32| 0.8 * (x * 0.5).sin() * (y * 0.6).cos();
-        let points: Vec<[f32; 3]> = (0..=ny)
-            .flat_map(|j| {
-                (0..=nx).map(move |i| {
-                    let (x, y) = ((lo + i) as f32 * 0.25, j as f32 * 0.25);
-                    [x, y, height(x, y)]
+    if only == "vtp" {
+        // A sheet: z follows a wave over x and y; the squares are cut into two triangles.
+        let ny = 24usize;
+        let cuts = [0usize, 16, 32, 48];
+        let mut files = vec![];
+        for (n, w) in cuts.windows(2).enumerate() {
+            let (lo, hi) = (w[0], w[1]);
+            let nx = hi - lo;
+            let at = |i: usize, j: usize| (i + (nx + 1) * j) as u32;
+            let height = |x: f32, y: f32| 0.8 * (x * 0.5 - 0.5 * t).sin() * (y * 0.6).cos();
+            let points: Vec<[f32; 3]> = (0..=ny)
+                .flat_map(|j| {
+                    (0..=nx).map(move |i| {
+                        let (x, y) = ((lo + i) as f32 * 0.25, j as f32 * 0.25);
+                        [x, y, height(x, y)]
+                    })
                 })
-            })
-            .collect();
-        let mut conn = vec![];
-        for j in 0..ny {
-            for i in 0..nx {
-                conn.extend([at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j), at(i + 1, j + 1), at(i, j + 1)]);
+                .collect();
+            let mut conn = vec![];
+            for j in 0..ny {
+                for i in 0..nx {
+                    conn.extend([at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j), at(i + 1, j + 1), at(i, j + 1)]);
+                }
             }
+            let file = format!("{name}_{n}.vtp");
+            std::fs::write(dir.join(&file), piece("PolyData", &points, &conn, 3, 5, n)).unwrap();
+            files.push(file);
         }
-        let name = format!("wave_vtp_{n}.vtp");
-        std::fs::write(dir.join(&name), piece("PolyData", &points, &conn, 3, 5, n)).unwrap();
-        files.push(name);
+        std::fs::write(dir.join(format!("{name}.pvtp")), index("PolyData", &files)).unwrap();
     }
-    std::fs::write(dir.join("wave_vtp.pvtp"), index("PolyData", &files)).unwrap();
 }

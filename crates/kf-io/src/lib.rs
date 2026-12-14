@@ -101,6 +101,41 @@ pub fn load_frame(path: &Path, topology: &Topology) -> Result<FrameData, LoadErr
 mod tests {
     use super::*;
 
+    /// The time series of parallel files `gen_testdata` writes (`vtk/parallel_series`): one sequence of ten frames for each kind,
+    /// whose pieces are not opened besides it, and the same as a ParaView collection.
+    #[test]
+    fn parallel_files_make_sequences_by_their_numbers_or_a_collection() {
+        let Some(root) = std::env::var_os("KF_TESTDATA").map(|d| std::path::PathBuf::from(d).join("vtk").join("parallel_series")).filter(|d| d.is_dir()) else {
+            eprintln!("skipped: no KF_TESTDATA with the parallel series");
+            return;
+        };
+        let wave = |f: &kf_core::FrameData| f.attrs.iter().find(|a| a.name == "wave").expect("wave").values.clone();
+        for (ext, parallel) in [("vti", "pvti"), ("vtr", "pvtr"), ("vts", "pvts"), ("vtu", "pvtu"), ("vtp", "pvtp")] {
+            // The pieces of every frame are in the folder too, and stay out.
+            let files = expand_dirs(vec![root.join(ext)]);
+            assert_eq!(files.len(), 10, "{ext}: {files:?}");
+            assert!(files.iter().all(|f| f.extension().is_some_and(|e| e == parallel)), "{ext}");
+            let groups = group(&files);
+            assert_eq!(groups.len(), 1, "{ext}");
+            assert_eq!((groups[0].name.as_str(), groups[0].frames.len()), ("wave", 10), "{ext}");
+            let first = load(&groups[0].frames[0].path).unwrap();
+            let topology = Topology::of(&first);
+            let frames: Vec<_> = groups[0].frames.iter().map(|f| load_frame(&f.path, &topology).unwrap_or_else(|e| panic!("{ext}: {e}"))).collect();
+            // The wave travels: the data differs from frame to frame, over the same points.
+            assert!(frames.iter().all(|f| f.positions.len() == frames[0].positions.len()), "{ext}");
+            assert!(wave(&frames[0]) != wave(&frames[5]), "{ext}");
+        }
+        // A collection of the `.pvtu` files of the time steps: ten frames, by their times.
+        let pvd = root.join("pvd").join("run.pvd");
+        let groups = group(std::slice::from_ref(&pvd));
+        assert_eq!((groups.len(), groups[0].frames.len()), (1, 10));
+        assert!(groups[0].frames.iter().all(|f| f.path.extension().is_some_and(|e| e == "pvtu")));
+        assert!(groups[0].frames.windows(2).all(|w| w[0].number < w[1].number));
+        assert!(load(&groups[0].frames[9].path).is_ok());
+        // The folder with only the collection opens as that and nothing else.
+        assert_eq!(expand_dirs(vec![root.join("pvd")]), vec![pvd]);
+    }
+
     #[test]
     fn loaded_vectors_come_with_a_magnitude_attribute() {
         let dir = std::env::temp_dir().join(format!("kf-io-vec-{}", std::process::id()));
