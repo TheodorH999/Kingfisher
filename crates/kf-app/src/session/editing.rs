@@ -182,7 +182,7 @@ impl Session {
             // The first attribute, at the middle of its values.
             NewModifier::Isosurface => {
                 let first = attrs.iter().find(|a| a.0 != "id").or(attrs.first());
-                ModifierKind::Isosurface(Isosurface::sanitised(first.map(|a| a.0.clone()), first.map_or(0.0, |a| (a.1.0 + a.1.1) * 0.5), true))
+                ModifierKind::Isosurface(Isosurface::sanitised(first.map(|a| a.0.clone()), first.map_or(0.0, |a| (a.1.0 + a.1.1) * 0.5), true, true))
             }
             NewModifier::Threshold => {
                 let first = attrs.first();

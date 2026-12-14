@@ -274,10 +274,10 @@ fn cells_to_points(volume: &Volume, per_cell: &[f32]) -> Vec<f32> {
 pub(in crate::session) fn sync_iso(renderer: &mut Renderer, device: &wgpu::Device, queue: &wgpu::Queue, d: &mut Dataset, active: &[Modifier], hidden: bool) {
     let Some(parent) = d.object else { return };
     let wanted = active.iter().find_map(|m| match &m.kind {
-        ModifierKind::Isosurface(i) => i.attribute.clone().map(|a| (a, i.level, i.hide_data)),
+        ModifierKind::Isosurface(i) => i.attribute.clone().map(|a| (a, i.level, i.hide_data, i.smooth)),
         _ => None,
     });
-    let (Some((name, level, hide)), Some(volume)) = (wanted, d.active_volume()) else {
+    let (Some((name, level, hide, smooth)), Some(volume)) = (wanted, d.active_volume()) else {
         if let Some(o) = d.iso.take().and_then(|c| c.object) {
             renderer.remove(o);
         }
@@ -322,6 +322,10 @@ pub(in crate::session) fn sync_iso(renderer: &mut Renderer, device: &wgpu::Devic
     }
     if let Some(iso) = d.iso.as_mut() {
         mirror(renderer, queue, parent, iso, &d.color_by, false, hidden);
+        // (It takes the look of the data, except for how it is shaded.)
+        if let Some(o) = iso.object.and_then(|o| renderer.object_mut(o)) {
+            o.style.flat_shading = !smooth;
+        }
     }
 }
 

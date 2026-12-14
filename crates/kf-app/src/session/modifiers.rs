@@ -577,11 +577,13 @@ pub struct Isosurface {
     pub level: f32,
     /// Show only the surface: the data it lies in steps aside.
     pub hide_data: bool,
+    /// Shade it smooth, from the normals at its vertices, instead of facet by facet.
+    pub smooth: bool,
 }
 
 impl Isosurface {
-    pub fn sanitised(attribute: Option<String>, level: f32, hide_data: bool) -> Self {
-        Self { attribute, level: if level.is_finite() { level } else { 0.0 }, hide_data }
+    pub fn sanitised(attribute: Option<String>, level: f32, hide_data: bool, smooth: bool) -> Self {
+        Self { attribute, level: if level.is_finite() { level } else { 0.0 }, hide_data, smooth }
     }
 }
 

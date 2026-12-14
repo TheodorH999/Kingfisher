@@ -222,6 +222,7 @@ fn an_iso_surface_is_cut_where_a_value_is_reached_also_of_a_calculated_one() {
     let set = |s: &mut Session, name: &str, level: f32, hide: bool| {
         if let Some(ModifierKind::Isosurface(i)) = s.modifiers_of_mut(ds.into()).unwrap().iter_mut().find(|x| x.id == m).map(|x| &mut x.kind) {
             (i.attribute, i.level, i.hide_data) = (Some(name.into()), level, hide);
+            i.smooth = true;
         }
     };
     set(&mut s, "blob", 500.0, true);
@@ -233,6 +234,16 @@ fn an_iso_surface_is_cut_where_a_value_is_reached_also_of_a_calculated_one() {
     let blob = iso.attrs.iter().find(|a| a.name == "blob").unwrap();
     assert!(blob.values.iter().all(|v| (v - 500.0).abs() < 1.0), "{:?}", &blob.values[..4]);
     assert!(s.renderer.object(obj).unwrap().masked && !s.renderer.object(o).unwrap().masked);
+    // Smooth by default, whatever the data itself is shaded like; facet by facet when asked.
+    s.renderer.object_mut(obj).unwrap().style.flat_shading = true;
+    update(&mut s);
+    assert!(!s.renderer.object(o).unwrap().style.flat_shading);
+    if let Some(ModifierKind::Isosurface(i)) = s.modifiers_of_mut(ds.into()).unwrap().iter_mut().find(|x| x.id == m).map(|x| &mut x.kind) {
+        i.smooth = false;
+    }
+    update(&mut s);
+    assert!(s.renderer.object(o).unwrap().style.flat_shading);
+    set(&mut s, "blob", 500.0, true);
     let b = s.renderer.object(o).unwrap().bounds;
     assert!(b.min.min_element() > 0.0 && b.max.max_element() < 1.0, "{b:?}");
     // Without hiding, the data stays.

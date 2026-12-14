@@ -541,11 +541,10 @@ pub(crate) fn paint_icon(ui: &egui::Ui, rect: egui::Rect, kind: Icon) {
             painter.line_segment([at(8.0, 8.5), at(8.0, 0.8)], Stroke::new(1.2, gold));
         }
         Icon::Quality => {
-            // Three triangles: a good one, a flat one and a thin one, with the bad ones in red.
+            // A good triangle with three equal edges, in green, and a worse one, tall and thin, in red.
             let (green, red) = (Color32::from_rgb(110, 210, 120), Color32::from_rgb(240, 100, 90));
-            painter.add(Shape::convex_polygon(vec![at(1.5, 6.0), at(6.5, 6.0), at(4.0, 1.5)], green.gamma_multiply(0.4), Stroke::new(1.2, green)));
-            painter.add(Shape::convex_polygon(vec![at(8.0, 6.0), at(15.0, 6.0), at(10.5, 5.0)], red.gamma_multiply(0.4), Stroke::new(1.2, red)));
-            painter.add(Shape::convex_polygon(vec![at(1.5, 14.5), at(14.5, 14.5), at(3.0, 8.5)], red.gamma_multiply(0.4), Stroke::new(1.2, red)));
+            painter.add(Shape::convex_polygon(vec![at(1.0, 13.5), at(8.5, 13.5), at(4.75, 7.0)], green.gamma_multiply(0.4), Stroke::new(1.3, green)));
+            painter.add(Shape::convex_polygon(vec![at(10.0, 13.5), at(14.5, 13.5), at(11.5, 2.5)], red.gamma_multiply(0.4), Stroke::new(1.3, red)));
         }
         Icon::Iso => {
             // A lumpy surface with the contour line of a level around it.

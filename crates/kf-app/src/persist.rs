@@ -265,6 +265,8 @@ pub enum SavedKind {
         level: f32,
         #[serde(default = "yes")]
         hide_data: bool,
+        #[serde(default = "yes")]
+        smooth: bool,
     },
     Transform {
         pivot: [f32; 3],
@@ -493,7 +495,7 @@ impl SavedModifier {
                 show_widget: t.show_widget,
             },
             ModifierKind::Slice(c) => SavedKind::Slice { origin: c.origin.to_array(), normal: c.normal.to_array(), show_widget: c.show_widget },
-            ModifierKind::Isosurface(i) => SavedKind::Isosurface { attribute: i.attribute.clone(), level: i.level, hide_data: i.hide_data },
+            ModifierKind::Isosurface(i) => SavedKind::Isosurface { attribute: i.attribute.clone(), level: i.level, hide_data: i.hide_data, smooth: i.smooth },
             ModifierKind::Mirror(c) => SavedKind::Mirror { origin: c.origin.to_array(), normal: c.normal.to_array(), show_widget: c.show_widget },
             ModifierKind::Threshold(t) => SavedKind::Threshold { attribute: t.attribute.clone(), lo: t.lo, hi: t.hi, log: t.log },
             ModifierKind::Calculator(c) => SavedKind::Calculator { name: c.name.clone(), expr: c.expr.clone() },
@@ -595,7 +597,9 @@ impl SavedModifier {
                 crinkle: false,
                 shape: ClipShape::Plane,
             }),
-            SavedKind::Isosurface { attribute, level, hide_data } => ModifierKind::Isosurface(Isosurface::sanitised(attribute.clone(), *level, *hide_data)),
+            SavedKind::Isosurface { attribute, level, hide_data, smooth } => {
+                ModifierKind::Isosurface(Isosurface::sanitised(attribute.clone(), *level, *hide_data, *smooth))
+            }
             SavedKind::Mirror { origin, normal, show_widget } => ModifierKind::Mirror(ClipPlane {
                 origin: Vec3::from(*origin),
                 normal: Vec3::from(*normal),

@@ -566,6 +566,7 @@ pub(crate) fn isosurface_panel(ui: &mut egui::Ui, enabled: &mut bool, x: &mut Is
     } else {
         ui.add(egui::DragValue::new(&mut x.level).prefix("level ").speed(0.01));
     }
+    ui.checkbox(&mut x.smooth, "Smooth shading").on_hover_text("Shade from the normals at the vertices, so the facets do not show");
     ui.checkbox(&mut x.hide_data, "Hide the data").on_hover_text("Show only the surface, not the mesh it lies in");
 }
 
