@@ -450,6 +450,7 @@ pub(crate) fn streamlines_panel(ui: &mut egui::Ui, enabled: &mut bool, s: &mut S
     }
     ui.add(egui::DragValue::new(&mut s.seeds).range(1..=MAX_STREAM_SEEDS).speed(1.0).prefix("seeds "))
         .on_hover_text("About this many lines, spread evenly through the box");
+    ui.checkbox(&mut s.show_data, "Show data").on_hover_text("Off: only the lines are drawn, the mesh steps aside");
     ui.checkbox(&mut s.both, "Also backwards").on_hover_text("Follow the flow back to where it came from as well as forward");
 }
 

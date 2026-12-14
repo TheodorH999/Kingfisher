@@ -324,6 +324,8 @@ pub enum SavedKind {
         seeds: u32,
         #[serde(default = "yes")]
         both: bool,
+        #[serde(default = "yes")]
+        show_data: bool,
     },
     Streaklines {
         center: [f32; 3],
@@ -549,6 +551,7 @@ impl SavedModifier {
                     show_widget: s.region.show_widget,
                     seeds: s.seeds,
                     both: s.both,
+                    show_data: s.show_data,
                 }
             }
             ModifierKind::Streaklines(s) => {
@@ -667,9 +670,15 @@ impl SavedModifier {
             SavedKind::FaceOrientation => ModifierKind::FaceOrientation,
             SavedKind::Size => ModifierKind::Size,
             SavedKind::Quality => ModifierKind::Quality,
-            SavedKind::Streamlines { vector, center, size, show_widget, seeds, both } => {
-                ModifierKind::Streamlines(Streamlines::sanitised(vector.clone(), Vec3::from(*center), Vec3::from(*size), *show_widget, *seeds, *both))
-            }
+            SavedKind::Streamlines { vector, center, size, show_widget, seeds, both, show_data } => ModifierKind::Streamlines(Streamlines::sanitised(
+                vector.clone(),
+                Vec3::from(*center),
+                Vec3::from(*size),
+                *show_widget,
+                *seeds,
+                *both,
+                *show_data,
+            )),
             SavedKind::Streaklines { center, size, show_widget, count, length, color, show_particles } => ModifierKind::Streaklines(Streaklines::sanitised(
                 Vec3::from(*center),
                 Vec3::from(*size),
@@ -949,6 +958,7 @@ mod tests {
                             show_widget: false,
                             seeds: 77,
                             both: false,
+                            show_data: false,
                         },
                     },
                     SavedModifier {

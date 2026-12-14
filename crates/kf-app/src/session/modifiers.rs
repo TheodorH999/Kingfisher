@@ -629,23 +629,32 @@ pub struct Streamlines {
     pub seeds: u32,
     /// Follow the flow back to where it came from as well as forward.
     pub both: bool,
+    /// Draw the mesh the lines run through; off shows only the lines.
+    pub show_data: bool,
 }
 
 impl Streamlines {
     /// A box of a quarter of the size of `bounds` in its middle.
     pub fn around(bounds: Option<Bounds>, vector: Option<String>) -> Self {
         let (center, size) = bounds.map_or((Vec3::ZERO, Vec3::ONE), |b| (b.center(), (b.max - b.min) * 0.25));
-        Self { vector, region: ClipPlane { shape: ClipShape::Box { center, size }, ..ClipPlane::plane(center, Vec3::X) }, seeds: 100, both: true }
+        Self {
+            vector,
+            region: ClipPlane { shape: ClipShape::Box { center, size }, ..ClipPlane::plane(center, Vec3::X) },
+            seeds: 100,
+            both: true,
+            show_data: false,
+        }
     }
 
     /// Settings from saved numbers, kept inside what makes sense.
-    pub fn sanitised(vector: Option<String>, center: Vec3, size: Vec3, show_widget: bool, seeds: u32, both: bool) -> Self {
+    pub fn sanitised(vector: Option<String>, center: Vec3, size: Vec3, show_widget: bool, seeds: u32, both: bool, show_data: bool) -> Self {
         let (center, size) = if center.is_finite() && size.is_finite() { (center, size.abs()) } else { (Vec3::ZERO, Vec3::ONE) };
         Self {
             vector,
             region: ClipPlane { show_widget, shape: ClipShape::Box { center, size }, ..ClipPlane::plane(center, Vec3::X) },
             seeds: seeds.clamp(1, MAX_STREAM_SEEDS),
             both,
+            show_data,
         }
     }
 }

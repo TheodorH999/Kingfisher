@@ -49,10 +49,19 @@ pub(in crate::session) fn sync_streams(
     hidden: bool,
 ) {
     let Some(parent) = d.object else { return };
-    let wanted = active.iter().find_map(|m| match &m.kind {
-        ModifierKind::Streamlines(s) => s.vector.clone().map(|v| (v, s.clone())),
+    let settings = active.iter().find_map(|m| match &m.kind {
+        ModifierKind::Streamlines(s) => Some(s.clone()),
         _ => None,
     });
+    // The mesh steps aside if asked to, whether or not the lines are ready (every frame, so that removing the modifier brings it back).
+    if settings.as_ref().is_some_and(|s| !s.show_data) {
+        for o in [Some(parent), d.shell.as_ref().and_then(|c| c.object), d.cap.as_ref().and_then(|c| c.object)].into_iter().flatten() {
+            if let Some(o) = renderer.object_mut(o) {
+                o.masked = true;
+            }
+        }
+    }
+    let wanted = settings.and_then(|s| s.vector.clone().map(|v| (v, s)));
     let (Some((vector, s)), Some(volume)) = (wanted, d.active_volume()) else {
         if let Some(o) = d.streams.take().and_then(|c| c.object) {
             renderer.remove(o);

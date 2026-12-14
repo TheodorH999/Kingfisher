@@ -465,6 +465,16 @@ fn streamlines_follow_a_vector_through_a_volume_mesh() {
     }
     let speed = &s.datasets[0].streams.as_ref().unwrap().attrs[0].values;
     assert!(speed.len() > 100 && speed.iter().all(|v| (0.99..1.2).contains(v)), "{} {:?}", speed.len(), &speed[..4]);
+    // The mesh steps aside by default, and comes back when asked to show.
+    let obj = s.datasets[0].object.unwrap();
+    assert!(s.renderer.object(obj).unwrap().masked);
+    if let Some(ModifierKind::Streamlines(x)) = s.modifiers_of_mut(ds.into()).unwrap().iter_mut().find(|x| x.id == m).map(|x| &mut x.kind) {
+        x.show_data = true;
+    }
+    for _ in 0..3 {
+        s.update(&ctx, &dev, &q, 0.0);
+    }
+    assert!(!s.renderer.object(obj).unwrap().masked);
     // Removing the modifier removes the lines.
     s.remove_modifier(ds, m);
     for _ in 0..3 {
