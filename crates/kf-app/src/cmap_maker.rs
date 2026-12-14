@@ -24,6 +24,15 @@ pub(crate) struct Asked;
 #[derive(Clone, Default)]
 pub(crate) struct Deleted(pub(crate) Option<kf_render::Colormap>);
 
+/// Left in the context by the colormap menu to save a colormap to a file (and whether it is run backwards).
+#[derive(Clone, Default)]
+pub(crate) struct Export(pub(crate) Option<(kf_render::Colormap, bool)>);
+
+/// The text of a file for colors: one `#rrggbb` per line.
+pub(crate) fn text_of(colors: &[[u8; 3]]) -> String {
+    colors.iter().map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}\n")).collect()
+}
+
 /// What the window asks for.
 pub(crate) enum Wish {
     /// Save the map and use it.
@@ -82,7 +91,7 @@ pub(crate) fn free_file(dir: &std::path::Path, name: &str) -> std::path::PathBuf
 
 /// The text of the file for a map of `count` colors.
 pub(crate) fn file_text(stops: &[[f32; 3]], steps: u32, count: usize) -> String {
-    colors(stops, steps, count).iter().map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}\n")).collect()
+    text_of(&colors(stops, steps, count))
 }
 
 impl Maker {
@@ -218,6 +227,12 @@ mod tests {
         assert_eq!(free_file(&dir, "///").file_name().unwrap(), "___.txt");
         assert_eq!(free_file(&dir, "  ").file_name().unwrap(), "colormap.txt");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_exported_map_loads_back_unchanged() {
+        let colors: Vec<[u8; 3]> = (0..256).map(|i| [i as u8, 255 - i as u8, (i * 7 % 256) as u8]).collect();
+        assert_eq!(kf_render::parse_colormap(&text_of(&colors)).unwrap(), colors);
     }
 
     #[test]

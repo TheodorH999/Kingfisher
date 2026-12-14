@@ -130,6 +130,7 @@ impl eframe::App for App {
         self.welcome_window(&ctx);
         self.colormap_maker_window(&ctx, &rs);
         self.delete_asked_colormap(&ctx);
+        self.export_asked_colormap(&ctx);
         self.load_picked_colormap(&rs);
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.label(&self.session.status);
@@ -455,6 +456,28 @@ impl App {
         }
         self.save_settings();
         self.session.status = format!("Deleted colormap {name}");
+    }
+
+    /// Save a colormap the menu asked to export, to a file the user names.
+    fn export_asked_colormap(&mut self, ctx: &egui::Context) {
+        let Some((cm, reversed)) = ctx.data_mut(|d| d.remove_temp::<crate::cmap_maker::Export>(egui::Id::NULL)).and_then(|d| d.0) else { return };
+        let name = self.session.renderer.colormap_name(cm);
+        let Some(path) =
+            rfd::FileDialog::new().set_title("Export the colormap").add_filter("Colormap", &["txt"]).set_file_name(format!("{name}.txt")).save_file()
+        else {
+            return;
+        };
+        let n = kf_render::LUT_WIDTH;
+        let colors: Vec<[u8; 3]> = (0..n)
+            .map(|i| {
+                let t = i as f32 / (n - 1) as f32;
+                self.session.renderer.colormap_sample(cm, if reversed { 1.0 - t } else { t })
+            })
+            .collect();
+        self.session.status = match std::fs::write(&path, crate::cmap_maker::text_of(&colors)) {
+            Ok(()) => format!("Exported colormap {name} to {}", path.display()),
+            Err(e) => format!("Could not export the colormap: {e}"),
+        };
     }
 
     fn save_settings(&self) {
