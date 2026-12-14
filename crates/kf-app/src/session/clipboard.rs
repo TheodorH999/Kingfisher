@@ -106,6 +106,7 @@ fn bring_to(kind: &mut ModifierKind, b: &Bounds) {
         }
         ModifierKind::ClipPlane(c)
         | ModifierKind::Slice(c)
+        | ModifierKind::Mirror(c)
         | ModifierKind::Streaklines(Streaklines { region: c, .. })
         | ModifierKind::Outliers(Outliers { region: c, .. }) => match &mut c.shape {
             ClipShape::Plane => {

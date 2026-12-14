@@ -717,8 +717,9 @@ pub(crate) fn add_to_selection(session: &mut Session, target: impl Into<ModOwner
 }
 
 /// The modifiers in the order they are offered.
-pub(crate) const MODIFIERS: [NewModifier; 14] = [
+pub(crate) const MODIFIERS: [NewModifier; 15] = [
     NewModifier::ClipPlane,
+    NewModifier::Mirror,
     NewModifier::Transform,
     NewModifier::Displace,
     NewModifier::Slice,
@@ -746,6 +747,7 @@ pub(crate) fn modifier_text(which: NewModifier) -> (&'static str, &'static str) 
     match which {
         NewModifier::Axes => ("Axes", "A box with numbered ticks around the data, and a scale bar"),
         NewModifier::ClipPlane => ("Clip", "Cut away everything on one side of a plane, or outside a box"),
+        NewModifier::Mirror => ("Mirror", "A mirror image of the data in a plane, for a model that is cut in half by its symmetry"),
         NewModifier::Slice => ("Slice", "Draw the line where a plane cuts the surface (the face, for a volume)"),
         NewModifier::Transform => ("Transform", "Translate, rotate and scale"),
         NewModifier::Threshold => ("Threshold", "Keep only what has an attribute value in a range"),
@@ -790,9 +792,9 @@ pub(crate) fn modifier_panel(ui: &mut egui::Ui, m: &mut Modifier, env: PanelEnv)
     let PanelEnv { bounds, view_dir, attrs, hist, calc_errors, has_mesh, size, meshes, animated, others } = env;
     let meshes = &meshes[..];
     let (attrs, calc_errors) = (&attrs[..], &calc_errors[..]);
-    let slice = matches!(m.kind, ModifierKind::Slice(_));
+    let (slice, mirror) = (matches!(m.kind, ModifierKind::Slice(_)), matches!(m.kind, ModifierKind::Mirror(_)));
     let c = match &mut m.kind {
-        ModifierKind::ClipPlane(c) | ModifierKind::Slice(c) => c,
+        ModifierKind::ClipPlane(c) | ModifierKind::Slice(c) | ModifierKind::Mirror(c) => c,
         ModifierKind::Axes(a) => return axes_panel(ui, &mut m.enabled, a, bounds),
         ModifierKind::Transform(t) => return transform_panel(ui, &mut m.enabled, t, bounds),
         ModifierKind::Threshold(t) => return threshold_panel(ui, &mut m.enabled, t, attrs, hist),
@@ -808,15 +810,23 @@ pub(crate) fn modifier_panel(ui: &mut egui::Ui, m: &mut Modifier, env: PanelEnv)
     };
     enabled_row(
         ui,
-        if slice { "Slice" } else { "Clip" },
+        if slice {
+            "Slice"
+        } else if mirror {
+            "Mirror"
+        } else {
+            "Clip"
+        },
         &mut m.enabled,
         if slice {
             "Draws the line where the plane cuts the surface. Clips on the same dataset limit the line to what they keep."
+        } else if mirror {
+            "Adds a mirror image of the data in the plane. It shows what the data shows (clips, thresholds, colors), but cannot be clicked, and is not drawn for a volume rendering."
         } else {
             "Cuts away the part of the data on the far side of a plane, or outside a box. The data itself is unchanged."
         },
     );
-    if !slice {
+    if !slice && !mirror {
         // 0 plane, 1 box, 2 mesh
         let kind = |s: &ClipShape| match s {
             ClipShape::Plane => 0,
@@ -865,7 +875,7 @@ pub(crate) fn modifier_panel(ui: &mut egui::Ui, m: &mut Modifier, env: PanelEnv)
         ui.add(egui::DragValue::new(&mut c.normal.y).speed(0.01).prefix("y "));
         ui.add(egui::DragValue::new(&mut c.normal.z).speed(0.01).prefix("z "));
     });
-    if !slice {
+    if !slice && !mirror {
         ui.checkbox(&mut c.invert, "Flip (keep the other side)");
     }
     if let Some(b) = bounds {

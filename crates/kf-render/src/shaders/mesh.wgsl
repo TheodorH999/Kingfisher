@@ -25,9 +25,9 @@ fn shade(in: VsOut, front: bool) -> vec3<f32> {
     let ambient = mix(0.18, 0.34, n.z * 0.5 + 0.5);
     let spec = pow(ndl, 48.0) * 0.25;
     var base = base_color(in.world, in.scalar);
-    if (o.face_orient != 0u) {
-        // Triangle winding as seen from the camera: counter-clockwise = front.
-        base = select(vec3<f32>(0.90, 0.15, 0.15), vec3<f32>(0.15, 0.75, 0.25), front);
+    if ((o.face_orient & 1u) != 0u) {
+        // Triangle winding as seen from the camera: counter-clockwise = front (the other way round in a mirror image, bit 2).
+        base = select(vec3<f32>(0.90, 0.15, 0.15), vec3<f32>(0.15, 0.75, 0.25), front != ((o.face_orient & 2u) != 0u));
     }
     return base * (ambient + 0.72 * ndl) + vec3<f32>(spec);
 }

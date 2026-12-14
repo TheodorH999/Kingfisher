@@ -98,3 +98,32 @@ pub(in crate::session) fn upload_positions(
     d.bounds_union = if d.is_animated() { d.bounds_union.union(&bounds) } else { bounds };
     data.normals
 }
+
+/// The reflection in the plane through `origin` that `normal` (a unit vector) stands on.
+pub(in crate::session) fn reflection(origin: Vec3, normal: Vec3) -> Mat4 {
+    let (n, k) = (normal, 2.0 * origin.dot(normal));
+    Mat4::from_cols(
+        glam::Vec4::new(1.0 - 2.0 * n.x * n.x, -2.0 * n.x * n.y, -2.0 * n.x * n.z, 0.0),
+        glam::Vec4::new(-2.0 * n.x * n.y, 1.0 - 2.0 * n.y * n.y, -2.0 * n.y * n.z, 0.0),
+        glam::Vec4::new(-2.0 * n.x * n.z, -2.0 * n.y * n.z, 1.0 - 2.0 * n.z * n.z, 0.0),
+        glam::Vec4::new(k * n.x, k * n.y, k * n.z, 1.0),
+    )
+}
+
+/// A mirror image of everything the dataset draws, in the plane of the first mirror modifier that is on (the renderer draws
+/// one image of each object).
+pub(in crate::session) fn sync_mirror(renderer: &mut Renderer, d: &Dataset, active: &[Modifier]) {
+    let matrix = active
+        .iter()
+        .find_map(|m| match &m.kind {
+            ModifierKind::Mirror(c) => c.normal.try_normalize().map(|n| reflection(c.origin, n)),
+            _ => None,
+        })
+        .filter(|m| m.is_finite());
+    let derived = [&d.shell, &d.cap, &d.slice, &d.slice_cap, &d.slice_points, &d.paths, &d.streak_lines].into_iter().flatten().filter_map(|c| c.object);
+    for o in d.object.into_iter().chain(derived) {
+        if let Some(o) = renderer.object_mut(o) {
+            o.mirror = matrix;
+        }
+    }
+}

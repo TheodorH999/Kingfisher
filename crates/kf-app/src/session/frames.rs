@@ -305,6 +305,7 @@ impl Session {
                         | ModifierKind::ClipPlane(_)
                         | ModifierKind::Transform(_)
                         | ModifierKind::Slice(_)
+                        | ModifierKind::Mirror(_)
                         | ModifierKind::Threshold(_)
                         | ModifierKind::Glyphs(_)
                         | ModifierKind::Calculator(_)
@@ -400,6 +401,7 @@ impl Session {
             }
             // Arrows sit on what is drawn, so they come after the surfaces are made.
             sync_glyphs(&mut self.renderer, device, queue, d, &active);
+            sync_mirror(&mut self.renderer, d, &active);
             sync_upload(&mut self.renderer, device, queue, d);
         }
         self.timeline.buffering = lagging;

@@ -648,6 +648,7 @@ pub(crate) fn dataset_row(
                 | Icon::Size
                 | Icon::Plane
                 | Icon::Slice
+                | Icon::Mirror
                 | Icon::Move
                 | Icon::Funnel
                 | Icon::Arrow
@@ -697,6 +698,10 @@ pub(crate) fn dataset_row(
                     }
                     if fits(NewModifier::Slice) && menu_item(ui, Icon::Slice, "Slice").on_hover_text("Draw the line where a plane cuts the surface").clicked() {
                         act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Slice));
+                        ui.close();
+                    }
+                    if menu_item(ui, Icon::Mirror, "Mirror").on_hover_text("A mirror image of the data in a plane").clicked() {
+                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Mirror));
                         ui.close();
                     }
                     if menu_item(ui, Icon::Funnel, "Threshold").on_hover_text("Keep only what has an attribute value in a range").clicked() {
@@ -900,6 +905,7 @@ pub(crate) fn modifier_row(
             ModifierKind::Axes(_) => Icon::Axes,
             ModifierKind::ClipPlane(_) => Icon::Plane,
             ModifierKind::Slice(_) => Icon::Slice,
+            ModifierKind::Mirror(_) => Icon::Mirror,
             ModifierKind::Transform(_) => Icon::Move,
             ModifierKind::Threshold(_) => Icon::Funnel,
             ModifierKind::Glyphs(_) => Icon::Arrow,
@@ -1100,6 +1106,7 @@ pub(crate) fn group_header(
                 ("Clip", "Cut away everything on one side of a plane, or outside a box, in every dataset of the group", NewModifier::ClipPlane),
                 ("Transform", "Translate, rotate and scale every dataset of the group together", NewModifier::Transform),
                 ("Slice", "Draw the line where a plane cuts the surface, in every dataset of the group", NewModifier::Slice),
+                ("Mirror", "A mirror image of every dataset of the group in a plane", NewModifier::Mirror),
                 ("Threshold", "Keep only what has an attribute value in a range, in every dataset of the group", NewModifier::Threshold),
                 ("Glyphs", "Arrows for a vector attribute", NewModifier::Glyphs),
                 ("Calculator", "A new attribute computed from the others, for every dataset in the group", NewModifier::Calculator),

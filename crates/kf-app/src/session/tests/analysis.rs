@@ -386,6 +386,40 @@ fn a_single_surface_is_compared_with_another_single_one() {
 }
 
 #[test]
+fn a_mirror_puts_an_image_on_what_a_dataset_draws() {
+    let Some((dev, q)) = gpu() else { return };
+    let root = std::env::temp_dir().join(format!("kf-mirror-{}", std::process::id()));
+    write_sheet_frames(&root, 1, 4, 1.0, 0.0);
+    let ctx = egui::Context::default();
+    let mut s = Session::new(&dev, &q);
+    s.open(&ctx, vec![root.join("f_0000.ply")]);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].object.is_some());
+    let (ds, obj) = (s.datasets[0].id, s.datasets[0].object.unwrap());
+    assert!(s.renderer.object(obj).unwrap().mirror.is_none());
+    let m = s.add_modifier(ds, None, NewModifier::Mirror).unwrap();
+    s.update(&ctx, &dev, &q, 0.0);
+    // The default plane is the side of the data that looks along -x (x = 0), standing across the x axis.
+    let r = s.renderer.object(obj).unwrap().mirror.expect("an image");
+    assert!((r.transform_point3(Vec3::new(2.0, 0.5, 0.25)) - Vec3::new(-2.0, 0.5, 0.25)).length() < 1e-5);
+    // A plane away from the origin and tilted: points go to the other side by the same distance.
+    if let Some(ModifierKind::Mirror(c)) = s.modifiers_of_mut(ds.into()).unwrap().iter_mut().find(|x| x.id == m).map(|x| &mut x.kind) {
+        (c.origin, c.normal) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 3.0));
+    }
+    s.update(&ctx, &dev, &q, 0.0);
+    let r = s.renderer.object(obj).unwrap().mirror.unwrap();
+    assert!((r.transform_point3(Vec3::new(0.3, 0.2, 2.0)) - Vec3::new(0.3, 0.2, -2.0)).length() < 1e-5);
+    // Switched off, the image goes.
+    s.modifiers_of_mut(ds.into()).unwrap()[0].enabled = false;
+    s.update(&ctx, &dev, &q, 0.0);
+    assert!(s.renderer.object(obj).unwrap().mirror.is_none());
+    // And a saved session brings it back.
+    let saved = s.saved_modifier(&s.modifiers_of(ds.into()).unwrap()[0]);
+    assert!(matches!(saved.kind, SavedKind::Mirror { .. }));
+    assert!(matches!(saved.to_kind(), ModifierKind::Mirror(c) if c.normal == Vec3::new(0.0, 0.0, 3.0)));
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
 fn particles_without_neighbours_are_hidden_colored_or_zero() {
     let Some((dev, q)) = gpu() else { return };
     let root = std::env::temp_dir().join(format!("kf-uncovered-{}", std::process::id()));

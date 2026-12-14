@@ -211,6 +211,36 @@ fn points_without_a_value_are_drawn_in_the_color_for_missing_ones() {
 }
 
 #[test]
+fn a_mirror_image_shows_what_the_object_shows_on_the_other_side() {
+    let mut positions = vec![];
+    for j in -8..=8 {
+        for i in -8..=8 {
+            positions.push(Vec3::new(i as f32 * 0.25, j as f32 * 0.25, 0.0));
+        }
+    }
+    let values = xs(&positions);
+    let Some(mut sc) = Scene::new(Geometry::Points(PointCloud { positions, ..Default::default() })) else { return };
+    let style = &mut sc.renderer.object_mut(sc.id).unwrap().style;
+    style.point_size = 8.0;
+    (style.color_mode, style.color) = (kf_render::ColorMode::Solid, [1.0, 1.0, 1.0, 1.0]);
+    let id = sc.id;
+    // Only the right half is kept.
+    assert!(sc.renderer.set_filter(&sc.queue, id, "x", &values, [0.5, 10.0]));
+    let img = sc.shot();
+    assert!(sc.lit_near(&img, RIGHT) && !sc.lit_near(&img, LEFT));
+    // Its image in the plane x = 0 lies on the left, filtered like it.
+    sc.renderer.object_mut(id).unwrap().mirror = Some(glam::Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0)));
+    let img = sc.shot();
+    assert!(sc.lit_near(&img, RIGHT), "the object stays");
+    assert!(sc.lit_near(&img, LEFT), "the image is there");
+    assert!(!sc.lit_near(&img, Vec3::new(0.0, 0.5, 0.0)), "and what was cut is cut in the image too");
+    assert!(sc.renderer.scene_bounds().min.x < -0.9, "the view fits the image: {:?}", sc.renderer.scene_bounds());
+    sc.renderer.object_mut(id).unwrap().mirror = None;
+    let img = sc.shot();
+    assert!(!sc.lit_near(&img, LEFT));
+}
+
+#[test]
 fn a_wrong_sized_filter_is_refused() {
     let Some(mut sc) = Scene::new(Geometry::Mesh(grid_mesh())) else { return };
     let id = sc.id;

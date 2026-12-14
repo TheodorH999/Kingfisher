@@ -47,6 +47,7 @@ Use release builds: debug builds are much slower with large data.
 | --- | --- |
 | Axes | A box with numbered ticks around the data and a scale bar, also in renders |
 | Clip | Cuts away one side of a plane, what is outside a box, or what is outside a closed mesh |
+| Mirror | A mirror image of the data in a plane, for models that were cut in half by their symmetry. The image shows what the data shows (clips, thresholds, colors); it cannot be clicked, and one mirror is used per dataset |
 | Slice | The line where a plane cuts a surface, or the cut face of a volume mesh |
 | Transform | Translates, rotates and scales |
 | Displace | Moves points by a vector times a factor, e.g. a structural displacement |
@@ -154,4 +155,4 @@ With `KF_REQUIRE_GPU=1` a missing GPU is a failure instead; the [CI workflow](.g
 
 [MIT](LICENSE). Some colormaps come from others and keep their own terms: see [THIRD_PARTY.md](THIRD_PARTY.md).
 
-Video is encoded as AV1 with [rav1e](https://github.com/xiph/rav1e) (BSD-2-Clause), which is free of royalties, unlike H.264. AV1 files play in VLC, browsers and recent QuickTime; older players, and some editors and presentation programs, need an AV1 extension. Encoding is slow: about half a second for each full-HD frame.
+Video is encoded as AV1 with [rav1e](https://github.com/xiph/rav1e) (BSD-2-Clause), which is free of royalties, unlike H.264. AV1 files play in VLC, browsers and recent QuickTime; older players, and some editors and presentation programs, need an AV1 extension. Encoding can be slow.

@@ -416,6 +416,8 @@ pub(crate) enum Icon {
     Plane,
     /// A slice modifier.
     Slice,
+    /// A mirror modifier.
+    Mirror,
     /// A transform modifier.
     Move,
     /// Opening data.
@@ -468,6 +470,7 @@ pub(crate) fn modifier_icon(which: NewModifier) -> Icon {
     match which {
         NewModifier::ClipPlane => Icon::Plane,
         NewModifier::Slice => Icon::Slice,
+        NewModifier::Mirror => Icon::Mirror,
         NewModifier::Transform => Icon::Move,
         NewModifier::Threshold => Icon::Funnel,
         NewModifier::Glyphs => Icon::Arrow,
@@ -530,6 +533,15 @@ pub(crate) fn paint_icon(ui: &egui::Ui, rect: egui::Rect, kind: Icon) {
             let quad = vec![at(1.5, 10.0), at(9.5, 13.5), at(14.5, 7.0), at(6.5, 3.5)];
             painter.add(Shape::convex_polygon(quad, gold.gamma_multiply(0.3), Stroke::new(1.1, gold)));
             painter.line_segment([at(8.0, 8.5), at(8.0, 0.8)], Stroke::new(1.2, gold));
+        }
+        Icon::Mirror => {
+            // A shape and its image on the other side of a dashed line.
+            let (blue, dim) = (Color32::from_rgb(110, 190, 255), Color32::from_rgb(110, 190, 255).gamma_multiply(0.45));
+            painter.add(Shape::convex_polygon(vec![at(1.5, 12.5), at(6.5, 3.5), at(6.5, 12.5)], blue.gamma_multiply(0.5), Stroke::new(1.2, blue)));
+            painter.add(Shape::convex_polygon(vec![at(14.5, 12.5), at(9.5, 3.5), at(9.5, 12.5)], dim.gamma_multiply(0.5), Stroke::new(1.2, dim)));
+            for y in [1.5, 5.0, 8.5, 12.0] {
+                painter.line_segment([at(8.0, y), at(8.0, y + 2.0)], Stroke::new(1.0, Color32::from_gray(190)));
+            }
         }
         Icon::File => {
             // A page with a folded corner.

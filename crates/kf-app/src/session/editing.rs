@@ -173,6 +173,11 @@ impl Session {
             NewModifier::ClipPlane => ModifierKind::ClipPlane(ClipPlane::plane(origin, Vec3::X)),
             NewModifier::Transform => ModifierKind::Transform(Transform::new(origin)),
             NewModifier::Slice => ModifierKind::Slice(ClipPlane::plane(origin, Vec3::X)),
+            // Through the face of the data that looks along the negative x axis: the image lies beside it.
+            NewModifier::Mirror => {
+                let side = self.owner_bounds(owner).map_or(origin, |b| Vec3::new(b.min.x, origin.y, origin.z));
+                ModifierKind::Mirror(ClipPlane::plane(side, Vec3::X))
+            }
             NewModifier::Threshold => {
                 let first = attrs.first();
                 ModifierKind::Threshold(Threshold {
@@ -294,7 +299,7 @@ impl Session {
         }
         let mods = self.modifiers_of(owner)?;
         let plane = match &mods.iter().find(|m| m.id == modifier)?.kind {
-            ModifierKind::ClipPlane(plane) | ModifierKind::Slice(plane) => plane,
+            ModifierKind::ClipPlane(plane) | ModifierKind::Slice(plane) | ModifierKind::Mirror(plane) => plane,
             ModifierKind::Streaklines(s) => &s.region,
             ModifierKind::Outliers(o) if o.outside => &o.region,
             _ => return None,
@@ -325,7 +330,7 @@ impl Session {
     /// Move a clip plane by a world-space offset.
     pub fn move_clip_plane(&mut self, owner: impl Into<ModOwner>, modifier: u64, delta: Vec3) {
         let m = self.modifiers_of_mut(owner.into()).and_then(|ms| ms.iter_mut().find(|m| m.id == modifier));
-        if let Some(Modifier { kind: ModifierKind::ClipPlane(p) | ModifierKind::Slice(p), .. }) = m {
+        if let Some(Modifier { kind: ModifierKind::ClipPlane(p) | ModifierKind::Slice(p) | ModifierKind::Mirror(p), .. }) = m {
             p.origin += delta;
             if let ClipShape::Box { center, .. } = &mut p.shape {
                 *center += delta;

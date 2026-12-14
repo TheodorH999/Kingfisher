@@ -149,6 +149,8 @@ pub enum ModifierKind {
     Transform(Transform),
     /// The line where a plane cuts the surface (only `origin`, `normal` and `show_widget` count).
     Slice(ClipPlane),
+    /// A mirror image of the data in a plane (only `origin`, `normal` and `show_widget` count).
+    Mirror(ClipPlane),
     Threshold(Threshold),
     Glyphs(Glyphs),
     /// A new attribute computed from the others by an expression.
@@ -177,6 +179,7 @@ impl ModifierKind {
             ModifierKind::ClipPlane(_) => NewModifier::ClipPlane,
             ModifierKind::Transform(_) => NewModifier::Transform,
             ModifierKind::Slice(_) => NewModifier::Slice,
+            ModifierKind::Mirror(_) => NewModifier::Mirror,
             ModifierKind::Threshold(_) => NewModifier::Threshold,
             ModifierKind::Glyphs(_) => NewModifier::Glyphs,
             ModifierKind::Calculator(_) => NewModifier::Calculator,
@@ -196,6 +199,7 @@ impl ModifierKind {
             ModifierKind::ClipPlane(_) => "Clip",
             ModifierKind::Transform(_) => "Transform",
             ModifierKind::Slice(_) => "Slice",
+            ModifierKind::Mirror(_) => "Mirror",
             ModifierKind::Threshold(_) => "Threshold",
             ModifierKind::Glyphs(_) => "Glyphs",
             ModifierKind::Calculator(_) => "Calculator",
@@ -216,6 +220,7 @@ pub enum NewModifier {
     Axes,
     Transform,
     Slice,
+    Mirror,
     ClipPlane,
     Threshold,
     Glyphs,
@@ -255,7 +260,13 @@ pub fn dataset_fits(d: &Dataset, which: NewModifier) -> bool {
         NewModifier::Glyphs => !d.is_points() || !kf_core::vector_groups(&d.attr_names).is_empty(),
         // Moves points by a vector among their attributes.
         NewModifier::Displace => !kf_core::vector_groups(&d.attr_names).is_empty(),
-        NewModifier::Axes | NewModifier::ClipPlane | NewModifier::Transform | NewModifier::Threshold | NewModifier::Calculator | NewModifier::Size => true,
+        NewModifier::Axes
+        | NewModifier::ClipPlane
+        | NewModifier::Mirror
+        | NewModifier::Transform
+        | NewModifier::Threshold
+        | NewModifier::Calculator
+        | NewModifier::Size => true,
     }
 }
 
@@ -276,6 +287,7 @@ pub fn applies(d: &Dataset, kind: &ModifierKind) -> bool {
         | ModifierKind::ClipPlane(_)
         | ModifierKind::Transform(_)
         | ModifierKind::Slice(_)
+        | ModifierKind::Mirror(_)
         | ModifierKind::Outliers(_)
         | ModifierKind::FaceOrientation
         | ModifierKind::Displace(_)

@@ -498,6 +498,12 @@ pub struct SceneObject {
     gpu: Gpu,
     uniform: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
+    /// What the object is drawn through a second time: a reflection in the world (a mirror image), after `model`.
+    /// It is a copy of what is drawn, so it shows whatever the object shows, but it cannot be picked, and an
+    /// object shown as a volume has none.
+    pub mirror: Option<glam::Mat4>,
+    mirror_uniform: wgpu::Buffer,
+    mirror_bind_group: wgpu::BindGroup,
 }
 
 impl SceneObject {
@@ -1745,6 +1751,17 @@ impl Renderer {
             layout: &self.object_layout,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }],
         });
+        let mirror_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("object uniform of the mirror image"),
+            size: std::mem::size_of::<ObjectUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mirror_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("object bg of the mirror image"),
+            layout: &self.object_layout,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: mirror_uniform.as_entire_binding() }],
+        });
         let style = ObjectStyle {
             visible: true,
             color: DEFAULT_PART_COLOR,
@@ -1805,6 +1822,9 @@ impl Renderer {
             gpu,
             uniform,
             bind_group,
+            mirror: None,
+            mirror_uniform,
+            mirror_bind_group,
         });
         id
     }
@@ -2014,8 +2034,30 @@ impl Renderer {
     pub fn scene_bounds(&self) -> Bounds {
         self.objects.iter().filter(|o| o.is_visible()).fold(Bounds::EMPTY, |b, o| {
             let ob = o.display_bounds();
-            Bounds { min: b.min.min(ob.min), max: b.max.max(ob.max) }
+            let b = Bounds { min: b.min.min(ob.min), max: b.max.max(ob.max) };
+            match o.mirror {
+                Some(r) if !ob.is_empty() => {
+                    let corners = (0..8).map(|i| {
+                        Vec3::new(
+                            if i & 1 == 0 { ob.min.x } else { ob.max.x },
+                            if i & 2 == 0 { ob.min.y } else { ob.max.y },
+                            if i & 4 == 0 { ob.min.z } else { ob.max.z },
+                        )
+                    });
+                    let image = Bounds::from_points(&corners.map(|c| r.transform_point3(c)).collect::<Vec<_>>());
+                    Bounds { min: b.min.min(image.min), max: b.max.max(image.max) }
+                }
+                _ => b,
+            }
         })
+    }
+
+    /// The objects to draw (those `wanted` says) with what they are drawn through: once, and again if they have a mirror image.
+    fn drawn<'a>(&'a self, wanted: impl Fn(&SceneObject) -> bool + 'a) -> impl Iterator<Item = (&'a SceneObject, &'a wgpu::BindGroup)> + 'a {
+        self.objects
+            .iter()
+            .filter(move |o| wanted(o))
+            .flat_map(|o| std::iter::once((o, &o.bind_group)).chain(o.mirror.filter(|_| o.volume.is_none()).map(|_| (o, &o.mirror_bind_group))))
     }
 
     pub fn render(&self, device: &wgpu::Device, queue: &wgpu::Queue, vp: &Viewport, camera: &Camera) {
@@ -2128,6 +2170,16 @@ impl Renderer {
                 missing: o.missing_color.map_or([0.0; 4], |c| [c[0], c[1], c[2], 1.0]),
             };
             queue.write_buffer(&o.uniform, 0, bytemuck::bytes_of(&u));
+            if let Some(r) = o.mirror {
+                let mut m = u;
+                m.model = (r * o.model).to_cols_array_2d();
+                // The clipping goes with the image: the planes are reflected too (r is its own inverse).
+                m.clip_planes = std::array::from_fn(|i| (r.transpose() * glam::Vec4::from_array(u.clip_planes[i])).to_array());
+                m.vol_from_world = (o.clip_volume.map_or(glam::Mat4::IDENTITY, |v| v.from_world) * r).to_cols_array_2d();
+                // (The winding is the other way round in a mirror image.)
+                m.face_orient |= 2;
+                queue.write_buffer(&o.mirror_uniform, 0, bytemuck::bytes_of(&m));
+            }
             if let Some(v) = &o.volume {
                 let scale = o.model.transform_vector3(Vec3::X).length().max(1e-12);
                 let size = v.max - v.min;
@@ -2203,13 +2255,13 @@ impl Renderer {
         self.upload_uniforms(queue, vp.size(), camera, transparent);
 
         // Translucent surfaces need their own passes: the opaque picture stays multisampled until they are blended in.
-        let translucent = |o: &&SceneObject| {
+        let translucent = |o: &SceneObject| {
             o.draws_geometry()
                 && self.paints_geometry(o)
                 && self.opacity_of(o) < 1.0
                 && matches!(&o.gpu, Gpu::Mesh { edge_bg, .. } if self.repr_of(o).draws_surface() || edge_bg.is_none())
         };
-        let oit = self.objects.iter().any(|o| translucent(&o));
+        let oit = self.objects.iter().any(translucent);
         let mut volumes: Vec<&SceneObject> = self.objects.iter().filter(|o| self.paints_volume(o)).collect();
         let mut enc = device.create_command_encoder(&Default::default());
         {
@@ -2245,8 +2297,8 @@ impl Renderer {
                 pass.set_pipeline(&self.view_grid_pipeline);
                 pass.draw(0..3, 0..1);
             }
-            for o in self.objects.iter().filter(|o| o.is_visible()) {
-                pass.set_bind_group(1, &o.bind_group, &[]);
+            for (o, bg) in self.drawn(|o| o.is_visible()) {
+                pass.set_bind_group(1, bg, &[]);
                 if self.paints_geometry(o) {
                     match &o.gpu {
                         Gpu::Mesh { vb, ib, index_count, edge_bg, edge_count, scalar, filter, .. } => {
@@ -2316,9 +2368,9 @@ impl Renderer {
                 });
                 pass.set_bind_group(0, &self.globals_bg, &[]);
                 pass.set_pipeline(&self.oit_front_pipeline);
-                for o in self.objects.iter().filter(translucent) {
+                for (o, bg) in self.drawn(translucent) {
                     let Gpu::Mesh { vb, ib, index_count, scalar, filter, .. } = &o.gpu else { continue };
-                    pass.set_bind_group(1, &o.bind_group, &[]);
+                    pass.set_bind_group(1, bg, &[]);
                     pass.set_vertex_buffer(0, vb.slice(..));
                     pass.set_vertex_buffer(1, scalar.slice(..));
                     pass.set_vertex_buffer(2, filter.slice(..));
@@ -2355,9 +2407,9 @@ impl Renderer {
                 pass.set_bind_group(0, &self.globals_bg, &[]);
                 pass.set_pipeline(&self.oit_mesh_pipeline);
                 pass.set_bind_group(2, &front_bg, &[]);
-                for o in self.objects.iter().filter(translucent) {
+                for (o, bg) in self.drawn(translucent) {
                     let Gpu::Mesh { vb, ib, index_count, scalar, filter, .. } = &o.gpu else { continue };
-                    pass.set_bind_group(1, &o.bind_group, &[]);
+                    pass.set_bind_group(1, bg, &[]);
                     pass.set_vertex_buffer(0, vb.slice(..));
                     pass.set_vertex_buffer(1, scalar.slice(..));
                     pass.set_vertex_buffer(2, filter.slice(..));
@@ -2404,9 +2456,9 @@ impl Renderer {
                 });
                 pass.set_bind_group(0, &self.globals_bg, &[]);
                 pass.set_pipeline(&self.point_mask_pipeline);
-                for o in self.objects.iter().filter(|o| o.draws_geometry()) {
+                for (o, bg) in self.drawn(|o| o.draws_geometry()) {
                     let Gpu::Points { chunks } = &o.gpu else { continue };
-                    pass.set_bind_group(1, &o.bind_group, &[]);
+                    pass.set_bind_group(1, bg, &[]);
                     for c in chunks.iter().filter(|c| c.count > 0) {
                         pass.set_vertex_buffer(0, c.pos.slice(..));
                         pass.set_vertex_buffer(1, c.col.slice(..));
