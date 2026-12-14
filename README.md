@@ -38,7 +38,7 @@ Use release builds: debug builds are much slower with large data.
 ## Features
 
 **Viewing**
-- Color by any attribute or coordinate, with built-in or custom colormaps, log and reversed scales, a histogram and a movable color bar
+- Color by any attribute or coordinate, with built-in colormaps, ones you make (picked colors, flat steps, own colors below and above the range) or load from a file, log and reversed scales, a histogram and a movable color bar
 - Points drawn as discs, outlined discs or spheres; meshes with edges and flat or smooth shading; transparency
 - Volume rendering of volume meshes (representation "Volume"): the colored value as see-through fog, with density, an opacity ramp over the color range and a choice of grid resolution
 - Several datasets at once, arranged in groups

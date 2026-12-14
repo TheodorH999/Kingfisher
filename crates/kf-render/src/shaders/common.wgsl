@@ -35,6 +35,9 @@ struct Object {
     vol: vec4<u32>,
     // rgb: the color of a value that is no number, w: 1 if there is one
     missing: vec4<f32>,
+    // rgb: the color of values below / above the range, w: 1 if there is one
+    below: vec4<f32>,
+    above: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(0) @binding(1) var lut: texture_2d<f32>;
@@ -53,6 +56,8 @@ fn cmap(value: f32) -> vec3<f32> {
     } else {
         t = (value - o.range.x) / max(o.range.y - o.range.x, 1e-30);
     }
+    if (o.below.w > 0.5 && t < 0.0) { return o.below.rgb; }
+    if (o.above.w > 0.5 && t > 1.0) { return o.above.rgb; }
     t = clamp(t, 0.0, 1.0);
     if ((o.cmap_flags & 1u) != 0u) { t = 1.0 - t; }
     let dims = vec2<f32>(textureDimensions(lut));

@@ -227,6 +227,9 @@ pub struct ObjectStyle {
     pub log_scale: bool,
     /// Run the colormap backwards.
     pub reverse_map: bool,
+    /// The colors of values below and above the range, instead of the ends of the colormap.
+    pub below: Option<[f32; 3]>,
+    pub above: Option<[f32; 3]>,
     /// 1 = opaque; less lets what is behind show through (surfaces only).
     pub opacity: f32,
     /// Shade triangles green when they face the camera and red when seen from behind.
@@ -305,6 +308,9 @@ struct ObjectUniform {
     vol: [u32; 4],
     /// The color of a value that is no number (red, green, blue, and 1 if there is one).
     missing: [f32; 4],
+    /// The color of values below and above the range (red, green, blue, and 1 if there is one).
+    below: [f32; 4],
+    above: [f32; 4],
 }
 
 #[repr(C)]
@@ -1789,6 +1795,8 @@ impl Renderer {
             scalar_range: [0.0, 1.0],
             log_scale: false,
             reverse_map: false,
+            below: None,
+            above: None,
             opacity: 1.0,
             face_orientation: false,
             point_look: PointLook::Disc,
@@ -2177,6 +2185,8 @@ impl Renderer {
                 vol_from_world: o.clip_volume.map_or(glam::Mat4::IDENTITY, |v| v.from_world).to_cols_array_2d(),
                 vol: [o.clip_volume.map_or(0, |v| v.slot as u32 + 1), o.clip_volume.is_some_and(|v| !v.keep_inside) as u32, 0, 0],
                 missing: o.missing_color.map_or([0.0; 4], |c| [c[0], c[1], c[2], 1.0]),
+                below: o.style.below.map_or([0.0; 4], |c| [c[0], c[1], c[2], 1.0]),
+                above: o.style.above.map_or([0.0; 4], |c| [c[0], c[1], c[2], 1.0]),
             };
             queue.write_buffer(&o.uniform, 0, bytemuck::bytes_of(&u));
             if let Some(r) = o.mirror {

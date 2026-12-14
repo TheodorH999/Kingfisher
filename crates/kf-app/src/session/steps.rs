@@ -136,6 +136,7 @@ fn changed_fields<T: Serialize>(before: &T, after: &T) -> Vec<String> {
             "expr" => "expression",
             "max_count" | "count" => "number",
             "reverse_map" => "reversed colormap",
+            "below" | "above" => "colors outside the range",
             "flat_shading" => "shading",
             "point_world" | "point_world_size" => "point size",
             other => other,

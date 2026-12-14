@@ -778,3 +778,36 @@ fn the_floor_and_the_light_follow_whichever_axis_is_up() {
         assert!(diff < 1.0, "up {up}: the picture differs by {diff} per byte");
     }
 }
+
+#[test]
+fn values_outside_the_range_can_have_their_own_colors() {
+    use kf_render::ColorMode;
+    let mesh = grid_mesh();
+    let values: Vec<f32> = mesh.positions.iter().map(|p| p.x).collect();
+    let Some(mut sc) = Scene::new(Geometry::Mesh(mesh)) else { return };
+    let (id, q) = (sc.id, &sc.queue);
+    assert!(sc.renderer.set_scalar(q, id, "v", &values));
+    {
+        let o = sc.renderer.object_mut(id).unwrap();
+        o.style.color_mode = ColorMode::Scalar;
+        // The left and right quarters are outside.
+        o.style.scalar_range = [-1.0, 1.0];
+    }
+    let at = |sc: &Scene, img: &[u8], x: f32| {
+        let ndc = sc.cam.project(Vec3::new(x, 0.0, 0.0), 1.0).unwrap();
+        let (px, py) = (((ndc.x * 0.5 + 0.5) * SIZE as f32) as usize, ((1.0 - (ndc.y * 0.5 + 0.5)) * SIZE as f32) as usize);
+        let o = (py * SIZE as usize + px) * 4;
+        [img[o] as i32, img[o + 1] as i32, img[o + 2] as i32]
+    };
+    let green = |c: [i32; 3]| c[1] > c[0] + 40 && c[1] > c[2] + 40;
+    let img = sc.shot();
+    let (plain_low, plain_high) = (at(&sc, &img, -1.8), at(&sc, &img, 1.8));
+    assert!(!green(plain_low) && !green(plain_high));
+    sc.renderer.object_mut(id).unwrap().style.below = Some([0.0, 1.0, 0.0]);
+    let img = sc.shot();
+    assert!(green(at(&sc, &img, -1.8)), "below the range: {:?}", at(&sc, &img, -1.8));
+    assert_eq!(at(&sc, &img, 1.8), plain_high, "above is still the end of the map");
+    sc.renderer.object_mut(id).unwrap().style.above = Some([0.0, 1.0, 0.0]);
+    let img = sc.shot();
+    assert!(green(at(&sc, &img, 1.8)));
+}

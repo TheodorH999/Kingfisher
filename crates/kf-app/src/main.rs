@@ -1,6 +1,7 @@
 mod app;
 mod axes;
 mod capture;
+mod cmap_maker;
 mod displace;
 mod gizmo;
 mod hist;

@@ -523,6 +523,11 @@ fn colormap_settings(ui: &mut egui::Ui, d: &mut Dataset, o: &mut SceneObject, cm
                     }
                 }
                 ui.separator();
+                if ui.button("Create colormap…").on_hover_text("Make one from colors you pick, with steps and colors for values outside the range").clicked()
+                {
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::NULL, crate::cmap_maker::Asked));
+                    ui.close();
+                }
                 if ui.button("Load from file").on_hover_text("Text file with one color per line: r g b, r,g,b (0..1 or 0..255) or #rrggbb").clicked() {
                     load_cmap = true;
                 }
@@ -532,6 +537,19 @@ fn colormap_settings(ui: &mut egui::Ui, d: &mut Dataset, o: &mut SceneObject, cm
                 ui.checkbox(&mut d.symmetric, "Symmetric").on_hover_text("Automatic range centred on zero: -m .. m");
                 ui.checkbox(&mut o.style.log_scale, "Log").on_hover_text("Logarithmic mapping; needs a range above zero");
             });
+            if o.style.below.is_some() || o.style.above.is_some() {
+                ui.horizontal(|ui| {
+                    for (label, color) in [("below", &mut o.style.below), ("above", &mut o.style.above)] {
+                        if let Some(c) = color {
+                            ui.color_edit_button_rgb(c).on_hover_text(format!("The color of values {label} the range"));
+                        }
+                    }
+                    ui.label("outside the range");
+                    if ui.small_button("x").on_hover_text("Back to the ends of the colormap").clicked() {
+                        (o.style.below, o.style.above) = (None, None);
+                    }
+                });
+            }
             if o.style.log_scale && !o.style.is_log() {
                 ui.weak("log scale waits for a range above zero");
             }

@@ -195,6 +195,11 @@ pub struct SavedStyle {
     pub log_scale: bool,
     #[serde(default)]
     pub reverse_map: bool,
+    /// Colors of values below and above the range.
+    #[serde(default)]
+    pub below: Option<[f32; 3]>,
+    #[serde(default)]
+    pub above: Option<[f32; 3]>,
     #[serde(default = "opaque")]
     pub opacity: f32,
     /// `PointLook` as its number.
@@ -411,6 +416,8 @@ impl SavedStyle {
             },
             log_scale: s.log_scale,
             reverse_map: s.reverse_map,
+            below: s.below,
+            above: s.above,
             opacity: s.opacity,
         }
     }
@@ -460,6 +467,8 @@ impl SavedStyle {
         }
         s.log_scale = self.log_scale;
         s.reverse_map = self.reverse_map;
+        let ok = |c: [f32; 3]| c.iter().all(|v| v.is_finite()).then(|| c.map(|v| v.clamp(0.0, 1.0)));
+        (s.below, s.above) = (self.below.and_then(ok), self.above.and_then(ok));
         if self.opacity.is_finite() {
             s.opacity = self.opacity.clamp(0.0, 1.0);
         }
@@ -826,6 +835,8 @@ mod tests {
                             scalar_range: [0.0, 1.0],
                             log_scale: true,
                             reverse_map: true,
+                            below: None,
+                            above: None,
                             opacity: 0.4,
                             face_orientation: false,
                             point_look: Default::default(),
@@ -1031,6 +1042,8 @@ mod tests {
             scalar_range: [0.0, 1.0],
             log_scale: false,
             reverse_map: false,
+            below: None,
+            above: None,
             opacity: 1.0,
             face_orientation: false,
             point_look: Default::default(),
@@ -1078,6 +1091,8 @@ mod tests {
                 scalar_range: [0.0, 1.0],
                 log_scale: false,
                 reverse_map: false,
+                below: None,
+                above: None,
                 opacity: 1.0,
                 face_orientation: false,
                 point_look: Default::default(),
@@ -1106,6 +1121,8 @@ mod tests {
             scalar_range: [0.0, 1.0],
             log_scale: false,
             reverse_map: false,
+            below: None,
+            above: None,
             opacity: 1.0,
             face_orientation: false,
             point_look: Default::default(),

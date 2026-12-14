@@ -79,6 +79,8 @@ pub(crate) struct App {
     pub(crate) recent: Vec<PathBuf>,
     /// A colormap file the user picked, to be loaded once the GPU queue is at hand.
     pub(crate) cmap_file: Option<PathBuf>,
+    /// The window that makes a colormap.
+    pub(crate) cmap_maker: crate::cmap_maker::Maker,
     pub(crate) shot: capture::ShotSettings,
     /// A running image-sequence export.
     pub(crate) export: Option<capture::Export>,
@@ -126,6 +128,7 @@ impl eframe::App for App {
         self.add_modifier_window(&ctx);
         self.add_window(&ctx);
         self.welcome_window(&ctx);
+        self.colormap_maker_window(&ctx, &rs);
         self.load_picked_colormap(&rs);
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.label(&self.session.status);
@@ -191,6 +194,7 @@ impl App {
             session_file: None,
             recent: recent::path().map(|p| recent::load(&p)).unwrap_or_default(),
             cmap_file: None,
+            cmap_maker: Default::default(),
             shot: Default::default(),
             export: None,
             frame_ms: 0.0,
@@ -426,6 +430,38 @@ impl App {
                 }
             });
         });
+    }
+
+    /// The colormap maker: opened from the colormap menu, it saves what was made and uses it on the selected dataset.
+    fn colormap_maker_window(&mut self, ctx: &egui::Context, rs: &eframe::egui_wgpu::RenderState) {
+        let asked = ctx.data_mut(|d| d.remove_temp::<crate::cmap_maker::Asked>(egui::Id::NULL));
+        if asked.is_some() {
+            self.cmap_maker.open = true;
+        }
+        if let Some(crate::cmap_maker::Wish::Create) = self.cmap_maker.show(ctx) {
+            let m = &self.cmap_maker;
+            let Some(path) = rfd::FileDialog::new().set_title("Save the colormap").add_filter("Colormap", &["txt"]).set_file_name("colormap.txt").save_file()
+            else {
+                return;
+            };
+            let text = crate::cmap_maker::file_text(&m.stops, m.steps, kf_render::LUT_WIDTH);
+            if let Err(e) = std::fs::write(&path, text) {
+                self.session.status = format!("Could not save the colormap: {e}");
+                return;
+            }
+            let (below, above) = (m.below, m.above);
+            match self.session.load_colormap(&rs.queue, &path) {
+                Ok(cm) => {
+                    let obj = self.selected.and_then(|id| self.session.datasets.iter().find(|d| d.id == id)).and_then(|d| d.object);
+                    if let Some(o) = obj.and_then(|id| self.session.renderer.object_mut(id)) {
+                        o.style.colormap = cm;
+                        (o.style.below, o.style.above) = (below, above);
+                    }
+                    self.session.status = format!("Made colormap {}", self.session.renderer.colormap_name(cm));
+                }
+                Err(e) => self.session.status = format!("Could not use the colormap: {e}"),
+            }
+        }
     }
 
     /// A colormap file was chosen: load it and use it on the selected dataset.
