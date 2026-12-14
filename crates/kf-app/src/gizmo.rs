@@ -256,8 +256,6 @@ pub struct ViewBar<'a> {
     pub cavity: &'a mut Cavity,
     pub object_colors: &'a mut ObjectColors,
     pub highlights: &'a mut bool,
-    /// The world axis that is up (0 X, 1 Y, 2 Z).
-    pub up_axis: &'a mut usize,
     /// The orange line around the selected dataset.
     pub outline: &'a mut bool,
 }
@@ -332,19 +330,7 @@ pub fn view_bar(ui: &mut egui::Ui, area: Rect, bar: ViewBar) {
                 let button = egui::Button::new("").min_size(vec2(40.0, 24.0));
                 let config = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
                 let (resp, _) = egui::containers::menu::MenuButton::from_button(button).config(config).ui(ui, |ui| {
-                    overlays_menu(
-                        ui,
-                        bar.grid,
-                        bar.axes,
-                        bar.stats,
-                        bar.ruler,
-                        bar.background,
-                        bar.cavity,
-                        bar.object_colors,
-                        bar.highlights,
-                        bar.up_axis,
-                        bar.outline,
-                    )
+                    overlays_menu(ui, bar.grid, bar.axes, bar.stats, bar.ruler, bar.background, bar.cavity, bar.object_colors, bar.highlights, bar.outline)
                 });
                 let p = ui.painter();
                 let c = resp.rect.center() + vec2(-6.0, 0.0);
@@ -380,7 +366,6 @@ fn overlays_menu(
     cavity: &mut Cavity,
     object_colors: &mut ObjectColors,
     highlights: &mut bool,
-    up_axis: &mut usize,
     outline: &mut bool,
 ) {
     ui.set_min_width(230.0);
@@ -393,12 +378,6 @@ fn overlays_menu(
         ui.label("Axes");
         for (i, name) in AXIS_NAMES.iter().enumerate() {
             ui.toggle_value(&mut axes[i], *name).on_hover_text(format!("Show the {name} axis in the viewport"));
-        }
-    });
-    ui.horizontal(|ui| {
-        ui.label("Up axis");
-        for (i, name) in AXIS_NAMES.iter().enumerate() {
-            ui.selectable_value(up_axis, i, *name).on_hover_text(format!("{name} is up: the view turns around it, and the floor and the light follow"));
         }
     });
     ui.checkbox(outline, "Selection outline").on_hover_text("An orange line around the selected dataset");

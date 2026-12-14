@@ -81,6 +81,8 @@ pub(crate) struct App {
     pub(crate) cmap_file: Option<PathBuf>,
     /// The window that makes a colormap.
     pub(crate) cmap_maker: crate::cmap_maker::Maker,
+    /// The settings window.
+    pub(crate) settings_open: bool,
     pub(crate) shot: capture::ShotSettings,
     /// A running image-sequence export.
     pub(crate) export: Option<capture::Export>,
@@ -135,6 +137,7 @@ impl eframe::App for App {
         self.colormap_maker_window(&ctx, &rs);
         self.delete_asked_colormap(&ctx);
         self.export_asked_colormap(&ctx);
+        self.settings_window(&ctx);
         self.load_picked_colormap(&rs);
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.label(&self.session.status);
@@ -202,6 +205,7 @@ impl App {
             recent: recent::path().map(|p| recent::load(&p)).unwrap_or_default(),
             cmap_file: None,
             cmap_maker: Default::default(),
+            settings_open: false,
             shot: Default::default(),
             export: None,
             frame_ms: 0.0,
@@ -435,16 +439,9 @@ impl App {
                 if render_button(ui, self.shot_open).on_hover_text("Save pictures and videos, with text on them if you like").clicked() {
                     self.shot_open = !self.shot_open;
                 }
-                ui.menu_button("Settings", |ui| {
-                    if ui
-                        .button("Reset Kingfisher")
-                        .on_hover_text("Put every setting back to its default: the view, the look of the data, and the built-in colormaps you deleted. Your data, modifiers and own colormaps stay.")
-                        .clicked()
-                    {
-                        self.reset_settings();
-                        ui.close();
-                    }
-                });
+                if ui.selectable_label(self.settings_open, "Settings").on_hover_text("Settings of Kingfisher itself").clicked() {
+                    self.settings_open = !self.settings_open;
+                }
                 if ui.selectable_label(self.keys_open, "?").on_hover_text("Mouse and keyboard shortcuts (? or F1)").clicked() {
                     self.keys_open = !self.keys_open;
                 }
@@ -486,6 +483,29 @@ impl App {
             Ok(()) => format!("Exported colormap {name} to {}", path.display()),
             Err(e) => format!("Could not export the colormap: {e}"),
         };
+    }
+
+    /// The settings of the program itself: which axis is up, and the way back to the defaults.
+    fn settings_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.settings_open;
+        egui::Window::new("Settings").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Up axis");
+                for (i, name) in crate::gizmo::AXIS_NAMES.iter().enumerate() {
+                    ui.selectable_value(&mut self.camera.up_axis, i, *name)
+                        .on_hover_text(format!("{name} is up: the view turns around it, and the floor and the light follow"));
+                }
+            });
+            ui.separator();
+            if ui
+                .button("Reset Kingfisher")
+                .on_hover_text("Put every setting back to its default: the view, the look of the data, and the built-in colormaps you deleted. Your data, modifiers and own colormaps stay.")
+                .clicked()
+            {
+                self.reset_settings();
+            }
+        });
+        self.settings_open = open;
     }
 
     /// Every value that can be chosen in the program goes back to its default.
