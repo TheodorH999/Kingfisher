@@ -292,7 +292,15 @@ pub(in crate::session) fn sync_iso(renderer: &mut Renderer, device: &wgpu::Devic
         }
     }
     let keep = d.shell.as_ref().and_then(|s| s.mask.clone());
-    let calcs: Vec<(String, String)> = d.calcs.iter().map(|c| (c.name.clone(), c.expr.clone())).collect();
+    let mut calcs: Vec<(String, String)> = d.calcs.iter().map(|c| (c.name.clone(), c.expr.clone())).collect();
+    // What the surface is coloured by, if that is data on the cells: it is averaged to the points to be carried onto the surface.
+    let colored = match &d.color_by {
+        ColorBy::Attribute(n) if !volume.point_attrs.iter().any(|a| a.name == *n) && volume.cell_attrs.iter().any(|a| a.name == *n) => Some(n.clone()),
+        _ => None,
+    };
+    if let Some(n) = &colored {
+        calcs.push(("<iso colour>".into(), n.clone()));
+    }
     let source = (Arc::as_ptr(&volume) as usize as u64) ^ keep.as_ref().map_or(0, |k| (Arc::as_ptr(k) as usize as u64).rotate_left(21));
     while d.iso.len() > levels.len() {
         if let Some(o) = d.iso.pop().and_then(|c| c.object) {
@@ -321,7 +329,12 @@ pub(in crate::session) fn sync_iso(renderer: &mut Renderer, device: &wgpu::Devic
             values.get_or_insert_with(|| cell_values(&volume, &d.calcs, &name).map(|(v, per_cell)| if per_cell { cells_to_points(&volume, &v) } else { v }));
         let mut iso = Derived { object: None, key, attrs: vec![], scalar: None, mask: None, arrow_places: None };
         if let Some(points) = points {
-            let section = volume.iso_surface(points, level.value, keep.as_ref().map(|k| k.as_slice()));
+            let extra: Vec<Attribute> = colored
+                .as_ref()
+                .and_then(|n| volume.cell_attrs.iter().find(|a| a.name == *n))
+                .map(|a| vec![Attribute::new(a.name.clone(), cells_to_points(&volume, &a.values))])
+                .unwrap_or_default();
+            let section = volume.iso_surface_with(points, level.value, keep.as_ref().map(|k| k.as_slice()), &extra);
             if !section.indices.is_empty() {
                 let mut attrs = section.attrs;
                 add_calcs(&mut attrs, &d.calcs, &section.positions);

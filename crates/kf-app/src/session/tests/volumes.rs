@@ -263,6 +263,14 @@ fn an_iso_surface_is_cut_where_a_value_is_reached_also_of_a_calculated_one() {
     s.datasets[0].color_by = ColorBy::Attribute("blob".into());
     update(&mut s);
     assert_eq!(s.datasets[0].iso[0].scalar.as_deref(), Some("blob"));
+    // Also by data on the cells (the layer of each cell), averaged to the points for the surface.
+    s.datasets[0].color_by = ColorBy::Attribute("layer".into());
+    update(&mut s);
+    let layer = s.datasets[0].iso[0].attrs.iter().find(|a| a.name == "layer").expect("the surface carries the cell data it is colored by");
+    assert!(layer.values.len() > 100 && layer.values.iter().all(|v| (0.0..N as f32).contains(v)));
+    assert_eq!(s.datasets[0].iso[0].scalar.as_deref(), Some("layer"));
+    s.datasets[0].color_by = ColorBy::Attribute("blob".into());
+    update(&mut s);
     // Several levels make several surfaces, each as opaque as asked; fewer levels take the last away.
     if let Some(ModifierKind::Isosurface(i)) = s.modifiers_of_mut(ds.into()).unwrap().iter_mut().find(|x| x.id == m).map(|x| &mut x.kind) {
         (i.attribute, i.levels) = (Some("blob".into()), vec![IsoLevel { value: 300.0, opacity: 0.25 }, IsoLevel { value: 600.0, opacity: 1.0 }]);

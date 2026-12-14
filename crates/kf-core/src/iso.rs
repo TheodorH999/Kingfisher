@@ -10,13 +10,19 @@ impl Volume {
     /// at the points is carried onto them, and the normals point towards higher values. Tetrahedra with a point
     /// whose value is no number are left out. Empty if the values do not fit the mesh.
     pub fn iso_surface(&self, values: &[f32], level: f32, keep: Option<&[bool]>) -> Section {
+        self.iso_surface_with(values, level, keep, &[])
+    }
+
+    /// Like [`Volume::iso_surface`], and `extra` (more data at the points, such as cell data averaged to them) is carried
+    /// onto the triangles too, after the mesh's own.
+    pub fn iso_surface_with(&self, values: &[f32], level: f32, keep: Option<&[bool]>, extra: &[Attribute]) -> Section {
         let mut out = Section::default();
         if values.len() != self.positions.len() || !level.is_finite() {
             return out;
         }
         // The vertex on the edge between two points, made once however many tetrahedra share the edge.
         let mut on_edge: FxHashMap<(u32, u32), u32> = FxHashMap::default();
-        let mut carried: Vec<Vec<f32>> = vec![vec![]; self.point_attrs.len()];
+        let mut carried: Vec<Vec<f32>> = vec![vec![]; self.point_attrs.len() + extra.len()];
         let mut normals: Vec<Vec3> = vec![];
         let mut at = 0;
         for (cell, &ty) in self.types.iter().enumerate() {
@@ -56,7 +62,7 @@ impl Volume {
                         let t = if t.is_finite() { t.clamp(0.0, 1.0) } else { 0.5 };
                         out.positions.push(self.positions[p].lerp(self.positions[q], t));
                         normals.push(Vec3::ZERO);
-                        for (c, a) in carried.iter_mut().zip(&self.point_attrs) {
+                        for (c, a) in carried.iter_mut().zip(self.point_attrs.iter().chain(extra)) {
                             c.push(a.values[p] + (a.values[q] - a.values[p]) * t);
                         }
                         out.positions.len() as u32 - 1
@@ -114,7 +120,7 @@ impl Volume {
         for i in &mut out.indices {
             *i = renumbered[*i as usize];
         }
-        out.attrs = self.point_attrs.iter().zip(carried).map(|(a, v)| Attribute::new(a.name.clone(), keep_used(v))).collect();
+        out.attrs = self.point_attrs.iter().chain(extra).zip(carried).map(|(a, v)| Attribute::new(a.name.clone(), keep_used(v))).collect();
         out
     }
 }
