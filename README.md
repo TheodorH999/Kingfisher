@@ -6,7 +6,7 @@ A desktop viewer for meshes, point clouds and numbered file sequences, built for
 
 ## Download
 
-Prebuilt programs for macOS (Apple silicon), Linux (x86-64) and Windows (x86-64) are on the [Releases](https://github.com/TheodorH999/Kingfisher/releases) page, with a `SHA256SUMS.txt`. Unpack the archive and run `Kingfisher`. They are not signed, so the system asks first: on macOS, right-click the program and choose Open (or run `xattr -d com.apple.quarantine Kingfisher`); on Windows, choose "More info", then "Run anyway". Linux needs a Vulkan driver. Intel Macs build from source (below).
+Prebuilt programs for macOS (Apple silicon), Linux (x86-64) and Windows (x86-64) are on the [Releases](https://github.com/TheodorH999/Kingfisher/releases) page, with a `SHA256SUMS.txt`. Unpack the archive and run `Kingfisher`. They are not signed, so the system asks first: on macOS, try to open it once, then go to System Settings → Privacy & Security and press "Open Anyway" next to the message about Kingfisher (or run `xattr -d com.apple.quarantine Kingfisher` in the folder, which skips the message); on Windows, choose "More info", then "Run anyway". Linux needs a Vulkan driver. Intel Macs build from source (below).
 
 ## Build and run
 
