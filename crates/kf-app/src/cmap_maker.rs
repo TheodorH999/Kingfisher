@@ -5,6 +5,8 @@ use eframe::egui;
 /// The state of the window.
 pub(crate) struct Maker {
     pub(crate) open: bool,
+    /// What it is called (and its file).
+    pub(crate) name: String,
     /// The colors from low to high.
     pub(crate) stops: Vec<[f32; 3]>,
     /// Flat steps: 0 for a smooth blend, else the number of bands.
@@ -29,7 +31,14 @@ pub(crate) const MAX_STEPS: u32 = 64;
 
 impl Default for Maker {
     fn default() -> Self {
-        Self { open: false, stops: vec![[0.10, 0.15, 0.55], [0.95, 0.95, 0.85], [0.80, 0.20, 0.10]], steps: 0, below: None, above: None }
+        Self {
+            open: false,
+            name: "My colormap".into(),
+            stops: vec![[0.10, 0.15, 0.55], [0.95, 0.95, 0.85], [0.80, 0.20, 0.10]],
+            steps: 0,
+            below: None,
+            above: None,
+        }
     }
 }
 
@@ -51,6 +60,20 @@ pub(crate) fn colors(stops: &[[f32; 3]], steps: u32, count: usize) -> Vec<[u8; 3
             kf_render::sample_ramp(&stops, t)
         })
         .collect()
+}
+
+/// A file name for a colormap called `name` in `dir` that is not taken yet.
+pub(crate) fn free_file(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let stem: String = name.trim().chars().map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_') { c } else { '_' }).collect();
+    let stem = if stem.trim().is_empty() { "colormap".to_string() } else { stem.trim().chars().take(60).collect() };
+    let mut path = dir.join(format!("{stem}.txt"));
+    for n in 2.. {
+        if !path.exists() {
+            break;
+        }
+        path = dir.join(format!("{stem} {n}.txt"));
+    }
+    path
 }
 
 /// The text of the file for a map of `count` colors.
@@ -98,6 +121,10 @@ impl Maker {
                 ui.weak("above the range");
             });
             ui.separator();
+            ui.horizontal(|ui| {
+                ui.label("Name");
+                ui.text_edit_singleline(&mut self.name);
+            });
             ui.label("Colors, from low to high");
             let mut remove = None;
             let many = self.stops.len();
@@ -147,7 +174,7 @@ impl Maker {
                 });
             }
             ui.separator();
-            if ui.button("Create…").on_hover_text("Choose where to save the colormap, then use it on the selected data").clicked() {
+            if ui.button("Create…").on_hover_text("Keep the colormap with your settings and use it on the selected data").clicked() {
                 wish = Some(Wish::Create);
             }
         });
@@ -174,6 +201,19 @@ mod tests {
         assert_eq!((banded[0], banded[255]), ([0; 3], [255; 3]));
         assert_eq!(banded[0], banded[63]);
         assert_ne!(banded[63], banded[64]);
+    }
+
+    #[test]
+    fn a_name_becomes_a_free_file_in_the_folder() {
+        let dir = std::env::temp_dir().join(format!("kf-cmaps-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = free_file(&dir, " Sea/ice ");
+        assert_eq!(first.file_name().unwrap(), "Sea_ice.txt");
+        std::fs::write(&first, "x").unwrap();
+        assert_eq!(free_file(&dir, "Sea/ice").file_name().unwrap(), "Sea_ice 2.txt");
+        assert_eq!(free_file(&dir, "///").file_name().unwrap(), "___.txt");
+        assert_eq!(free_file(&dir, "  ").file_name().unwrap(), "colormap.txt");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

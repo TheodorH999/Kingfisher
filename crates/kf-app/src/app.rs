@@ -440,10 +440,16 @@ impl App {
         }
         if let Some(crate::cmap_maker::Wish::Create) = self.cmap_maker.show(ctx) {
             let m = &self.cmap_maker;
-            let Some(path) = rfd::FileDialog::new().set_title("Save the colormap").add_filter("Colormap", &["txt"]).set_file_name("colormap.txt").save_file()
-            else {
+            // Kept next to the session file, which is where a session finds it again.
+            let Some(dir) = crate::persist::session_path().and_then(|p| p.parent().map(|d| d.join("colormaps"))) else {
+                self.session.status = "Could not find a place to keep the colormap".into();
                 return;
             };
+            if let Err(e) = std::fs::create_dir_all(&dir) {
+                self.session.status = format!("Could not save the colormap: {e}");
+                return;
+            }
+            let path = crate::cmap_maker::free_file(&dir, &m.name);
             let text = crate::cmap_maker::file_text(&m.stops, m.steps, kf_render::LUT_WIDTH);
             if let Err(e) = std::fs::write(&path, text) {
                 self.session.status = format!("Could not save the colormap: {e}");
