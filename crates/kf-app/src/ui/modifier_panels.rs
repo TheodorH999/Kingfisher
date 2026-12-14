@@ -475,6 +475,17 @@ pub(crate) fn streamlines_panel(ui: &mut egui::Ui, enabled: &mut bool, s: &mut S
             ui.weak(format!("{total} seeds"));
         }
     }
+    ui.horizontal(|ui| {
+        let mut cut = s.cutoff.is_some();
+        if ui.checkbox(&mut cut, "Cutoff length").on_hover_text("No line runs longer than this from its seed, in each direction").changed() {
+            s.cutoff = cut.then(|| bounds.map_or(1.0, |b| (b.max - b.min).max_element() * 0.25).max(1e-6));
+        }
+        if let Some(c) = &mut s.cutoff {
+            let speed = bounds.map_or(0.01, |b| (b.max - b.min).max_element() * 0.005).max(1e-6);
+            ui.add(egui::DragValue::new(c).range(1e-9..=1e12).speed(speed));
+        }
+    });
+    ui.checkbox(&mut s.show_seeds, "Show seeds").on_hover_text("Mark the points the lines start from");
     ui.checkbox(&mut s.show_data, "Show data").on_hover_text("Off: only the lines are drawn, the mesh steps aside");
     ui.checkbox(&mut s.both, "Also backwards").on_hover_text("Follow the flow back to where it came from as well as forward");
 }

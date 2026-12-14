@@ -248,6 +248,8 @@ pub struct Dataset {
     pub(in crate::session) iso: Vec<Derived>,
     /// The lines of a streamlines modifier, and what they were made from.
     pub(in crate::session) streams: Option<Derived>,
+    /// The marks at the seeds of the streamlines.
+    pub(in crate::session) stream_seeds: Option<Derived>,
     /// The lines of pathlines, and what they were made from: shown frame, frames, tracked particles, points.
     pub(in crate::session) paths: Option<Derived>,
     pub(in crate::session) paths_key: Option<(usize, usize, usize, usize)>,
@@ -329,6 +331,7 @@ impl Dataset {
             slice_points: None,
             iso: vec![],
             streams: None,
+            stream_seeds: None,
             paths: None,
             paths_key: None,
             streak_run: None,
@@ -388,10 +391,18 @@ impl Dataset {
 
     /// Forget everything worked out from where the points are: it is made again from where they are now.
     pub(in crate::session) fn forget_geometry(&mut self, renderer: &mut Renderer) {
-        for c in [self.shell.take(), self.cap.take(), self.slice.take(), self.slice_cap.take(), self.slice_points.take(), self.streams.take()]
-            .into_iter()
-            .flatten()
-            .chain(self.iso.drain(..))
+        for c in [
+            self.shell.take(),
+            self.cap.take(),
+            self.slice.take(),
+            self.slice_cap.take(),
+            self.slice_points.take(),
+            self.streams.take(),
+            self.stream_seeds.take(),
+        ]
+        .into_iter()
+        .flatten()
+        .chain(self.iso.drain(..))
         {
             if let Some(o) = c.object {
                 renderer.remove(o);

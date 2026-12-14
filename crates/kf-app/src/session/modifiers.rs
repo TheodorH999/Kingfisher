@@ -636,6 +636,10 @@ pub struct Streamlines {
     pub jitter_seed: u32,
     /// Follow the flow back to where it came from as well as forward.
     pub both: bool,
+    /// No line is longer than this from its seed (in each direction), measured where the data is shown.
+    pub cutoff: Option<f32>,
+    /// Mark the seed points.
+    pub show_seeds: bool,
     /// Draw the mesh the lines run through; off shows only the lines.
     pub show_data: bool,
 }
@@ -652,6 +656,8 @@ impl Streamlines {
             seeds: 100,
             jitter_seed: 1,
             both: true,
+            cutoff: None,
+            show_seeds: false,
             show_data: false,
         }
     }
@@ -665,6 +671,7 @@ impl Streamlines {
         self.region = ClipPlane { show_widget: self.region.show_widget, shape: ClipShape::Box { center, size }, ..ClipPlane::plane(center, Vec3::X) };
         self.grid = self.grid.map(|n| n.clamp(1, MAX_STREAM_GRID));
         self.seeds = self.seeds.clamp(1, MAX_STREAM_SEEDS);
+        self.cutoff = self.cutoff.filter(|c| c.is_finite() && *c > 0.0);
         self
     }
 

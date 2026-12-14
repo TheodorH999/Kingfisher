@@ -468,6 +468,25 @@ fn streamlines_follow_a_vector_through_a_volume_mesh() {
     }
     let speed = &s.datasets[0].streams.as_ref().unwrap().attrs[0].values;
     assert!(speed.len() > 100 && speed.iter().all(|v| (0.99..1.2).contains(v)), "{} {:?}", speed.len(), &speed[..4]);
+    // A cutoff length shortens the lines, and the seeds can be marked.
+    let full = speed.len();
+    assert!(s.datasets[0].stream_seeds.is_none());
+    if let Some(ModifierKind::Streamlines(x)) = s.modifiers_of_mut(ds.into()).unwrap().iter_mut().find(|x| x.id == m).map(|x| &mut x.kind) {
+        (x.cutoff, x.show_seeds) = (Some(0.2), true);
+    }
+    for _ in 0..3 {
+        s.update(&ctx, &dev, &q, 0.0);
+    }
+    let cut = s.datasets[0].streams.as_ref().unwrap().attrs[0].values.len();
+    assert!(cut * 2 < full, "{cut} points with the cutoff, {full} without");
+    assert!(s.datasets[0].stream_seeds.as_ref().is_some_and(|c| c.object.is_some()));
+    if let Some(ModifierKind::Streamlines(x)) = s.modifiers_of_mut(ds.into()).unwrap().iter_mut().find(|x| x.id == m).map(|x| &mut x.kind) {
+        (x.cutoff, x.show_seeds) = (None, false);
+    }
+    for _ in 0..3 {
+        s.update(&ctx, &dev, &q, 0.0);
+    }
+    assert!(s.datasets[0].stream_seeds.is_none());
     // Seen: the lines are in the picture, with the mesh out of the way.
     let camera = Camera { target: Vec3::splat(0.5), distance: 3.0, ..Camera::default() };
     let with = s.renderer.render_to_rgba(&dev, &q, &camera, [128, 128], false);

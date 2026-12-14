@@ -63,7 +63,7 @@ pub(in crate::session) fn sync_streams(
     }
     let wanted = settings.and_then(|s| s.vector.clone().map(|v| (v, s)));
     let (Some((vector, s)), Some(volume)) = (wanted, d.active_volume()) else {
-        if let Some(o) = d.streams.take().and_then(|c| c.object) {
+        for o in [d.streams.take(), d.stream_seeds.take()].into_iter().flatten().filter_map(|c| c.object) {
             renderer.remove(o);
         }
         return;
@@ -81,18 +81,20 @@ pub(in crate::session) fn sync_streams(
     calcs.push((
         "<streamlines>".into(),
         format!(
-            "{vector}|{}|{:?}|{}|{}|{}|{center:?}|{size:?}|{colored}|{:?}",
+            "{vector}|{}|{:?}|{}|{}|{}|{:?}|{}|{center:?}|{size:?}|{colored}|{:?}",
             s.jittered,
             s.grid,
             s.seeds,
             s.jitter_seed,
             s.both,
+            s.cutoff,
+            s.show_seeds,
             model.to_cols_array().map(f32::to_bits)
         ),
     ));
     let key = DerivedKey { planes: vec![], crinkle: vec![], threshold: None, calcs, all: vec![], chains: vec![], source };
     if d.streams.as_ref().map(|c| &c.key) != Some(&key) {
-        if let Some(o) = d.streams.take().and_then(|c| c.object) {
+        for o in [d.streams.take(), d.stream_seeds.take()].into_iter().flatten().filter_map(|c| c.object) {
             renderer.remove(o);
         }
         let mut made = Derived { object: None, key, attrs: vec![], scalar: None, mask: None, arrow_places: None };
@@ -103,7 +105,24 @@ pub(in crate::session) fn sync_streams(
             let seeds: Vec<Vec3> = places.into_iter().take(s.seed_count()).map(|p| to_object.transform_point3(p)).filter(|p| p.is_finite()).collect();
             let step = step_of(&volume);
             let sides = if s.both { 2 } else { 1 };
-            let max_steps = (MAX_STREAM_POINTS / (seeds.len().max(1) * sides)).clamp(2, 4000);
+            let mut max_steps = (MAX_STREAM_POINTS / (seeds.len().max(1) * sides)).clamp(2, 4000);
+            // The cutoff is a length where the data is shown; the mesh is in its own space, which may be scaled.
+            let scale = model.transform_vector3(Vec3::X).length().max(1e-12);
+            if let Some(cutoff) = s.cutoff {
+                max_steps = max_steps.min(((cutoff / scale / step).ceil() as usize).max(1));
+            }
+            if s.show_seeds && !seeds.is_empty() {
+                let cloud = kf_core::PointCloud { positions: seeds.clone(), colors: None, attrs: vec![] };
+                let key = DerivedKey { planes: vec![], crinkle: vec![], threshold: None, calcs: vec![], all: vec![], chains: vec![], source: 0 };
+                d.stream_seeds = Some(Derived {
+                    object: Some(renderer.add(device, &Geometry::Points(cloud))),
+                    key,
+                    attrs: vec![],
+                    scalar: None,
+                    mask: None,
+                    arrow_places: None,
+                });
+            }
             let opts = StreamOptions { step, max_steps, forward: true, backward: s.both };
             let lines: Vec<Line> = streamlines(&volume, keep.as_ref().map(|k| k.as_slice()), &field, &seeds, opts);
             let lines: Vec<&Line> = lines.iter().filter(|l| l.positions.len() >= 2).collect();
@@ -137,6 +156,15 @@ pub(in crate::session) fn sync_streams(
             }
         }
         d.streams = Some(made);
+    }
+    if let Some(marks) = d.stream_seeds.as_mut() {
+        mirror(renderer, queue, parent, marks, &d.color_by, false, hidden);
+        if let Some(o) = marks.object.and_then(|o| renderer.object_mut(o)) {
+            o.style.color_mode = ColorMode::Solid;
+            o.style.color = [1.0, 0.85, 0.1, 1.0];
+            o.style.point_size = 7.0;
+            o.style.opacity = 1.0;
+        }
     }
     if let Some(lines) = d.streams.as_mut() {
         mirror(renderer, queue, parent, lines, &d.color_by, true, hidden);

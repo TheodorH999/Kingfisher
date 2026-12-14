@@ -338,6 +338,10 @@ pub enum SavedKind {
         jitter_seed: u32,
         #[serde(default = "yes")]
         both: bool,
+        #[serde(default)]
+        cutoff: Option<f32>,
+        #[serde(default)]
+        show_seeds: bool,
         #[serde(default = "yes")]
         show_data: bool,
     },
@@ -568,6 +572,8 @@ impl SavedModifier {
                     grid: s.grid,
                     jitter_seed: s.jitter_seed,
                     both: s.both,
+                    cutoff: s.cutoff,
+                    show_seeds: s.show_seeds,
                     show_data: s.show_data,
                 }
             }
@@ -687,23 +693,27 @@ impl SavedModifier {
             SavedKind::FaceOrientation => ModifierKind::FaceOrientation,
             SavedKind::Size => ModifierKind::Size,
             SavedKind::Quality => ModifierKind::Quality,
-            SavedKind::Streamlines { vector, center, size, show_widget, seeds, jittered, grid, jitter_seed, both, show_data } => ModifierKind::Streamlines(
-                Streamlines {
-                    vector: vector.clone(),
-                    region: ClipPlane {
-                        show_widget: *show_widget,
-                        shape: ClipShape::Box { center: Vec3::from(*center), size: Vec3::from(*size) },
-                        ..ClipPlane::plane(Vec3::ZERO, Vec3::X)
-                    },
-                    jittered: *jittered,
-                    grid: *grid,
-                    seeds: *seeds,
-                    jitter_seed: *jitter_seed,
-                    both: *both,
-                    show_data: *show_data,
-                }
-                .clamped(),
-            ),
+            SavedKind::Streamlines { vector, center, size, show_widget, seeds, jittered, grid, jitter_seed, both, cutoff, show_seeds, show_data } => {
+                ModifierKind::Streamlines(
+                    Streamlines {
+                        vector: vector.clone(),
+                        region: ClipPlane {
+                            show_widget: *show_widget,
+                            shape: ClipShape::Box { center: Vec3::from(*center), size: Vec3::from(*size) },
+                            ..ClipPlane::plane(Vec3::ZERO, Vec3::X)
+                        },
+                        jittered: *jittered,
+                        grid: *grid,
+                        seeds: *seeds,
+                        jitter_seed: *jitter_seed,
+                        both: *both,
+                        cutoff: *cutoff,
+                        show_seeds: *show_seeds,
+                        show_data: *show_data,
+                    }
+                    .clamped(),
+                )
+            }
             SavedKind::Streaklines { center, size, show_widget, count, length, color, show_particles } => ModifierKind::Streaklines(Streaklines::sanitised(
                 Vec3::from(*center),
                 Vec3::from(*size),
@@ -986,6 +996,8 @@ mod tests {
                             grid: [2, 3, 4],
                             jitter_seed: 9,
                             both: false,
+                            cutoff: Some(2.5),
+                            show_seeds: true,
                             show_data: false,
                         },
                     },
