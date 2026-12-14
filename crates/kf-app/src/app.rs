@@ -88,6 +88,10 @@ pub(crate) struct App {
     pub(crate) frame_ms: f32,
 }
 
+/// Which world axes are drawn, and where the color bar sits (0..1 over the viewport), in a fresh program.
+const DEFAULT_SHOW_AXES: [bool; 3] = [true, true, false];
+const DEFAULT_COLORBAR_AT: egui::Vec2 = egui::vec2(0.5, 1.0);
+
 /// How often the session is written to disk.
 pub(crate) const AUTOSAVE: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -166,13 +170,13 @@ impl App {
             turn: None,
             selected: None,
             selected_mod: None,
-            show_axes: [true, true, false],
+            show_axes: DEFAULT_SHOW_AXES,
             last_save: std::time::Instant::now(),
             last_saved: None,
             restore_camera: None,
             show_stats: false,
             show_outline: true,
-            colorbar_at: egui::vec2(0.5, 1.0),
+            colorbar_at: DEFAULT_COLORBAR_AT,
             colorbar_size: COLORBAR_SIZE,
             view_height: 600.0,
             bar_rect: None,
@@ -430,10 +434,12 @@ impl App {
                     self.shot_open = !self.shot_open;
                 }
                 ui.menu_button("Settings", |ui| {
-                    if ui.button("Reset Kingfisher").on_hover_text("Bring back the built-in colormaps you deleted").clicked() {
-                        self.session.hidden_colormaps.clear();
-                        self.save_settings();
-                        self.session.status = "Kingfisher is back to how it came".into();
+                    if ui
+                        .button("Reset Kingfisher")
+                        .on_hover_text("Put every setting back to its default: the view, the look of the data, and the built-in colormaps you deleted. Your data, modifiers and own colormaps stay.")
+                        .clicked()
+                    {
+                        self.reset_settings();
                         ui.close();
                     }
                 });
@@ -478,6 +484,19 @@ impl App {
             Ok(()) => format!("Exported colormap {name} to {}", path.display()),
             Err(e) => format!("Could not export the colormap: {e}"),
         };
+    }
+
+    /// Every value that can be chosen in the program goes back to its default.
+    fn reset_settings(&mut self) {
+        self.session.hidden_colormaps.clear();
+        self.save_settings();
+        self.session.reset_display();
+        let cam = Camera::default();
+        (self.camera.ortho, self.camera.auto_ortho, self.camera.fov_y, self.camera.up_axis) = (false, false, cam.fov_y, cam.up_axis);
+        (self.show_axes, self.show_stats, self.show_ruler, self.show_outline) = (DEFAULT_SHOW_AXES, false, true, true);
+        (self.colorbar_at, self.colorbar_size) = (DEFAULT_COLORBAR_AT, COLORBAR_SIZE);
+        self.shot = Default::default();
+        self.session.status = "Every setting is back to its default".into();
     }
 
     fn save_settings(&self) {

@@ -345,6 +345,23 @@ impl Session {
         self.renderer.add_custom_colormap(queue, &name, &path.to_string_lossy(), lut)
     }
 
+    /// Put every display choice back to its default: how the scene is drawn, and for every dataset its look, what it
+    /// is colored by, the range, and how numbers are written. (The data, the modifiers and the colormaps are not touched.)
+    pub fn reset_display(&mut self) {
+        self.renderer.reset_view_settings();
+        for d in &mut self.datasets {
+            d.notation = Notation::Auto;
+            d.manual_range = None;
+            d.symmetric = false;
+            let Some(o) = d.object.and_then(|o| self.renderer.object(o)) else { continue };
+            d.color_by = match (o.is_points, o.has_colors) {
+                (false, _) => ColorBy::Solid,
+                (true, true) => ColorBy::FileColors,
+                (true, false) => ColorBy::Coordinate(Axis::Z),
+            };
+        }
+    }
+
     /// Forget a colormap loaded from a file; what was colored by it goes back to Turbo.
     pub fn forget_colormap(&mut self, cm: Colormap) -> bool {
         if !self.renderer.remove_custom_colormap(cm) {

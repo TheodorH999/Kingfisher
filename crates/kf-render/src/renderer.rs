@@ -249,6 +249,44 @@ pub struct ObjectStyle {
 }
 
 impl ObjectStyle {
+    /// How an object is drawn when it is added (and after a reset): `natural_point_size` is the size of its points in the world.
+    pub fn standard(is_points: bool, has_colors: bool, natural_point_size: f32) -> Self {
+        Self {
+            visible: true,
+            color: DEFAULT_PART_COLOR,
+            point_size: 2.5,
+            color_mode: if !is_points {
+                ColorMode::Solid
+            } else if has_colors {
+                ColorMode::PerPoint
+            } else {
+                ColorMode::Coordinate
+            },
+            axis: Axis::Z,
+            flat_shading: true,
+            edge_color: [0.04, 0.05, 0.07],
+            representation: Representation::Surface,
+            feature_angle: 30.0,
+            boundary_edges: true,
+            colormap: Colormap::Turbo,
+            scalar_range: [0.0, 1.0],
+            log_scale: false,
+            reverse_map: false,
+            below: None,
+            above: None,
+            opacity: 1.0,
+            face_orientation: false,
+            point_look: PointLook::Disc,
+            // Point clouds start with a size in the world, about the distance between their points.
+            point_world: is_points,
+            point_world_size: natural_point_size,
+            volume_density: 1.0,
+            volume_from: 0.0,
+            volume_to: 1.0,
+            volume_resolution: 256,
+        }
+    }
+
     /// Whether the colormap is really logarithmic: asked for, and the range allows it.
     pub fn is_log(&self) -> bool {
         self.log_scale && self.scalar_range[0] > 0.0
@@ -491,6 +529,8 @@ pub struct SceneObject {
     pub color_seed: u64,
     pub has_colors: bool,
     pub is_points: bool,
+    /// The size of its points in the world that it started with (point clouds).
+    pub natural_point_size: f32,
     /// Whether edge-based representations (wireframe, feature edges) are available.
     pub has_edges: bool,
     /// Name of the attribute currently uploaded to the GPU scalar buffer.
@@ -1389,6 +1429,25 @@ impl Renderer {
         }
     }
 
+    /// Put everything that is chosen about how the scene is shown back to how it starts: the background, grids,
+    /// axes, shading and the look of every object.
+    pub fn reset_view_settings(&mut self) {
+        self.axes = [false; 3];
+        self.overlays = true;
+        self.view_mode = ViewMode::Normal;
+        self.grid = GridSettings::default();
+        self.cavity = Cavity::default();
+        self.object_colors = ObjectColors::Own;
+        self.highlights = true;
+        self.background = DEFAULT_BACKGROUND;
+        for o in &mut self.objects {
+            // (What an object shows or hides, and its clips, belong to the modifiers, not to this.)
+            let visible = o.style.visible;
+            o.style = ObjectStyle::standard(o.is_points, o.has_colors, o.natural_point_size);
+            o.style.visible = visible;
+        }
+    }
+
     /// Make a colormap from `lut` (`LUT_WIDTH` colours) available under `name`. Adding the same
     /// `source` again replaces its colours. Fails when all slots are taken.
     pub fn add_custom_colormap(&mut self, queue: &wgpu::Queue, name: &str, source: &str, lut: Vec<[u8; 3]>) -> Result<Colormap, String> {
@@ -1793,40 +1852,8 @@ impl Renderer {
             layout: &self.object_layout,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: mirror_uniform.as_entire_binding() }],
         });
-        let style = ObjectStyle {
-            visible: true,
-            color: DEFAULT_PART_COLOR,
-            point_size: 2.5,
-            color_mode: if !is_points {
-                ColorMode::Solid
-            } else if has_colors {
-                ColorMode::PerPoint
-            } else {
-                ColorMode::Coordinate
-            },
-            axis: Axis::Z,
-            flat_shading: true,
-            edge_color: [0.04, 0.05, 0.07],
-            representation: Representation::Surface,
-            feature_angle: 30.0,
-            boundary_edges: true,
-            colormap: Colormap::Turbo,
-            scalar_range: [0.0, 1.0],
-            log_scale: false,
-            reverse_map: false,
-            below: None,
-            above: None,
-            opacity: 1.0,
-            face_orientation: false,
-            point_look: PointLook::Disc,
-            // Point clouds start with a size in the world, about the distance between their points.
-            point_world: is_points,
-            point_world_size: if is_points { typical_point_spacing(&bounds, geometry.positions().len()) } else { 0.0 },
-            volume_density: 1.0,
-            volume_from: 0.0,
-            volume_to: 1.0,
-            volume_resolution: 256,
-        };
+        let natural_point_size = if is_points { typical_point_spacing(&bounds, geometry.positions().len()) } else { 0.0 };
+        let style = ObjectStyle::standard(is_points, has_colors, natural_point_size);
         let has_edges = matches!(&gpu, Gpu::Mesh { edge_bg: Some(_), .. });
         let id = self.next_id;
         self.next_id += 1;
@@ -1845,6 +1872,7 @@ impl Renderer {
             color_seed: id,
             has_colors,
             is_points,
+            natural_point_size,
             has_edges,
             active_scalar: None,
             threshold: None,

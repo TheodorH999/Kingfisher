@@ -490,3 +490,30 @@ fn forgetting_a_colormap_puts_what_used_it_back_on_turbo() {
     assert!(s.renderer.custom_colormaps().is_empty());
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
+
+#[test]
+fn resetting_the_display_brings_every_choice_back_to_its_default() {
+    let Some((dev, q)) = gpu() else { return };
+    let path = blob_file("reset");
+    let ctx = egui::Context::default();
+    let mut s = Session::new(&dev, &q);
+    s.open(&ctx, vec![path.clone()]);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].object.is_some());
+    let obj = s.datasets[0].object.unwrap();
+    let fresh = s.renderer.object(obj).unwrap().style.clone();
+    {
+        let st = &mut s.renderer.object_mut(obj).unwrap().style;
+        (st.colormap, st.reverse_map, st.opacity, st.log_scale, st.below) = (kf_render::Colormap::Viridis, true, 0.3, true, Some([0.0; 3]));
+    }
+    (s.renderer.highlights, s.renderer.background, s.renderer.grid.show, s.renderer.cavity.on) = (false, [[1.0; 3]; 2], false, true);
+    let d = &mut s.datasets[0];
+    (d.notation, d.manual_range, d.symmetric, d.color_by) = (Notation::Scientific, Some([1.0, 2.0]), true, ColorBy::Attribute("blob".into()));
+    s.reset_display();
+    let st = &s.renderer.object(obj).unwrap().style;
+    assert_eq!((st.colormap, st.reverse_map, st.opacity, st.log_scale, st.below), (fresh.colormap, false, 1.0, false, None));
+    assert!(s.renderer.highlights && s.renderer.grid.show && !s.renderer.cavity.on);
+    assert_eq!(s.renderer.background, kf_render::DEFAULT_BACKGROUND);
+    let d = &s.datasets[0];
+    assert_eq!((d.notation, d.manual_range, d.symmetric, d.color_by.clone()), (Notation::Auto, None, false, ColorBy::Solid));
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
