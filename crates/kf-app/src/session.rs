@@ -146,6 +146,8 @@ pub struct Session {
     pending_restore: Vec<(PathBuf, SavedDataset)>,
     /// Colormap files of a restored session, loaded on the next update (that has the GPU queue).
     pending_colormaps: Vec<String>,
+    /// Built-in colormaps the user deleted from the menu.
+    pub hidden_colormaps: Vec<String>,
     /// A restored session from before face orientation was a modifier had it switched on for everything.
     legacy_faces: bool,
 }
@@ -180,6 +182,7 @@ impl Session {
             next_modifier: 1,
             pending_restore: vec![],
             pending_colormaps: vec![],
+            hidden_colormaps: vec![],
             legacy_faces: false,
             tick: 0,
         }

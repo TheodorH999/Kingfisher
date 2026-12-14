@@ -345,6 +345,21 @@ impl Session {
         self.renderer.add_custom_colormap(queue, &name, &path.to_string_lossy(), lut)
     }
 
+    /// Forget a colormap loaded from a file; what was colored by it goes back to Turbo.
+    pub fn forget_colormap(&mut self, cm: Colormap) -> bool {
+        if !self.renderer.remove_custom_colormap(cm) {
+            return false;
+        }
+        for d in &self.datasets {
+            if let Some(o) = d.object.and_then(|o| self.renderer.object_mut(o))
+                && o.style.colormap == cm
+            {
+                o.style.colormap = Colormap::Turbo;
+            }
+        }
+        true
+    }
+
     /// What the colorbar for dataset `ds` should show, if it is colored by a colormap.
     pub fn colorbar(&self, ds: u64) -> Option<Colorbar> {
         let d = self.datasets.iter().find(|d| d.id == ds)?;

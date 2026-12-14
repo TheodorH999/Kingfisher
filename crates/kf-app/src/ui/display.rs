@@ -246,7 +246,7 @@ impl App {
     /// How the selected dataset is shown, unless a modifier's properties are. Returns the dataset to scan and
     /// whether a colormap is to be loaded from a file.
     fn display_properties(&mut self, ui: &mut egui::Ui, modifier_shown: bool) -> (Option<u64>, bool) {
-        let Session { datasets, renderer, copied_display, .. } = &mut self.session;
+        let Session { datasets, renderer, copied_display, hidden_colormaps, .. } = &mut self.session;
         let mut scan = None;
         let mut load_cmap = false;
         let (can_paste, mut copy, mut paste) = (copied_display.is_some(), None, None);
@@ -282,7 +282,7 @@ impl App {
                     mesh_style(ui, o, d.has_cells(), d.volume_note());
                 }
                 color_by_picker(ui, d, o);
-                load_cmap = colormap_settings(ui, d, o, &cmap_choices);
+                load_cmap = colormap_settings(ui, d, o, &cmap_choices, hidden_colormaps);
                 color_range(ui, d, o);
             }
             // (Below the range it settles; it holds the bounds too, so it is there however the data is colored.)
@@ -504,7 +504,7 @@ fn color_by_picker(ui: &mut egui::Ui, d: &mut Dataset, o: &SceneObject) {
 
 /// What the coloring needs: the solid color, or the colormap and how values map to it. Returns whether a
 /// colormap is to be loaded from a file.
-fn colormap_settings(ui: &mut egui::Ui, d: &mut Dataset, o: &mut SceneObject, cmap_choices: &[(Colormap, String, Vec<[u8; 3]>)]) -> bool {
+fn colormap_settings(ui: &mut egui::Ui, d: &mut Dataset, o: &mut SceneObject, cmap_choices: &[(Colormap, String, Vec<[u8; 3]>)], hidden: &[String]) -> bool {
     let mut load_cmap = false;
     match &d.color_by {
         ColorBy::Solid => {
@@ -516,21 +516,61 @@ fn colormap_settings(ui: &mut egui::Ui, d: &mut Dataset, o: &mut SceneObject, cm
         ColorBy::FileColors => {}
         ColorBy::Coordinate(_) | ColorBy::Attribute(_) => {
             let current = cmap_choices.iter().find(|c| c.0 == o.style.colormap).map_or("Custom".to_string(), |c| c.1.clone());
-            egui::ComboBox::from_label("colormap").selected_text(current).height(480.0).show_ui(ui, |ui| {
-                for (cm, name, colors) in cmap_choices {
-                    if colormap_item(ui, o.style.colormap == *cm, name, colors, o.style.reverse_map).clicked() {
-                        o.style.colormap = *cm;
+            let wish_delete = |ui: &egui::Ui, cm: Colormap| ui.ctx().data_mut(|d| d.insert_temp(egui::Id::NULL, crate::cmap_maker::Deleted(Some(cm))));
+            ui.horizontal(|ui| {
+                egui::ComboBox::from_label("colormap").selected_text(current).height(480.0).show_ui(ui, |ui| {
+                    // (A deleted built-in one stays while something still uses it.)
+                    let in_use = o.style.colormap;
+                    for (cm, name, colors) in cmap_choices.iter().filter(|c| !hidden.contains(&c.1) || c.0 == in_use) {
+                        let item = colormap_item(ui, o.style.colormap == *cm, name, colors, o.style.reverse_map);
+                        if item.clicked() {
+                            o.style.colormap = *cm;
+                        }
+                        item.context_menu(|ui| {
+                            if ui.button("Delete").on_hover_text("Take it out of the menu (Settings can bring the built-in ones back)").clicked() {
+                                wish_delete(ui, *cm);
+                                ui.close();
+                            }
+                        });
                     }
-                }
-                ui.separator();
-                if ui.button("Create colormap…").on_hover_text("Make one from colors you pick, with steps and colors for values outside the range").clicked()
-                {
-                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::NULL, crate::cmap_maker::Asked));
-                    ui.close();
-                }
-                if ui.button("Load from file").on_hover_text("Text file with one color per line: r g b, r,g,b (0..1 or 0..255) or #rrggbb").clicked() {
-                    load_cmap = true;
-                }
+                    ui.separator();
+                    if ui
+                        .button("Create colormap…")
+                        .on_hover_text("Make one from colors you pick, with steps and colors for values outside the range")
+                        .clicked()
+                    {
+                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::NULL, crate::cmap_maker::Asked));
+                        ui.close();
+                    }
+                    if ui.button("Load from file").on_hover_text("Text file with one color per line: r g b, r,g,b (0..1 or 0..255) or #rrggbb").clicked() {
+                        load_cmap = true;
+                    }
+                });
+                ui.menu_button("…", |ui| {
+                    if ui
+                        .button("Create colormap…")
+                        .on_hover_text("Make one from colors you pick, with steps and colors for values outside the range")
+                        .clicked()
+                    {
+                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::NULL, crate::cmap_maker::Asked));
+                        ui.close();
+                    }
+                    if ui.button("Load from file…").on_hover_text("Text file with one color per line: r g b, r,g,b (0..1 or 0..255) or #rrggbb").clicked() {
+                        load_cmap = true;
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui
+                        .button(format!("Delete {}", cmap_choices.iter().find(|c| c.0 == o.style.colormap).map_or("this colormap", |c| &c.1)))
+                        .on_hover_text("Take it out of the menu. Right-click a colormap in the menu to delete another. Settings brings the built-in ones back.")
+                        .clicked()
+                    {
+                        wish_delete(ui, o.style.colormap);
+                        ui.close();
+                    }
+                })
+                .response
+                .on_hover_text("Make, load or delete colormaps");
             });
             ui.horizontal(|ui| {
                 ui.checkbox(&mut o.style.reverse_map, "Reverse");

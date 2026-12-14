@@ -1397,6 +1397,8 @@ impl Renderer {
         }
         let slot = match self.custom_maps.iter().position(|m| m.source == source) {
             Some(i) => i,
+            // A slot a deleted map left.
+            None if self.custom_maps.iter().any(|m| m.source.is_empty()) => self.custom_maps.iter().position(|m| m.source.is_empty()).unwrap_or(0),
             None if self.custom_maps.len() < colormap::MAX_CUSTOM => {
                 self.custom_maps.push(CustomColormap { name: String::new(), source: String::new(), lut: vec![] });
                 self.custom_maps.len() - 1
@@ -1422,7 +1424,24 @@ impl Renderer {
 
     /// The colormaps loaded from files: (colormap, display name, source).
     pub fn custom_colormaps(&self) -> Vec<(Colormap, &str, &str)> {
-        self.custom_maps.iter().enumerate().map(|(i, m)| (Colormap::Custom(i as u8), m.name.as_str(), m.source.as_str())).collect()
+        self.custom_maps
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| !m.source.is_empty())
+            .map(|(i, m)| (Colormap::Custom(i as u8), m.name.as_str(), m.source.as_str()))
+            .collect()
+    }
+
+    /// Forget a colormap loaded from a file: its slot is free for another. Whatever uses it has to be given another.
+    pub fn remove_custom_colormap(&mut self, cm: Colormap) -> bool {
+        let Colormap::Custom(i) = cm else { return false };
+        match self.custom_maps.get_mut(i as usize) {
+            Some(m) if !m.source.is_empty() => {
+                *m = CustomColormap { name: String::new(), source: String::new(), lut: vec![] };
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Name of any colormap, loaded ones included.

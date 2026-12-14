@@ -20,6 +20,10 @@ pub(crate) struct Maker {
 #[derive(Clone, Default)]
 pub(crate) struct Asked;
 
+/// Left in the context by the colormap menu to delete a colormap.
+#[derive(Clone, Default)]
+pub(crate) struct Deleted(pub(crate) Option<kf_render::Colormap>);
+
 /// What the window asks for.
 pub(crate) enum Wish {
     /// Save the map and use it.

@@ -811,3 +811,19 @@ fn values_outside_the_range_can_have_their_own_colors() {
     let img = sc.shot();
     assert!(green(at(&sc, &img, 1.8)));
 }
+
+#[test]
+fn a_deleted_colormap_leaves_the_list_and_its_slot_is_used_again() {
+    let Some(mut sc) = Scene::new(Geometry::Mesh(grid_mesh())) else { return };
+    let lut = |c: u8| vec![[c, c, c]; kf_render::LUT_WIDTH];
+    let a = sc.renderer.add_custom_colormap(&sc.queue, "a", "/maps/a.txt", lut(10)).unwrap();
+    let b = sc.renderer.add_custom_colormap(&sc.queue, "b", "/maps/b.txt", lut(20)).unwrap();
+    assert!(sc.renderer.remove_custom_colormap(a));
+    assert!(!sc.renderer.remove_custom_colormap(a), "only once");
+    assert!(!sc.renderer.remove_custom_colormap(kf_render::Colormap::Viridis), "a built-in one is not removed here");
+    let left: Vec<_> = sc.renderer.custom_colormaps().into_iter().map(|c| c.0).collect();
+    assert_eq!(left, vec![b], "the other keeps its place");
+    let c = sc.renderer.add_custom_colormap(&sc.queue, "c", "/maps/c.txt", lut(30)).unwrap();
+    assert_eq!(c, a, "the free slot is used");
+    assert_eq!(sc.renderer.colormap_sample(b, 0.5), [20; 3]);
+}

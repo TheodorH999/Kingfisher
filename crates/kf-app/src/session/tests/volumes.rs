@@ -473,3 +473,20 @@ fn streamlines_follow_a_vector_through_a_volume_mesh() {
     assert!(s.datasets[0].streams.is_none());
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
+
+#[test]
+fn forgetting_a_colormap_puts_what_used_it_back_on_turbo() {
+    let Some((dev, q)) = gpu() else { return };
+    let path = blob_file("forget");
+    let ctx = egui::Context::default();
+    let mut s = Session::new(&dev, &q);
+    s.open(&ctx, vec![path.clone()]);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].object.is_some());
+    let cm = s.renderer.add_custom_colormap(&q, "mine", "/maps/mine.txt", vec![[1, 2, 3]; kf_render::LUT_WIDTH]).unwrap();
+    let obj = s.datasets[0].object.unwrap();
+    s.renderer.object_mut(obj).unwrap().style.colormap = cm;
+    assert!(s.forget_colormap(cm));
+    assert_eq!(s.renderer.object(obj).unwrap().style.colormap, kf_render::Colormap::Turbo);
+    assert!(s.renderer.custom_colormaps().is_empty());
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}

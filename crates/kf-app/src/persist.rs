@@ -735,6 +735,38 @@ pub fn session_path() -> Option<PathBuf> {
     Some(config_dir(std::env::consts::OS, |name| std::env::var_os(name))?.join("session.json"))
 }
 
+/// What the user has changed about the program itself (not about a session).
+#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
+pub struct Settings {
+    /// Names of the built-in colormaps the user deleted from the menu.
+    #[serde(default)]
+    pub hidden_colormaps: Vec<String>,
+}
+
+fn settings_path() -> Option<PathBuf> {
+    Some(session_path()?.parent()?.join("settings.json"))
+}
+
+/// Where the colormaps made in the program are kept.
+pub fn colormap_dir() -> Option<PathBuf> {
+    Some(session_path()?.parent()?.join("colormaps"))
+}
+
+pub fn load_settings() -> Settings {
+    settings_path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+pub fn save_settings(s: &Settings) {
+    if let Some(p) = settings_path() {
+        if let Some(dir) = p.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(s) {
+            let _ = std::fs::write(p, json);
+        }
+    }
+}
+
 /// The folder for what the program keeps between runs, on the system `os`, with `var` reading the environment.
 fn config_dir(os: &str, var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
     let dir = |name: &str| var(name).filter(|v| !v.is_empty()).map(PathBuf::from);

@@ -81,6 +81,9 @@ pub(crate) struct App {
     pub(crate) cmap_file: Option<PathBuf>,
     /// The window that makes a colormap.
     pub(crate) cmap_maker: crate::cmap_maker::Maker,
+    /// The settings window, and whether its reset also forgets the colormaps the user made or loaded.
+    pub(crate) settings_open: bool,
+    pub(crate) reset_own_colormaps: bool,
     pub(crate) shot: capture::ShotSettings,
     /// A running image-sequence export.
     pub(crate) export: Option<capture::Export>,
@@ -129,6 +132,8 @@ impl eframe::App for App {
         self.add_window(&ctx);
         self.welcome_window(&ctx);
         self.colormap_maker_window(&ctx, &rs);
+        self.delete_asked_colormap(&ctx);
+        self.settings_window(&ctx);
         self.load_picked_colormap(&rs);
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.label(&self.session.status);
@@ -154,6 +159,7 @@ impl App {
         let rs = cc.wgpu_render_state.as_ref()?;
         let viewport = Viewport::new(&rs.device, [800, 600]);
         let texture_id = rs.renderer.write().register_native_texture(&rs.device, viewport.color_view(), eframe::wgpu::FilterMode::Linear);
+        let hidden_colormaps = persist::load_settings().hidden_colormaps;
         let mut app = Self {
             viewport,
             texture_id,
@@ -195,6 +201,8 @@ impl App {
             recent: recent::path().map(|p| recent::load(&p)).unwrap_or_default(),
             cmap_file: None,
             cmap_maker: Default::default(),
+            settings_open: false,
+            reset_own_colormaps: false,
             shot: Default::default(),
             export: None,
             frame_ms: 0.0,
@@ -205,6 +213,7 @@ impl App {
         } else {
             app.welcome = true;
         }
+        app.session.hidden_colormaps = hidden_colormaps;
         Some(app)
     }
 
@@ -425,11 +434,68 @@ impl App {
                 if render_button(ui, self.shot_open).on_hover_text("Save pictures and videos, with text on them if you like").clicked() {
                     self.shot_open = !self.shot_open;
                 }
+                if ui.selectable_label(self.settings_open, "Settings").on_hover_text("Reset what was changed in Kingfisher itself").clicked() {
+                    self.settings_open = !self.settings_open;
+                }
                 if ui.selectable_label(self.keys_open, "?").on_hover_text("Mouse and keyboard shortcuts (? or F1)").clicked() {
                     self.keys_open = !self.keys_open;
                 }
             });
         });
+    }
+
+    /// Delete a colormap the menu asked to delete: one that was made or loaded is forgotten (and its file removed if the
+    /// program keeps it), a built-in one is taken out of the menu.
+    fn delete_asked_colormap(&mut self, ctx: &egui::Context) {
+        let Some(cm) = ctx.data_mut(|d| d.remove_temp::<crate::cmap_maker::Deleted>(egui::Id::NULL)).and_then(|d| d.0) else { return };
+        let name = self.session.renderer.colormap_name(cm);
+        if matches!(cm, kf_render::Colormap::Custom(_)) {
+            self.forget_own_colormap(cm);
+        } else if !self.session.hidden_colormaps.contains(&name) {
+            self.session.hidden_colormaps.push(name.clone());
+        }
+        self.save_settings();
+        self.session.status = format!("Deleted colormap {name}");
+    }
+
+    fn save_settings(&self) {
+        persist::save_settings(&persist::Settings { hidden_colormaps: self.session.hidden_colormaps.clone() });
+    }
+
+    /// Forget a made or loaded colormap, and remove its file when it is one the program keeps.
+    fn forget_own_colormap(&mut self, cm: kf_render::Colormap) {
+        let source = self.session.renderer.custom_colormaps().into_iter().find(|c| c.0 == cm).map(|c| PathBuf::from(c.2));
+        self.session.forget_colormap(cm);
+        if let (Some(path), Some(dir)) = (source, persist::colormap_dir())
+            && path.parent() == Some(dir.as_path())
+        {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    /// The settings window: bring everything about Kingfisher itself back to how it came.
+    fn settings_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.settings_open;
+        egui::Window::new("Settings").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+            ui.heading("Reset Kingfisher");
+            ui.label("Brings back the colormaps that come with Kingfisher and that you deleted.");
+            let hidden = self.session.hidden_colormaps.len();
+            ui.weak(if hidden == 0 { "None are deleted.".to_string() } else { format!("{hidden} deleted.") });
+            ui.checkbox(&mut self.reset_own_colormaps, "Also remove the colormaps I made or loaded")
+                .on_hover_text("Forgets them; the files of the ones made here are deleted, files you loaded are left where they are");
+            if ui.button("Reset").clicked() {
+                self.session.hidden_colormaps.clear();
+                if self.reset_own_colormaps {
+                    let own: Vec<_> = self.session.renderer.custom_colormaps().into_iter().map(|c| c.0).collect();
+                    for cm in own {
+                        self.forget_own_colormap(cm);
+                    }
+                }
+                self.save_settings();
+                self.session.status = "Kingfisher is back to how it came".into();
+            }
+        });
+        self.settings_open = open;
     }
 
     /// The colormap maker: opened from the colormap menu, it saves what was made and uses it on the selected dataset.
@@ -441,7 +507,7 @@ impl App {
         if let Some(crate::cmap_maker::Wish::Create) = self.cmap_maker.show(ctx) {
             let m = &self.cmap_maker;
             // Kept next to the session file, which is where a session finds it again.
-            let Some(dir) = crate::persist::session_path().and_then(|p| p.parent().map(|d| d.join("colormaps"))) else {
+            let Some(dir) = crate::persist::colormap_dir() else {
                 self.session.status = "Could not find a place to keep the colormap".into();
                 return;
             };
