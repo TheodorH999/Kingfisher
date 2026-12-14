@@ -132,6 +132,9 @@ pub struct Session {
     pub status: String,
     /// How fast the frames of sequences come in, for the statistics in the viewport.
     pub load_stats: LoadStats,
+    /// How long showing the frame and keeping everything the modifiers make in step with it takes, in milliseconds
+    /// (averaged over the last frames), for the statistics in the viewport.
+    pub sync_ms: f32,
     /// The process is using too much memory: nothing new is loaded and cached frames are dropped.
     pub memory_pressure: bool,
     /// Set when a dataset has just appeared; the app should re-fit the camera.
@@ -174,6 +177,7 @@ impl Session {
             memory_pressure: false,
             status: "Open or drop .stl / .ply / .obj / .vtk / .vtu / .vtp / .vti / .vts / .vtr / .pvtu / .pvd / .msh / .case / .foam files, an OpenFOAM case, or a folder of numbered files".into(),
             load_stats: LoadStats::default(),
+            sync_ms: 0.0,
             need_fit: false,
             tx,
             rx,
@@ -202,7 +206,10 @@ impl Session {
             self.rebuild_times();
         }
         self.advance_time(dt);
+        let started = std::time::Instant::now();
         self.show_frames(ctx, device, queue);
+        let ms = started.elapsed().as_secs_f32() * 1000.0;
+        self.sync_ms = if self.sync_ms == 0.0 { ms } else { self.sync_ms * 0.9 + ms * 0.1 };
         self.sync_mesh_clips(device, queue);
         // (After these, which settle what the modifiers do to the frame shown.)
         self.sync_plot();

@@ -20,11 +20,21 @@ fn field_of(volume: &Volume, calcs: &[Calc], vector: &str) -> Option<Vec<Vec3>> 
 }
 
 impl Session {
-    /// A line for the statistics box about the last time streamlines were made (empty when there are none).
-    pub fn stream_stats(&self) -> String {
-        let Some(t) = self.datasets.iter().filter(|d| d.streams.is_some()).find_map(|d| d.stream_timing) else { return String::new() };
-        let grid = if t.reused { "reused".to_string() } else { format!("{:.0}", t.grid) };
-        format!("\nstreamlines {:.0} ms: grid {grid}, field {:.0}, lines {:.0}, upload {:.0}", t.total, t.field, t.lines, t.upload)
+    /// Lines for the statistics box about the last time streamlines and iso-surfaces were made (empty when there are none).
+    pub fn modifier_stats(&self) -> String {
+        let mut out = String::new();
+        // (Only when something is made from the data: that is where the time goes.)
+        if self.datasets.iter().any(|d| d.streams.is_some() || !d.iso.is_empty()) {
+            out += &format!("\nframe sync {:.1} ms", self.sync_ms);
+        }
+        if let Some(t) = self.datasets.iter().filter(|d| d.streams.is_some()).find_map(|d| d.stream_timing) {
+            let grid = if t.reused { "reused".to_string() } else { format!("{:.0}", t.grid) };
+            out += &format!("\nstreamlines {:.0} ms: grid {grid}, field {:.0}, lines {:.0}, upload {:.0}", t.total, t.field, t.lines, t.upload);
+        }
+        if let Some(t) = self.datasets.iter().filter(|d| !d.iso.is_empty()).find_map(|d| d.iso_timing) {
+            out += &format!("\niso {:.0} ms: values {:.0}, {} level(s) {:.0}, upload {:.0}", t.total, t.values, t.levels, t.surfaces, t.upload);
+        }
+        out
     }
 }
 

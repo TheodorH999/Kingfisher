@@ -5,6 +5,33 @@ use crate::{Attribute, Volume};
 use glam::Vec3;
 use rustc_hash::FxHashMap;
 
+/// The lowest and the highest value at the points of each cell (no number is left out; `[inf, -inf]` for a cell without a value).
+/// Worked out on several threads: it is a pass over the whole mesh.
+fn cell_ranges(vol: &Volume, values: &[f32]) -> Vec<[f32; 2]> {
+    let n = vol.types.len();
+    let starts = vol.cell_starts();
+    let mut out = vec![[f32::INFINITY, f32::NEG_INFINITY]; n];
+    let threads = std::thread::available_parallelism().map_or(1, |t| t.get()).clamp(1, 32);
+    let per = n.div_ceil(threads).max(1);
+    std::thread::scope(|scope| {
+        for (chunk, first) in out.chunks_mut(per).zip((0..).step_by(per)) {
+            let starts = &starts;
+            scope.spawn(move || {
+                for (k, slot) in chunk.iter_mut().enumerate() {
+                    let c = first + k;
+                    for &p in vol.conn.get(starts[c]..starts[c + 1]).unwrap_or(&[]) {
+                        let v = values.get(p as usize).copied().unwrap_or(f32::NAN);
+                        if v.is_finite() {
+                            *slot = [slot[0].min(v), slot[1].max(v)];
+                        }
+                    }
+                }
+            });
+        }
+    });
+    out
+}
+
 impl Volume {
     /// The triangles where `values` (one per point) pass `level`, in the cells `keep` marks (all, if `None`). The data
     /// at the points is carried onto them, and the normals point towards higher values. Tetrahedra with a point
@@ -16,21 +43,48 @@ impl Volume {
     /// Like [`Volume::iso_surface`], and `extra` (more data at the points, such as cell data averaged to them) is carried
     /// onto the triangles too, after the mesh's own.
     pub fn iso_surface_with(&self, values: &[f32], level: f32, keep: Option<&[bool]>, extra: &[Attribute]) -> Section {
-        let mut out = Section::default();
         if values.len() != self.positions.len() || !level.is_finite() {
+            return Section::default();
+        }
+        self.iso_in(values, &cell_ranges(self, values), level, keep, extra)
+    }
+
+    /// The surfaces for several levels of the same values, one for each, in the order of `levels`. The work that does not
+    /// depend on the level is done once, and the levels are worked out side by side.
+    pub fn iso_surfaces(&self, values: &[f32], levels: &[f32], keep: Option<&[bool]>, extra: &[Attribute]) -> Vec<Section> {
+        if values.len() != self.positions.len() {
+            return levels.iter().map(|_| Section::default()).collect();
+        }
+        let ranges = cell_ranges(self, values);
+        std::thread::scope(|scope| {
+            let ranges = &ranges;
+            let jobs: Vec<_> = levels.iter().map(|&level| scope.spawn(move || self.iso_in(values, ranges, level, keep, extra))).collect();
+            jobs.into_iter().map(|j| j.join().unwrap_or_default()).collect()
+        })
+    }
+
+    /// One level, given the range of values of every cell (a cell whose range does not reach the level has no surface in it).
+    fn iso_in(&self, values: &[f32], ranges: &[[f32; 2]], level: f32, keep: Option<&[bool]>, extra: &[Attribute]) -> Section {
+        let mut out = Section::default();
+        if !level.is_finite() {
             return out;
         }
         // The vertex on the edge between two points, made once however many tetrahedra share the edge.
-        let mut on_edge: FxHashMap<(u32, u32), u32> = FxHashMap::default();
-        let mut carried: Vec<Vec<f32>> = vec![vec![]; self.point_attrs.len() + extra.len()];
-        let mut normals: Vec<Vec3> = vec![];
+        // (About a vertex and two triangles for each cell the surface passes through.)
+        let crossing = ranges.iter().filter(|r| r[1] > level && r[0] <= level).count();
+        let mut on_edge: FxHashMap<(u32, u32), u32> = FxHashMap::with_capacity_and_hasher(crossing * 2, Default::default());
+        let mut carried: Vec<Vec<f32>> = (0..self.point_attrs.len() + extra.len()).map(|_| Vec::with_capacity(crossing * 2)).collect();
+        let mut normals: Vec<Vec3> = Vec::with_capacity(crossing * 2);
+        out.positions.reserve(crossing * 2);
+        out.indices.reserve(crossing * 6);
         let mut at = 0;
         for (cell, &ty) in self.types.iter().enumerate() {
             let n = nodes_of(ty).unwrap_or(0);
             let points = self.conn.get(at..at + n);
             at += n;
             let Some(points) = points else { break };
-            if keep.is_some_and(|k| !k.get(cell).copied().unwrap_or(true)) {
+            // (A tetrahedron has a surface in it if some value is above the level and some is not.)
+            if ranges.get(cell).is_none_or(|r| !(r[1] > level && r[0] <= level)) || keep.is_some_and(|k| !k.get(cell).copied().unwrap_or(true)) {
                 continue;
             }
             for local in tets_of(ty) {
@@ -69,15 +123,27 @@ impl Volume {
                     })
                 };
                 let lone = (0..4).find(|&i| above.iter().filter(|a| **a == above[i]).count() == 1);
-                let tris: Vec<[u32; 3]> = match (count, lone) {
+                let mut tris = [[0u32; 3]; 2];
+                let triangles = match (count, lone) {
                     (1 | 3, Some(a)) => {
-                        let o: Vec<usize> = (0..4).filter(|&i| i != a).collect();
-                        vec![[vertex(a, o[0]), vertex(a, o[1]), vertex(a, o[2])]]
+                        let mut o = [0usize; 3];
+                        for (slot, i) in o.iter_mut().zip((0..4).filter(|&i| i != a)) {
+                            *slot = i;
+                        }
+                        tris[0] = [vertex(a, o[0]), vertex(a, o[1]), vertex(a, o[2])];
+                        1
                     }
                     _ => {
-                        let (up, down): (Vec<usize>, Vec<usize>) = ((0..4).filter(|&i| above[i]).collect(), (0..4).filter(|&i| !above[i]).collect());
+                        let (mut up, mut down) = ([0usize; 2], [0usize; 2]);
+                        for (slot, i) in up.iter_mut().zip((0..4).filter(|&i| above[i])) {
+                            *slot = i;
+                        }
+                        for (slot, i) in down.iter_mut().zip((0..4).filter(|&i| !above[i])) {
+                            *slot = i;
+                        }
                         let (ac, ad, bd, bc) = (vertex(up[0], down[0]), vertex(up[0], down[1]), vertex(up[1], down[1]), vertex(up[1], down[0]));
-                        vec![[ac, ad, bd], [ac, bd, bc]]
+                        tris = [[ac, ad, bd], [ac, bd, bc]];
+                        2
                     }
                 };
                 // Which way the value grows in this tetrahedron.
@@ -87,7 +153,7 @@ impl Volume {
                     continue;
                 }
                 let gradient = (e2.cross(e3) * (value[1] - value[0]) + e3.cross(e1) * (value[2] - value[0]) + e1.cross(e2) * (value[3] - value[0])) / det;
-                for [a, b, c] in tris {
+                for [a, b, c] in tris.into_iter().take(triangles) {
                     let (pa, pb, pc) = (out.positions[a as usize], out.positions[b as usize], out.positions[c as usize]);
                     let normal = (pb - pa).cross(pc - pa);
                     if normal.length_squared() == 0.0 {
@@ -202,6 +268,27 @@ mod tests {
         assert!((s.positions.len() * 2).abs_diff(triangles) * 50 < triangles, "{} vertices, {triangles} triangles", s.positions.len());
         // The normals point out, where the radius grows.
         assert!(s.normals.iter().zip(&s.positions).all(|(n, p)| n.dot(p.normalize()) > 0.9));
+    }
+
+    #[test]
+    fn several_levels_at_once_are_the_same_surfaces_as_one_at_a_time() {
+        let v = cubes(10, 0.1);
+        let mut r: Vec<f32> = v.positions.iter().map(|p| p.length()).collect();
+        r[7] = f32::NAN;
+        let extra = [Attribute::new("x", v.positions.iter().map(|p| p.x).collect())];
+        let levels = [0.4, 0.8, 1.0, 5.0];
+        let keep: Vec<bool> = (0..v.types.len()).map(|c| c % 3 != 0).collect();
+        for keep in [None, Some(&keep[..])] {
+            let together = v.iso_surfaces(&r, &levels, keep, &extra);
+            assert_eq!(together.len(), levels.len());
+            for (s, l) in together.iter().zip(levels) {
+                let alone = v.iso_surface_with(&r, l, keep, &extra);
+                assert_eq!((&s.positions, &s.indices, &s.normals), (&alone.positions, &alone.indices, &alone.normals), "level {l}");
+                assert_eq!(s.attrs.iter().map(|a| &a.values).collect::<Vec<_>>(), alone.attrs.iter().map(|a| &a.values).collect::<Vec<_>>());
+            }
+            assert!(together[3].indices.is_empty(), "a level above everything");
+            assert!(!together[0].indices.is_empty());
+        }
     }
 
     #[test]

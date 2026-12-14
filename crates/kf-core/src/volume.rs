@@ -240,6 +240,18 @@ impl Volume {
         self.cut(cuts, limits, false, keep)
     }
 
+    /// Where the points of each cell start in `conn`, and (as the last) where they end. A cell of a type that is not known has none.
+    pub(crate) fn cell_starts(&self) -> Vec<usize> {
+        let mut starts = Vec::with_capacity(self.types.len() + 1);
+        let mut at = 0;
+        for &t in &self.types {
+            starts.push(at);
+            at += nodes_of(t).unwrap_or(0);
+        }
+        starts.push(at);
+        starts
+    }
+
     fn cut(&self, planes: &[[f32; 4]], limits: &[[f32; 4]], mutual: bool, keep: Option<&[bool]>) -> Section {
         let na = self.point_attrs.len();
         let mut cols: Vec<Vec<f32>> = vec![vec![]; na + self.cell_attrs.len()];

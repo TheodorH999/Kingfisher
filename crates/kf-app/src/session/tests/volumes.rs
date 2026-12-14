@@ -277,6 +277,7 @@ fn an_iso_surface_is_cut_where_a_value_is_reached_also_of_a_calculated_one() {
     }
     update(&mut s);
     assert_eq!(s.datasets[0].iso.len(), 2);
+    assert!(s.modifier_stats().contains("iso ") && s.datasets[0].iso_timing.is_some_and(|t| t.levels == 2));
     let (o1, o2) = (s.datasets[0].iso[0].object.unwrap(), s.datasets[0].iso[1].object.unwrap());
     assert!(o1 != o2 && s.renderer.object(o1).unwrap().style.opacity == 0.25 && s.renderer.object(o2).unwrap().style.opacity == 1.0);
     if let Some(ModifierKind::Isosurface(i)) = s.modifiers_of_mut(ds.into()).unwrap().iter_mut().find(|x| x.id == m).map(|x| &mut x.kind) {
@@ -476,17 +477,17 @@ fn streamlines_of_a_sequence_with_the_same_mesh_reuse_the_grid_but_follow_the_ne
     let speed = |s: &Session| s.datasets[0].streams.as_ref().unwrap().attrs[0].values.clone();
     let t = s.datasets[0].stream_timing.expect("timed");
     assert!(!t.reused && t.total > 0.0 && speed(&s).iter().all(|v| (0.99..1.2).contains(v)));
-    assert!(s.stream_stats().starts_with("\nstreamlines "));
+    assert!(s.modifier_stats().contains("\nstreamlines ") && s.modifier_stats().contains("frame sync"));
     // The next frame brings a volume of its own, but its points and cells are the same: the grid stays, the lines are new.
     s.timeline.cur = 1;
     pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].shown == Some(1));
     for _ in 0..4 {
         s.update(&ctx, &dev, &q, 0.0);
     }
-    assert!(s.datasets[0].stream_timing.expect("timed").reused, "{}", s.stream_stats());
+    assert!(s.datasets[0].stream_timing.expect("timed").reused, "{}", s.modifier_stats());
     let faster = speed(&s);
     assert!(faster.len() > 100 && faster.iter().all(|v| (1.98..2.4).contains(v)), "{:?}", &faster[..4]);
-    assert!(s.stream_stats().contains("reused"));
+    assert!(s.modifier_stats().contains("reused"));
 }
 
 #[test]

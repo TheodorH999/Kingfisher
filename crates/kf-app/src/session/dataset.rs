@@ -55,6 +55,18 @@ pub(in crate::session) struct Cached {
     pub(in crate::session) calcs_done: usize,
 }
 
+/// How long making the iso-surfaces took, in milliseconds: the values they are cut from, the surfaces themselves
+/// (the levels side by side), and putting them together and uploading.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::session) struct IsoTiming {
+    pub(in crate::session) total: f32,
+    pub(in crate::session) values: f32,
+    pub(in crate::session) surfaces: f32,
+    pub(in crate::session) upload: f32,
+    /// How many levels were made again.
+    pub(in crate::session) levels: usize,
+}
+
 /// How long making the streamlines took, in milliseconds, and what it made.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::session) struct StreamTiming {
@@ -269,6 +281,8 @@ pub struct Dataset {
     pub(in crate::session) stream_locator: Option<Arc<kf_core::streamline::Locator>>,
     /// How long the streamlines took the last time they were made.
     pub(in crate::session) stream_timing: Option<StreamTiming>,
+    /// How long the iso-surfaces took the last time they were made.
+    pub(in crate::session) iso_timing: Option<IsoTiming>,
     /// The lines of pathlines, and what they were made from: shown frame, frames, tracked particles, points.
     pub(in crate::session) paths: Option<Derived>,
     pub(in crate::session) paths_key: Option<(usize, usize, usize, usize)>,
@@ -353,6 +367,7 @@ impl Dataset {
             stream_seeds: None,
             stream_locator: None,
             stream_timing: None,
+            iso_timing: None,
             paths: None,
             paths_key: None,
             streak_run: None,

@@ -281,6 +281,7 @@ pub(in crate::session) fn sync_iso(renderer: &mut Renderer, device: &wgpu::Devic
         for o in d.iso.drain(..).filter_map(|c| c.object) {
             renderer.remove(o);
         }
+        d.iso_timing = None;
         return;
     };
     // The surface of the data steps aside (every frame, so that removing the modifier brings it back).
@@ -307,35 +308,46 @@ pub(in crate::session) fn sync_iso(renderer: &mut Renderer, device: &wgpu::Devic
             renderer.remove(o);
         }
     }
-    // The values of the attribute are worked out once, for all the levels that need them.
-    let mut values: Option<Option<Vec<f32>>> = None;
-    for (i, level) in levels.iter().enumerate() {
-        let key = DerivedKey {
-            planes: vec![],
-            crinkle: vec![],
-            threshold: Some((name.clone(), level.value, 0.0)),
-            calcs: calcs.clone(),
-            all: vec![],
-            chains: vec![],
-            source,
+    // The levels that have to be made again: the surface of one that is as it was stays.
+    let key_of = |level: f32| DerivedKey {
+        planes: vec![],
+        crinkle: vec![],
+        threshold: Some((name.clone(), level, 0.0)),
+        calcs: calcs.clone(),
+        all: vec![],
+        chains: vec![],
+        source,
+    };
+    let todo: Vec<usize> = (0..levels.len()).filter(|&i| d.iso.get(i).map(|c| &c.key) != Some(&key_of(levels[i].value))).collect();
+    if !todo.is_empty() {
+        let started = std::time::Instant::now();
+        let ms = |t: std::time::Instant| t.elapsed().as_secs_f32() * 1000.0;
+        for &i in &todo {
+            if let Some(o) = d.iso.get_mut(i).and_then(|c| c.object.take()) {
+                renderer.remove(o);
+            }
+        }
+        // The values of the attribute, and the data that is carried onto the surfaces, are worked out once for all the levels.
+        let points = cell_values(&volume, &d.calcs, &name).map(|(v, per_cell)| if per_cell { cells_to_points(&volume, &v) } else { v });
+        let extra: Vec<Attribute> = colored
+            .as_ref()
+            .and_then(|n| volume.cell_attrs.iter().find(|a| a.name == *n))
+            .map(|a| vec![Attribute::new(a.name.clone(), cells_to_points(&volume, &a.values))])
+            .unwrap_or_default();
+        let values_ms = ms(started);
+        // The levels are worked out side by side.
+        let t = std::time::Instant::now();
+        let wanted: Vec<f32> = todo.iter().map(|&i| levels[i].value).collect();
+        let sections = match &points {
+            Some(points) => volume.iso_surfaces(points, &wanted, keep.as_ref().map(|k| k.as_slice()), &extra),
+            None => vec![],
         };
-        if d.iso.get(i).map(|c| &c.key) == Some(&key) {
-            continue;
-        }
-        if let Some(o) = d.iso.get_mut(i).and_then(|c| c.object.take()) {
-            renderer.remove(o);
-        }
-        let points =
-            values.get_or_insert_with(|| cell_values(&volume, &d.calcs, &name).map(|(v, per_cell)| if per_cell { cells_to_points(&volume, &v) } else { v }));
-        let mut iso = Derived { object: None, key, attrs: vec![], scalar: None, mask: None, arrow_places: None };
-        if let Some(points) = points {
-            let extra: Vec<Attribute> = colored
-                .as_ref()
-                .and_then(|n| volume.cell_attrs.iter().find(|a| a.name == *n))
-                .map(|a| vec![Attribute::new(a.name.clone(), cells_to_points(&volume, &a.values))])
-                .unwrap_or_default();
-            let section = volume.iso_surface_with(points, level.value, keep.as_ref().map(|k| k.as_slice()), &extra);
-            if !section.indices.is_empty() {
+        let surfaces_ms = ms(t);
+        let t = std::time::Instant::now();
+        let mut sections = sections.into_iter();
+        for &i in &todo {
+            let mut iso = Derived { object: None, key: key_of(levels[i].value), attrs: vec![], scalar: None, mask: None, arrow_places: None };
+            if let Some(section) = sections.next().filter(|s| !s.indices.is_empty()) {
                 let mut attrs = section.attrs;
                 add_calcs(&mut attrs, &d.calcs, &section.positions);
                 let mesh = kf_core::TriMesh {
@@ -349,12 +361,13 @@ pub(in crate::session) fn sync_iso(renderer: &mut Renderer, device: &wgpu::Devic
                 iso.object = Some(renderer.add(device, &Geometry::Mesh(mesh)));
                 iso.attrs = attrs;
             }
+            if i < d.iso.len() {
+                d.iso[i] = iso;
+            } else {
+                d.iso.push(iso);
+            }
         }
-        if i < d.iso.len() {
-            d.iso[i] = iso;
-        } else {
-            d.iso.push(iso);
-        }
+        d.iso_timing = Some(IsoTiming { total: ms(started), values: values_ms, surfaces: surfaces_ms, upload: ms(t), levels: todo.len() });
     }
     for (iso, level) in d.iso.iter_mut().zip(&levels) {
         mirror(renderer, queue, parent, iso, &d.color_by, false, hidden);
