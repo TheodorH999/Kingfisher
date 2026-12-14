@@ -1,4 +1,5 @@
-//! Dev tool: writes sample STL/PLY files. Usage: gen_testdata <out_dir>
+//! Dev tool: writes sample STL/PLY/VTK files. Usage: gen_testdata <out_dir> [--parallel-only]
+//! With `--parallel-only` only the parallel VTK XML files (`<out_dir>/vtk/parallel`) are written.
 use std::{
     fs::File,
     io::{BufWriter, Write},
@@ -191,6 +192,10 @@ fn main() {
     let dir = std::env::args().nth(1).expect("out dir");
     let d = Path::new(&dir);
     std::fs::create_dir_all(d).unwrap();
+    if std::env::args().nth(2).as_deref() == Some("--parallel-only") {
+        write_parallel(&d.join("vtk").join("parallel"));
+        return;
+    }
     let tris = torus(120, 60);
 
     // Binary STL (triangle soup).
@@ -373,6 +378,9 @@ fn sequences(d: &Path, big: bool) {
         write_vtk_cube(&vtk.join(format!("tet_{n}x{n}x{n}.vtk")), n, true);
     }
 
+    // Parallel VTK XML files: a grid in three pieces that share their border points.
+    write_parallel(&vtk.join("parallel"));
+
     // Optional: 6 frames of 10M points (stress test for cache and eviction).
     if big {
         let dir = d.join("big");
@@ -384,5 +392,87 @@ fn sequences(d: &Path, big: bool) {
             let pts: Vec<[f32; 3]> = base.iter().map(|&[x, y]| [x, y, 3.0 * (x * 0.15 - t).sin() * (y * 0.12).cos()]).collect();
             write_ply_points(&dir.join(format!("cloud_{f:04}.ply")), &pts, None, "binary_little_endian", &[]);
         }
+    }
+}
+
+/// A grid of 24 x 12 x 12 cells written as the three pieces of a parallel run (cells 0..8, 8..16 and 16..24 along x; the
+/// pieces share the points at their borders), as `.pvti`, `.pvtr` and `.pvts` files with ASCII pieces. The point data
+/// `wave` is a function of where a point lies (so shared points agree), the cell data `piece` says which piece a cell
+/// belongs to (it shows where the pieces meet).
+fn write_parallel(dir: &Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    const N: [usize; 3] = [24, 12, 12];
+    const CUTS: [usize; 4] = [0, 8, 16, 24];
+    let numbers = |v: &[f32]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" ");
+    // Where the point (i, j, k) of the whole grid lies, for each kind of grid.
+    let image = |i: usize, j: usize, k: usize| [i as f32 * 0.5, j as f32 * 0.5, k as f32 * 0.5];
+    // Spacing that grows along x and shrinks along z.
+    let rectilinear = |i: usize, j: usize, k: usize| [0.02 * (i * i) as f32 + 0.2 * i as f32, j as f32 * 0.5, 6.0 * (1.0 - (1.0 - k as f32 / 12.0).powi(2))];
+    // A quarter of a ring, turned about the z axis.
+    let structured = |i: usize, j: usize, k: usize| {
+        let (angle, radius) = (i as f32 / 24.0 * std::f32::consts::FRAC_PI_2, 4.0 + j as f32 * 0.5);
+        [radius * angle.cos(), radius * angle.sin(), k as f32 * 0.5]
+    };
+    for (kind, ext, at) in [
+        ("ImageData", "vti", &image as &dyn Fn(usize, usize, usize) -> [f32; 3]),
+        ("RectilinearGrid", "vtr", &rectilinear),
+        ("StructuredGrid", "vts", &structured),
+    ] {
+        let name = format!("wave_{}", ext);
+        let whole = format!("0 {} 0 {} 0 {}", N[0], N[1], N[2]);
+        let mut pvt = format!(
+            "<?xml version=\"1.0\"?>\n<VTKFile type=\"P{kind}\" version=\"0.1\" byte_order=\"LittleEndian\">\n  <P{kind} WholeExtent=\"{whole}\" GhostLevel=\"0\"{}>\n    <PPointData Scalars=\"wave\">\n      <PDataArray type=\"Float32\" Name=\"wave\"/>\n    </PPointData>\n    <PCellData Scalars=\"piece\">\n      <PDataArray type=\"Float32\" Name=\"piece\"/>\n    </PCellData>\n",
+            if kind == "ImageData" { " Origin=\"0 0 0\" Spacing=\"0.5 0.5 0.5\"" } else { "" }
+        );
+        for (piece, w) in CUTS.windows(2).enumerate() {
+            let (lo, hi) = (w[0], w[1]);
+            let extent = format!("{lo} {hi} 0 {} 0 {}", N[1], N[2]);
+            // x runs fastest, then y, then z.
+            let points: Vec<[f32; 3]> =
+                (0..=N[2]).flat_map(|k| (0..=N[1]).flat_map(move |j| (lo..=hi).map(move |i| (i, j, k)))).map(|(i, j, k)| at(i, j, k)).collect();
+            let wave: Vec<f32> = points.iter().map(|p| (p[0] * 0.8).sin() * (p[1] * 0.9).cos() + p[2] * 0.2).collect();
+            let cells = (hi - lo) * N[1] * N[2];
+            let marks = vec![piece as f32; cells];
+            let mut xml = format!("<?xml version=\"1.0\"?>\n<VTKFile type=\"{kind}\" version=\"0.1\" byte_order=\"LittleEndian\">\n");
+            let head = match kind {
+                "ImageData" => format!("  <ImageData WholeExtent=\"{whole}\" Origin=\"0 0 0\" Spacing=\"0.5 0.5 0.5\">\n"),
+                _ => format!("  <{kind} WholeExtent=\"{whole}\">\n"),
+            };
+            xml += &head;
+            xml += &format!("    <Piece Extent=\"{extent}\">\n");
+            xml += &format!(
+                "      <PointData Scalars=\"wave\">\n        <DataArray type=\"Float32\" Name=\"wave\" format=\"ascii\">{}</DataArray>\n      </PointData>\n",
+                numbers(&wave)
+            );
+            xml += &format!(
+                "      <CellData Scalars=\"piece\">\n        <DataArray type=\"Float32\" Name=\"piece\" format=\"ascii\">{}</DataArray>\n      </CellData>\n",
+                numbers(&marks)
+            );
+            match kind {
+                "RectilinearGrid" => {
+                    let xs: Vec<f32> = (lo..=hi).map(|i| at(i, 0, 0)[0]).collect();
+                    let ys: Vec<f32> = (0..=N[1]).map(|j| at(0, j, 0)[1]).collect();
+                    let zs: Vec<f32> = (0..=N[2]).map(|k| at(0, 0, k)[2]).collect();
+                    xml += "      <Coordinates>\n";
+                    for v in [&xs, &ys, &zs] {
+                        xml += &format!("        <DataArray type=\"Float32\" format=\"ascii\">{}</DataArray>\n", numbers(v));
+                    }
+                    xml += "      </Coordinates>\n";
+                }
+                "StructuredGrid" => {
+                    let flat: Vec<f32> = points.iter().flatten().copied().collect();
+                    xml += &format!(
+                        "      <Points>\n        <DataArray type=\"Float32\" NumberOfComponents=\"3\" format=\"ascii\">{}</DataArray>\n      </Points>\n",
+                        numbers(&flat)
+                    );
+                }
+                _ => {}
+            }
+            xml += &format!("    </Piece>\n  </{kind}>\n</VTKFile>\n");
+            std::fs::write(dir.join(format!("{name}_{piece}.{ext}")), xml).unwrap();
+            pvt += &format!("    <Piece Extent=\"{extent}\" Source=\"{name}_{piece}.{ext}\"/>\n");
+        }
+        pvt += &format!("  </P{kind}>\n</VTKFile>\n");
+        std::fs::write(dir.join(format!("{name}.p{ext}")), pvt).unwrap();
     }
 }
