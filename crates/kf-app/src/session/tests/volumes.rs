@@ -457,7 +457,10 @@ fn streamlines_follow_a_vector_through_a_volume_mesh() {
     for _ in 0..3 {
         s.update(&ctx, &dev, &q, 0.0);
     }
-    assert!(s.datasets[0].streams.as_ref().and_then(|c| c.object).is_some());
+    let lines = s.datasets[0].streams.as_ref().and_then(|c| c.object).expect("lines");
+    // They are drawn as lines, whatever the mesh looks like.
+    let o = s.renderer.object(lines).unwrap();
+    assert_eq!((o.style.representation, o.style.opacity), (Representation::Wireframe, 1.0));
     // Coloured by the speed, every point of the lines has it: at least the 1 of the flow along x, and not much more.
     s.datasets[0].color_by = ColorBy::Attribute("flow magnitude".into());
     for _ in 0..3 {
@@ -465,6 +468,23 @@ fn streamlines_follow_a_vector_through_a_volume_mesh() {
     }
     let speed = &s.datasets[0].streams.as_ref().unwrap().attrs[0].values;
     assert!(speed.len() > 100 && speed.iter().all(|v| (0.99..1.2).contains(v)), "{} {:?}", speed.len(), &speed[..4]);
+    // Seen: the lines are in the picture, with the mesh out of the way.
+    let camera = Camera { target: Vec3::splat(0.5), distance: 3.0, ..Camera::default() };
+    let with = s.renderer.render_to_rgba(&dev, &q, &camera, [128, 128], false);
+    let obj = s.datasets[0].object.unwrap();
+    s.renderer.object_mut(obj).unwrap().style.visible = false;
+    s.modifiers_of_mut(ds.into()).unwrap()[0].enabled = false;
+    for _ in 0..3 {
+        s.update(&ctx, &dev, &q, 0.0);
+    }
+    let without = s.renderer.render_to_rgba(&dev, &q, &camera, [128, 128], false);
+    let differing = with.as_chunks::<4>().0.iter().zip(without.as_chunks::<4>().0.iter()).filter(|(a, b)| a != b).count();
+    assert!(differing > 30, "{differing} pixels show the lines");
+    s.modifiers_of_mut(ds.into()).unwrap()[0].enabled = true;
+    s.renderer.object_mut(obj).unwrap().style.visible = true;
+    for _ in 0..3 {
+        s.update(&ctx, &dev, &q, 0.0);
+    }
     // The mesh steps aside by default, and comes back when asked to show.
     let obj = s.datasets[0].object.unwrap();
     assert!(s.renderer.object(obj).unwrap().masked);

@@ -130,5 +130,10 @@ pub(in crate::session) fn sync_streams(
     }
     if let Some(lines) = d.streams.as_mut() {
         mirror(renderer, queue, parent, lines, &d.color_by, true, hidden);
+        // Lines, whatever the mesh is drawn as (a surface look would draw nothing of them).
+        if let Some(o) = lines.object.and_then(|o| renderer.object_mut(o)) {
+            o.style.representation = kf_render::Representation::Wireframe;
+            o.style.opacity = 1.0;
+        }
     }
 }
