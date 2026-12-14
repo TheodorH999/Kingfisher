@@ -573,7 +573,7 @@ pub(crate) fn isosurface_panel(ui: &mut egui::Ui, enabled: &mut bool, x: &mut Is
                 ui.add(egui::DragValue::new(&mut l.value).speed(0.01));
             }
             ui.add(egui::DragValue::new(&mut l.opacity).range(0.0..=1.0).speed(0.01).fixed_decimals(2).prefix("opacity "));
-            if several && ui.small_button("✕").on_hover_text("Remove this level").clicked() {
+            if several && ui.small_button("x").on_hover_text("Remove this level").clicked() {
                 remove = Some(i);
             }
         });
