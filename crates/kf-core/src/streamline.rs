@@ -6,6 +6,7 @@
 //! cells' boxes.
 use crate::volume::{Volume, nodes_of, tets_of};
 use glam::{Mat3, Vec3};
+use std::sync::Arc;
 
 /// Where a point lies in a volume mesh: a cell, and the four points of one of its tetrahedra with the weights that
 /// make the point from them.
@@ -28,8 +29,10 @@ impl Hit {
 }
 
 /// Finds the cell a point is in: the boxes of the cells are sorted into a grid of cubes.
-pub struct Locator<'a> {
-    vol: &'a Volume,
+pub struct Locator {
+    vol: Arc<Volume>,
+    /// The cells it was made for, if not all of them.
+    kept: Option<Vec<bool>>,
     /// Where the points of each cell start in `vol.conn`.
     offsets: Vec<u32>,
     min: Vec3,
@@ -54,9 +57,9 @@ fn weights(a: Vec3, b: Vec3, c: Vec3, d: Vec3, p: Vec3) -> Option<[f32; 4]> {
     (w0 >= -SLACK && w.x >= -SLACK && w.y >= -SLACK && w.z >= -SLACK).then_some([w0, w.x, w.y, w.z])
 }
 
-impl<'a> Locator<'a> {
+impl Locator {
     /// A locator for the cells of `vol` (those `keep` marks, if given); `None` if there is nothing to find.
-    pub fn new(vol: &'a Volume, keep: Option<&[bool]>) -> Option<Self> {
+    pub fn new(vol: &Arc<Volume>, keep: Option<&[bool]>) -> Option<Self> {
         let mut offsets = Vec::with_capacity(vol.types.len() + 1);
         let mut at = 0u32;
         for &t in &vol.types {
@@ -126,7 +129,17 @@ impl<'a> Locator<'a> {
                 }
             }
         }
-        Some(Self { vol, offsets, min: lo, inv, dims, starts: counts, items })
+        Some(Self { vol: vol.clone(), kept: keep.map(<[bool]>::to_vec), offsets, min: lo, inv, dims, starts: counts, items })
+    }
+
+    /// Whether this locator would be the same one for `vol` with `keep`: its points and cells are those it was made for.
+    /// A sequence whose mesh stays put gives every frame a volume of its own, and this tells that the grid built for
+    /// the first one will do for the next.
+    pub fn fits(&self, vol: &Arc<Volume>, keep: Option<&[bool]>) -> bool {
+        if self.kept.as_deref() != keep {
+            return false;
+        }
+        Arc::ptr_eq(&self.vol, vol) || (self.vol.types == vol.types && self.vol.conn == vol.conn && self.vol.positions == vol.positions)
     }
 
     fn in_cell(&self, c: u32, p: Vec3) -> Option<Hit> {
@@ -233,9 +246,8 @@ fn follow(loc: &Locator, field: &[Vec3], start: (Vec3, Hit), sign: f32, opts: &S
 }
 
 /// The streamlines through `seeds` (those that are in the mesh). `field` is the vector at every point of the mesh.
-pub fn streamlines(vol: &Volume, keep: Option<&[bool]>, field: &[Vec3], seeds: &[Vec3], opts: StreamOptions) -> Vec<Line> {
-    let Some(loc) = Locator::new(vol, keep) else { return vec![] };
-    if field.len() != vol.positions.len() || opts.step <= 0.0 || opts.step.is_nan() || !opts.step.is_finite() {
+pub fn streamlines(loc: &Locator, field: &[Vec3], seeds: &[Vec3], opts: StreamOptions) -> Vec<Line> {
+    if field.len() != loc.vol.positions.len() || opts.step <= 0.0 || opts.step.is_nan() || !opts.step.is_finite() {
         return vec![];
     }
     let fastest = field.iter().map(|v| v.length()).filter(|s| s.is_finite()).fold(0.0f32, f32::max);
@@ -243,8 +255,8 @@ pub fn streamlines(vol: &Volume, keep: Option<&[bool]>, field: &[Vec3], seeds: &
     let one = |seed: Vec3| -> Option<Line> {
         let hit = loc.find(seed, None)?;
         let start = (seed, hit);
-        let forward = if opts.forward { follow(&loc, field, start, 1.0, &opts, min_speed) } else { vec![] };
-        let backward = if opts.backward { follow(&loc, field, start, -1.0, &opts, min_speed) } else { vec![] };
+        let forward = if opts.forward { follow(loc, field, start, 1.0, &opts, min_speed) } else { vec![] };
+        let backward = if opts.backward { follow(loc, field, start, -1.0, &opts, min_speed) } else { vec![] };
         let (mut positions, mut hits) = (vec![], vec![]);
         for (p, h) in backward.into_iter().rev().chain(std::iter::once(start)).chain(forward) {
             positions.push(p);
@@ -389,10 +401,11 @@ pub fn cells_to_points(vol: &Volume, values: &[f32]) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Attribute;
     use crate::volume::HEX;
 
     /// n x n x n hexahedra filling the box from `lo` to `hi`.
-    fn grid(n: usize, lo: Vec3, hi: Vec3) -> Volume {
+    fn grid(n: usize, lo: Vec3, hi: Vec3) -> Arc<Volume> {
         let p = n + 1;
         let mut v = Volume::default();
         for k in 0..p {
@@ -420,11 +433,30 @@ mod tests {
                 }
             }
         }
-        v
+        Arc::new(v)
     }
 
     fn options(step: f32) -> StreamOptions {
         StreamOptions { step, max_steps: 5000, forward: true, backward: true }
+    }
+
+    #[test]
+    fn a_locator_fits_a_volume_with_the_same_points_and_cells_and_no_other() {
+        let v = grid(3, Vec3::ZERO, Vec3::ONE);
+        let loc = Locator::new(&v, None).unwrap();
+        // Another copy of the same mesh (the next frame of a sequence whose mesh stays put), with other data.
+        let mut copy = (*v).clone();
+        copy.point_attrs.push(Attribute::new("x".to_string(), vec![0.0; copy.positions.len()]));
+        assert!(loc.fits(&v, None) && loc.fits(&Arc::new(copy.clone()), None));
+        // Moved points, other cells, or other cells kept: not the same.
+        copy.positions[5] += Vec3::splat(0.01);
+        assert!(!loc.fits(&Arc::new(copy), None));
+        let bigger = grid(4, Vec3::ZERO, Vec3::ONE);
+        assert!(!loc.fits(&bigger, None));
+        let mut keep = vec![true; v.types.len()];
+        keep[0] = false;
+        assert!(!loc.fits(&v, Some(&keep)));
+        assert!(Locator::new(&v, Some(&keep)).unwrap().fits(&v, Some(&keep)));
     }
 
     #[test]
@@ -444,7 +476,7 @@ mod tests {
     fn a_uniform_flow_gives_straight_lines_that_end_at_the_walls() {
         let v = grid(6, Vec3::ZERO, Vec3::ONE);
         let field = vec![Vec3::new(2.0, 0.0, 0.0); v.positions.len()];
-        let lines = streamlines(&v, None, &field, &[Vec3::new(0.4, 0.3, 0.7), Vec3::new(5.0, 5.0, 5.0)], options(0.05));
+        let lines = streamlines(&Locator::new(&v, None).unwrap(), &field, &[Vec3::new(0.4, 0.3, 0.7), Vec3::new(5.0, 5.0, 5.0)], options(0.05));
         // The seed outside has no line.
         assert_eq!(lines.len(), 1);
         let l = &lines[0];
@@ -460,7 +492,7 @@ mod tests {
         let v = grid(24, Vec3::new(-1.0, -1.0, -0.2), Vec3::new(1.0, 1.0, 0.2));
         let field: Vec<Vec3> = v.positions.iter().map(|p| Vec3::new(-p.y, p.x, 0.0)).collect();
         let opts = StreamOptions { step: 0.02, max_steps: 800, forward: true, backward: false };
-        let lines = streamlines(&v, None, &field, &[Vec3::new(0.5, 0.0, 0.0)], opts);
+        let lines = streamlines(&Locator::new(&v, None).unwrap(), &field, &[Vec3::new(0.5, 0.0, 0.0)], opts);
         let l = &lines[0];
         // 800 steps of 0.02 is 16 long, five times round a circle of 0.5 (3.14 round): it stays on its circle.
         assert_eq!(l.positions.len(), 801);
@@ -478,7 +510,12 @@ mod tests {
         let v = grid(4, Vec3::ZERO, Vec3::ONE);
         let field: Vec<Vec3> = v.positions.iter().map(|p| if p.x > 0.5 { Vec3::ZERO } else { Vec3::X }).collect();
         // (The field is interpolated, so it dies down towards the middle.)
-        let lines = streamlines(&v, None, &field, &[Vec3::new(0.1, 0.5, 0.5)], StreamOptions { step: 0.02, max_steps: 5000, forward: true, backward: false });
+        let lines = streamlines(
+            &Locator::new(&v, None).unwrap(),
+            &field,
+            &[Vec3::new(0.1, 0.5, 0.5)],
+            StreamOptions { step: 0.02, max_steps: 5000, forward: true, backward: false },
+        );
         assert!(lines.is_empty() || lines[0].positions.last().unwrap().x < 0.75);
         let seeds = lattice(Vec3::ONE, Vec3::new(2.0, 2.0, 0.0), 25);
         assert_eq!(seeds.len(), 25);

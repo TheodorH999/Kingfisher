@@ -1,6 +1,7 @@
 //! Streamlines: lines that follow a vector attribute through a volume mesh.
 use super::*;
-use kf_core::streamline::{Line, StreamOptions, box_grid, cells_to_points, jittered, streamlines};
+use kf_core::streamline::{Line, Locator, StreamOptions, box_grid, cells_to_points, jittered, streamlines};
+use std::time::Instant;
 
 /// Most points all the lines of one modifier have together.
 const MAX_STREAM_POINTS: usize = 2_000_000;
@@ -16,6 +17,15 @@ fn field_of(volume: &Volume, calcs: &[Calc], vector: &str) -> Option<Vec<Vec3>> 
     let (x, y, z) = (at_points(&names[x])?, at_points(&names[y])?, at_points(&names[z])?);
     let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
     Some((0..volume.positions.len()).map(|i| Vec3::new(finite(x[i]), finite(y[i]), finite(z[i]))).collect())
+}
+
+impl Session {
+    /// A line for the statistics box about the last time streamlines were made (empty when there are none).
+    pub fn stream_stats(&self) -> String {
+        let Some(t) = self.datasets.iter().filter(|d| d.streams.is_some()).find_map(|d| d.stream_timing) else { return String::new() };
+        let grid = if t.reused { "reused".to_string() } else { format!("{:.0}", t.grid) };
+        format!("\nstreamlines {:.0} ms: grid {grid}, field {:.0}, lines {:.0}, upload {:.0}", t.total, t.field, t.lines, t.upload)
+    }
 }
 
 /// The length of a step: about half the size of a cell.
@@ -66,6 +76,7 @@ pub(in crate::session) fn sync_streams(
         for o in [d.streams.take(), d.stream_seeds.take()].into_iter().flatten().filter_map(|c| c.object) {
             renderer.remove(o);
         }
+        (d.stream_locator, d.stream_timing) = (None, None);
         return;
     };
     let ClipShape::Box { center, size } = s.region.shape else { return };
@@ -98,7 +109,12 @@ pub(in crate::session) fn sync_streams(
             renderer.remove(o);
         }
         let mut made = Derived { object: None, key, attrs: vec![], scalar: None, mask: None, arrow_places: None };
-        if let Some(field) = field_of(&volume, &d.calcs, &vector) {
+        let started = Instant::now();
+        let mut timing = StreamTiming { total: 0.0, grid: 0.0, reused: false, field: 0.0, lines: 0.0, upload: 0.0 };
+        let ms = |t: Instant| t.elapsed().as_secs_f32() * 1000.0;
+        let field = field_of(&volume, &d.calcs, &vector);
+        timing.field = ms(started);
+        if let Some(field) = field {
             // The box is given where the data is shown; the mesh is in its own space.
             let to_object = model.inverse();
             let places = if s.jittered { jittered(center, size, s.seeds as usize, s.jitter_seed) } else { box_grid(center, size, s.grid.map(|n| n as usize)) };
@@ -124,7 +140,18 @@ pub(in crate::session) fn sync_streams(
                 });
             }
             let opts = StreamOptions { step, max_steps, forward: true, backward: s.both };
-            let lines: Vec<Line> = streamlines(&volume, keep.as_ref().map(|k| k.as_slice()), &field, &seeds, opts);
+            // The grid made for an earlier frame does for this one if the mesh has not moved.
+            let keep = keep.as_ref().map(|k| k.as_slice());
+            let t = Instant::now();
+            timing.reused = d.stream_locator.as_ref().is_some_and(|l| l.fits(&volume, keep));
+            if !timing.reused {
+                d.stream_locator = Locator::new(&volume, keep).map(Arc::new);
+            }
+            timing.grid = if timing.reused { 0.0 } else { ms(t) };
+            let t = Instant::now();
+            let lines: Vec<Line> = d.stream_locator.as_ref().map(|loc| streamlines(loc, &field, &seeds, opts)).unwrap_or_default();
+            timing.lines = ms(t);
+            let t = Instant::now();
             let lines: Vec<&Line> = lines.iter().filter(|l| l.positions.len() >= 2).collect();
             if !lines.is_empty() {
                 let positions: Vec<Vec3> = lines.iter().flat_map(|l| l.positions.iter().copied()).collect();
@@ -154,7 +181,10 @@ pub(in crate::session) fn sync_streams(
                 let mesh = kf_core::TriMesh { normals: vec![Vec3::Z; positions.len()], positions, indices: vec![0, 0, 0], attrs: vec![], edges, volume: None };
                 made.object = Some(renderer.add(device, &Geometry::Mesh(mesh)));
             }
+            timing.upload = ms(t);
         }
+        timing.total = ms(started);
+        d.stream_timing = Some(timing);
         d.streams = Some(made);
     }
     if let Some(marks) = d.stream_seeds.as_mut() {

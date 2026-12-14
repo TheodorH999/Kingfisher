@@ -202,7 +202,7 @@ impl App {
                     self.memory.rss(),
                     self.memory.guard.total,
                     self.session.memory_pressure,
-                    &self.session.load_stats.lines(self.session.loading_count()),
+                    &format!("{}{}", self.session.load_stats.lines(self.session.loading_count()), self.session.stream_stats()),
                 ),
                 self.session.memory_pressure,
             );

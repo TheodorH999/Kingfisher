@@ -55,6 +55,21 @@ pub(in crate::session) struct Cached {
     pub(in crate::session) calcs_done: usize,
 }
 
+/// How long making the streamlines took, in milliseconds, and what it made.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::session) struct StreamTiming {
+    pub(in crate::session) total: f32,
+    /// The grid for finding cells (0 when the one of an earlier frame was used again).
+    pub(in crate::session) grid: f32,
+    pub(in crate::session) reused: bool,
+    /// The vector at every point.
+    pub(in crate::session) field: f32,
+    /// Following the lines.
+    pub(in crate::session) lines: f32,
+    /// Putting them together and uploading.
+    pub(in crate::session) upload: f32,
+}
+
 /// An attribute derived from the others by an expression (see `kf_core::Expr`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Calc {
@@ -250,6 +265,10 @@ pub struct Dataset {
     pub(in crate::session) streams: Option<Derived>,
     /// The marks at the seeds of the streamlines.
     pub(in crate::session) stream_seeds: Option<Derived>,
+    /// The grid that finds the cell of a point, kept from frame to frame while the mesh stays as it is (see `Locator::fits`).
+    pub(in crate::session) stream_locator: Option<Arc<kf_core::streamline::Locator>>,
+    /// How long the streamlines took the last time they were made.
+    pub(in crate::session) stream_timing: Option<StreamTiming>,
     /// The lines of pathlines, and what they were made from: shown frame, frames, tracked particles, points.
     pub(in crate::session) paths: Option<Derived>,
     pub(in crate::session) paths_key: Option<(usize, usize, usize, usize)>,
@@ -332,6 +351,8 @@ impl Dataset {
             iso: vec![],
             streams: None,
             stream_seeds: None,
+            stream_locator: None,
+            stream_timing: None,
             paths: None,
             paths_key: None,
             streak_run: None,

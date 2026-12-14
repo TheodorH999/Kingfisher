@@ -442,6 +442,46 @@ fn flow_file(tag: &str) -> PathBuf {
 }
 
 #[test]
+fn streamlines_of_a_sequence_with_the_same_mesh_reuse_the_grid_but_follow_the_new_data() {
+    let Some((dev, q)) = gpu() else { return };
+    let first = flow_file("streams-seq");
+    let text = std::fs::read_to_string(&first).unwrap();
+    // The second frame: the same mesh, twice the speed.
+    let (head, vectors) = text.split_once("VECTORS flow float\n").unwrap();
+    let (vectors, tail) = vectors.split_once("CELL_DATA").unwrap();
+    let faster: String =
+        vectors.lines().map(|l| l.split(' ').map(|v| (v.parse::<f32>().unwrap() * 2.0).to_string()).collect::<Vec<_>>().join(" ") + "\n").collect();
+    let dir = first.parent().unwrap().to_path_buf();
+    let (a, b) = (dir.join("flow_0.vtk"), dir.join("flow_1.vtk"));
+    std::fs::write(&a, &text).unwrap();
+    std::fs::write(&b, format!("{head}VECTORS flow float\n{faster}CELL_DATA{tail}")).unwrap();
+    let ctx = egui::Context::default();
+    let mut s = Session::new(&dev, &q);
+    s.open(&ctx, vec![a, b]);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets.len() == 1 && s.datasets[0].shown == Some(0));
+    let ds = s.datasets[0].id;
+    s.add_modifier(ds, None, NewModifier::Streamlines).unwrap();
+    s.datasets[0].color_by = ColorBy::Attribute("flow magnitude".into());
+    for _ in 0..4 {
+        s.update(&ctx, &dev, &q, 0.0);
+    }
+    let speed = |s: &Session| s.datasets[0].streams.as_ref().unwrap().attrs[0].values.clone();
+    let t = s.datasets[0].stream_timing.expect("timed");
+    assert!(!t.reused && t.total > 0.0 && speed(&s).iter().all(|v| (0.99..1.2).contains(v)));
+    assert!(s.stream_stats().starts_with("\nstreamlines "));
+    // The next frame brings a volume of its own, but its points and cells are the same: the grid stays, the lines are new.
+    s.timeline.cur = 1;
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].shown == Some(1));
+    for _ in 0..4 {
+        s.update(&ctx, &dev, &q, 0.0);
+    }
+    assert!(s.datasets[0].stream_timing.expect("timed").reused, "{}", s.stream_stats());
+    let faster = speed(&s);
+    assert!(faster.len() > 100 && faster.iter().all(|v| (1.98..2.4).contains(v)), "{:?}", &faster[..4]);
+    assert!(s.stream_stats().contains("reused"));
+}
+
+#[test]
 fn streamlines_follow_a_vector_through_a_volume_mesh() {
     let Some((dev, q)) = gpu() else { return };
     let path = flow_file("streams");
