@@ -1,8 +1,8 @@
 //! The saved session: what is open and how it is set up, written as JSON so that the next run can
 //! pick up where this one left off. Files are referenced by path, never copied.
 use crate::session::{
-    Axes, Calculator, ClipPlane, ClipShape, ColorBy, Compare, Displace, Glyphs, Modifier, ModifierKind, Outliers, Pathlines, Streaklines, Threshold, Transform,
-    Uncovered,
+    Axes, Calculator, ClipPlane, ClipShape, ColorBy, Compare, Displace, Glyphs, Isosurface, Modifier, ModifierKind, Outliers, Pathlines, Streaklines,
+    Threshold, Transform, Uncovered,
 };
 use glam::Vec3;
 use kf_render::{Axis, Camera, Colormap, ObjectStyle, Representation};
@@ -259,6 +259,12 @@ pub enum SavedKind {
         normal: [f32; 3],
         show_widget: bool,
     },
+    Isosurface {
+        attribute: Option<String>,
+        level: f32,
+        #[serde(default = "yes")]
+        hide_data: bool,
+    },
     Transform {
         pivot: [f32; 3],
         translate: [f32; 3],
@@ -486,6 +492,7 @@ impl SavedModifier {
                 show_widget: t.show_widget,
             },
             ModifierKind::Slice(c) => SavedKind::Slice { origin: c.origin.to_array(), normal: c.normal.to_array(), show_widget: c.show_widget },
+            ModifierKind::Isosurface(i) => SavedKind::Isosurface { attribute: i.attribute.clone(), level: i.level, hide_data: i.hide_data },
             ModifierKind::Mirror(c) => SavedKind::Mirror { origin: c.origin.to_array(), normal: c.normal.to_array(), show_widget: c.show_widget },
             ModifierKind::Threshold(t) => SavedKind::Threshold { attribute: t.attribute.clone(), lo: t.lo, hi: t.hi, log: t.log },
             ModifierKind::Calculator(c) => SavedKind::Calculator { name: c.name.clone(), expr: c.expr.clone() },
@@ -586,6 +593,7 @@ impl SavedModifier {
                 crinkle: false,
                 shape: ClipShape::Plane,
             }),
+            SavedKind::Isosurface { attribute, level, hide_data } => ModifierKind::Isosurface(Isosurface::sanitised(attribute.clone(), *level, *hide_data)),
             SavedKind::Mirror { origin, normal, show_widget } => ModifierKind::Mirror(ClipPlane {
                 origin: Vec3::from(*origin),
                 normal: Vec3::from(*normal),

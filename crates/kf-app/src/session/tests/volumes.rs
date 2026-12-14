@@ -199,3 +199,62 @@ fn a_volume_mesh_can_be_rendered_as_a_volume() {
     assert!(s.renderer.object(obj).unwrap().style.scalar_range[1] < 1.0);
     std::fs::remove_dir_all(path.parent().unwrap()).ok();
 }
+
+#[test]
+fn an_iso_surface_is_cut_where_a_value_is_reached_also_of_a_calculated_one() {
+    let Some((dev, q)) = gpu() else { return };
+    let path = blob_file("iso");
+    let ctx = egui::Context::default();
+    let mut s = Session::new(&dev, &q);
+    s.open(&ctx, vec![path.clone()]);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].object.is_some());
+    let (ds, obj) = (s.datasets[0].id, s.datasets[0].object.unwrap());
+    let update = |s: &mut Session| {
+        for _ in 0..3 {
+            s.update(&ctx, &dev, &q, 0.0)
+        }
+    };
+    assert!(any_fits([&s.datasets[0]], NewModifier::Isosurface));
+    let m = s.add_modifier(ds, None, NewModifier::Isosurface).unwrap();
+    let ModifierKind::Isosurface(first) = s.modifiers_of(ds.into()).unwrap()[0].kind.clone() else { panic!() };
+    assert!(first.attribute.is_some() && first.hide_data);
+    let set = |s: &mut Session, name: &str, level: f32, hide: bool| {
+        if let Some(ModifierKind::Isosurface(i)) = s.modifiers_of_mut(ds.into()).unwrap().iter_mut().find(|x| x.id == m).map(|x| &mut x.kind) {
+            (i.attribute, i.level, i.hide_data) = (Some(name.into()), level, hide);
+        }
+    };
+    set(&mut s, "blob", 500.0, true);
+    update(&mut s);
+    let iso = s.datasets[0].iso.as_ref().expect("a surface");
+    let (vertices, o) = (iso.attrs[0].values.len(), iso.object.unwrap());
+    assert!(vertices > 100);
+    // It lies at the level, inside the box, and the data steps aside.
+    let blob = iso.attrs.iter().find(|a| a.name == "blob").unwrap();
+    assert!(blob.values.iter().all(|v| (v - 500.0).abs() < 1.0), "{:?}", &blob.values[..4]);
+    assert!(s.renderer.object(obj).unwrap().masked && !s.renderer.object(o).unwrap().masked);
+    let b = s.renderer.object(o).unwrap().bounds;
+    assert!(b.min.min_element() > 0.0 && b.max.max_element() < 1.0, "{b:?}");
+    // Without hiding, the data stays.
+    set(&mut s, "blob", 500.0, false);
+    update(&mut s);
+    assert!(!s.renderer.object(obj).unwrap().masked);
+    // A calculated attribute has its surfaces too: twice the blob at twice the level is the same surface.
+    let c = s.add_modifier(ds, None, NewModifier::Calculator).unwrap();
+    if let ModifierKind::Calculator(x) = &mut s.modifiers_of_mut(ds.into()).unwrap().iter_mut().find(|x| x.id == c).unwrap().kind {
+        (x.name, x.expr) = ("twice".into(), "blob * 2".into());
+    }
+    set(&mut s, "twice", 1000.0, true);
+    update(&mut s);
+    let again = s.datasets[0].iso.as_ref().unwrap();
+    assert_eq!(again.attrs.iter().find(|a| a.name == "blob").unwrap().values.len(), vertices);
+    // Colored by an attribute it carries, the surface is colored by it.
+    s.datasets[0].color_by = ColorBy::Attribute("blob".into());
+    update(&mut s);
+    assert_eq!(s.datasets[0].iso.as_ref().unwrap().scalar.as_deref(), Some("blob"));
+    // Taking the modifier away takes the surface with it, and brings the data back.
+    s.remove_modifier(ds, m);
+    update(&mut s);
+    assert!(s.datasets[0].iso.is_none() && !s.renderer.object(obj).unwrap().masked);
+    assert!(s.renderer.object(o).is_none());
+    let _ = std::fs::remove_file(path);
+}

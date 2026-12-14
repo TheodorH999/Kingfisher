@@ -497,6 +497,38 @@ pub(crate) fn outlier_results(ui: &mut egui::Ui, info: &session::OutlierInfo, na
     action
 }
 
+pub(crate) fn isosurface_panel(ui: &mut egui::Ui, enabled: &mut bool, x: &mut Isosurface, attrs: &[(String, (f32, f32))]) {
+    enabled_row(
+        ui,
+        "Iso-surface",
+        enabled,
+        "The surface inside the cells of a volume mesh where an attribute has one value (a pressure of 1, a vortex strength of 5). It carries the data of the mesh, so it can be colored by any of it. A calculated attribute works too.",
+    );
+    if attrs.is_empty() {
+        ui.label("This dataset has no attributes to cut a surface through.");
+        return;
+    }
+    let names: Vec<String> = attrs.iter().map(|a| a.0.clone()).collect();
+    let before = x.attribute.clone();
+    ui.horizontal(|ui| {
+        attribute_picker(ui, "iso attribute", &names, &mut x.attribute);
+        ui.label("attribute");
+    });
+    let range = attrs.iter().find(|(n, _)| Some(n) == x.attribute.as_ref()).map(|a| a.1);
+    // A level typed for one quantity means nothing for another: start in the middle of the values.
+    if x.attribute != before
+        && let Some((lo, hi)) = range
+    {
+        x.level = (lo + hi) * 0.5;
+    }
+    if let Some((lo, hi)) = range.filter(|(lo, hi)| lo.is_finite() && hi.is_finite() && hi > lo) {
+        ui.add(egui::Slider::new(&mut x.level, lo..=hi).text("level").clamping(egui::SliderClamping::Never).max_decimals(6));
+    } else {
+        ui.add(egui::DragValue::new(&mut x.level).prefix("level ").speed(0.01));
+    }
+    ui.checkbox(&mut x.hide_data, "Hide the data").on_hover_text("Show only the surface, not the mesh it lies in");
+}
+
 pub(crate) fn displace_panel(ui: &mut egui::Ui, enabled: &mut bool, x: &mut Displace, bounds: Option<Bounds>, attrs: &[(String, (f32, f32))]) {
     enabled_row(
         ui,
@@ -717,9 +749,10 @@ pub(crate) fn add_to_selection(session: &mut Session, target: impl Into<ModOwner
 }
 
 /// The modifiers in the order they are offered.
-pub(crate) const MODIFIERS: [NewModifier; 15] = [
+pub(crate) const MODIFIERS: [NewModifier; 16] = [
     NewModifier::ClipPlane,
     NewModifier::Mirror,
+    NewModifier::Isosurface,
     NewModifier::Transform,
     NewModifier::Displace,
     NewModifier::Slice,
@@ -747,6 +780,7 @@ pub(crate) fn modifier_text(which: NewModifier) -> (&'static str, &'static str) 
     match which {
         NewModifier::Axes => ("Axes", "A box with numbered ticks around the data, and a scale bar"),
         NewModifier::ClipPlane => ("Clip", "Cut away everything on one side of a plane, or outside a box"),
+        NewModifier::Isosurface => ("Iso-surface", "The surface inside a volume mesh where an attribute has one value"),
         NewModifier::Mirror => ("Mirror", "A mirror image of the data in a plane, for a model that is cut in half by its symmetry"),
         NewModifier::Slice => ("Slice", "Draw the line where a plane cuts the surface (the face, for a volume)"),
         NewModifier::Transform => ("Transform", "Translate, rotate and scale"),
@@ -806,6 +840,7 @@ pub(crate) fn modifier_panel(ui: &mut egui::Ui, m: &mut Modifier, env: PanelEnv)
         ModifierKind::Displace(x) => return displace_panel(ui, &mut m.enabled, x, bounds, attrs),
         ModifierKind::Streaklines(s) => return streaklines_panel(ui, &mut m.enabled, s, bounds, animated),
         ModifierKind::Outliers(o) => return outliers_panel(ui, &mut m.enabled, o, bounds, attrs),
+        ModifierKind::Isosurface(x) => return isosurface_panel(ui, &mut m.enabled, x, attrs),
         ModifierKind::Compare(c) => return compare_panel(ui, m.id, &mut m.enabled, c, attrs, &others, calc_errors, animated),
     };
     enabled_row(

@@ -151,6 +151,8 @@ pub enum ModifierKind {
     Slice(ClipPlane),
     /// A mirror image of the data in a plane (only `origin`, `normal` and `show_widget` count).
     Mirror(ClipPlane),
+    /// The surface where an attribute has one value, inside a volume mesh.
+    Isosurface(Isosurface),
     Threshold(Threshold),
     Glyphs(Glyphs),
     /// A new attribute computed from the others by an expression.
@@ -180,6 +182,7 @@ impl ModifierKind {
             ModifierKind::Transform(_) => NewModifier::Transform,
             ModifierKind::Slice(_) => NewModifier::Slice,
             ModifierKind::Mirror(_) => NewModifier::Mirror,
+            ModifierKind::Isosurface(_) => NewModifier::Isosurface,
             ModifierKind::Threshold(_) => NewModifier::Threshold,
             ModifierKind::Glyphs(_) => NewModifier::Glyphs,
             ModifierKind::Calculator(_) => NewModifier::Calculator,
@@ -200,6 +203,7 @@ impl ModifierKind {
             ModifierKind::Transform(_) => "Transform",
             ModifierKind::Slice(_) => "Slice",
             ModifierKind::Mirror(_) => "Mirror",
+            ModifierKind::Isosurface(_) => "Iso-surface",
             ModifierKind::Threshold(_) => "Threshold",
             ModifierKind::Glyphs(_) => "Glyphs",
             ModifierKind::Calculator(_) => "Calculator",
@@ -221,6 +225,7 @@ pub enum NewModifier {
     Transform,
     Slice,
     Mirror,
+    Isosurface,
     ClipPlane,
     Threshold,
     Glyphs,
@@ -252,6 +257,8 @@ pub fn dataset_fits(d: &Dataset, which: NewModifier) -> bool {
         // These need a surface.
         NewModifier::Slice | NewModifier::FaceOrientation => !d.is_points(),
         NewModifier::Outliers => d.is_points(),
+        // Needs the cells of a volume mesh.
+        NewModifier::Isosurface => d.active_volume().is_some(),
         // Compares two sequences, or two single files, of particles or of surfaces.
         NewModifier::Compare => true,
         // These follow particles from frame to frame.
@@ -280,7 +287,7 @@ pub fn applies(d: &Dataset, kind: &ModifierKind) -> bool {
         // What it judges by or shows has to be there. (With nothing chosen it does nothing anywhere.)
         ModifierKind::Threshold(t) => t.attribute.as_deref().is_none_or(has),
         ModifierKind::Glyphs(g) => g.vector.as_ref().is_none_or(|v| if v == SURFACE_NORMAL { !d.is_points() } else { has_vector(v) }),
-        ModifierKind::Pathlines(_) | ModifierKind::Streaklines(_) | ModifierKind::Compare(_) => dataset_fits(d, kind.sort()),
+        ModifierKind::Pathlines(_) | ModifierKind::Streaklines(_) | ModifierKind::Compare(_) | ModifierKind::Isosurface(_) => dataset_fits(d, kind.sort()),
         // These work on anything, or see to it themselves: a slice and outliers only cut meshes and mark points,
         // faces are shaded on meshes only, and a displacement skips vectors that are not there.
         ModifierKind::Axes(_)
@@ -551,6 +558,22 @@ impl Outliers {
             outside: self.outside.then(|| self.region.equations().into_iter().map(|p| plane_to_object(p, model)).collect()),
             fast: self.vector.as_ref().filter(|_| self.fast).map(|v| (kf_core::magnitude_name(v), self.limit)),
         }
+    }
+}
+
+/// The surface where `attribute` has the value `level`, inside the cells of a volume mesh.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Isosurface {
+    /// The attribute, `None` until one is chosen.
+    pub attribute: Option<String>,
+    pub level: f32,
+    /// Show only the surface: the data it lies in steps aside.
+    pub hide_data: bool,
+}
+
+impl Isosurface {
+    pub fn sanitised(attribute: Option<String>, level: f32, hide_data: bool) -> Self {
+        Self { attribute, level: if level.is_finite() { level } else { 0.0 }, hide_data }
     }
 }
 

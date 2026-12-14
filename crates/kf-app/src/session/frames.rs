@@ -306,6 +306,7 @@ impl Session {
                         | ModifierKind::Transform(_)
                         | ModifierKind::Slice(_)
                         | ModifierKind::Mirror(_)
+                        | ModifierKind::Isosurface(_)
                         | ModifierKind::Threshold(_)
                         | ModifierKind::Glyphs(_)
                         | ModifierKind::Calculator(_)
@@ -388,6 +389,7 @@ impl Session {
             sync_volume(&mut self.renderer, device, queue, d, &active);
             sync_resample(&self.renderer, d, &active);
             sync_slice(&mut self.renderer, device, queue, d, &active, hidden);
+            sync_iso(&mut self.renderer, device, queue, d, &active, hidden);
             collect_tracks(d, &active, !self.memory_pressure, &mut track_jobs);
             sync_paths(&mut self.renderer, device, queue, d, &active, hidden);
             collect_streaks(d, &active, !self.memory_pressure, &mut streak_jobs);
@@ -398,6 +400,7 @@ impl Session {
                 sync_color(&mut self.renderer, queue, obj, d);
                 sync_volume(&mut self.renderer, device, queue, d, &active);
                 sync_slice(&mut self.renderer, device, queue, d, &active, hidden);
+                sync_iso(&mut self.renderer, device, queue, d, &active, hidden);
             }
             // Arrows sit on what is drawn, so they come after the surfaces are made.
             sync_glyphs(&mut self.renderer, device, queue, d, &active);

@@ -21,7 +21,7 @@ pub(in crate::session) struct VolumeView {
 
 /// The values of `name` in the cells, per point or per cell (`true`). Calculated attributes are worked out here,
 /// from point data, from cell data, or (if they mix the two) from cell data averaged onto the points.
-fn cell_values(volume: &Volume, calcs: &[Calc], name: &str) -> Option<(Vec<f32>, bool)> {
+pub(in crate::session) fn cell_values(volume: &Volume, calcs: &[Calc], name: &str) -> Option<(Vec<f32>, bool)> {
     let find = |attrs: &[Attribute]| attrs.iter().find(|a| a.name == name).map(|a| a.values.clone());
     if let Some(v) = find(&volume.point_attrs) {
         return Some((v, false));

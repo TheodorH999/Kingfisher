@@ -255,6 +255,76 @@ pub(in crate::session) fn sync_slice(renderer: &mut Renderer, device: &wgpu::Dev
     }
 }
 
+/// The values of data on the cells at the points: the average over the cells that meet there.
+fn cells_to_points(volume: &Volume, per_cell: &[f32]) -> Vec<f32> {
+    let (mut sum, mut count) = (vec![0.0f32; volume.positions.len()], vec![0u32; volume.positions.len()]);
+    let mut at = 0;
+    for (cell, &ty) in volume.types.iter().enumerate() {
+        let n = kf_core::volume::nodes_of(ty).unwrap_or(0);
+        for &p in volume.conn.get(at..at + n).unwrap_or(&[]) {
+            sum[p as usize] += per_cell.get(cell).copied().unwrap_or(f32::NAN);
+            count[p as usize] += 1;
+        }
+        at += n;
+    }
+    sum.iter().zip(&count).map(|(s, c)| if *c > 0 { s / *c as f32 } else { f32::NAN }).collect()
+}
+
+/// The surface where an attribute has one value inside a volume mesh, in the cells that are kept.
+pub(in crate::session) fn sync_iso(renderer: &mut Renderer, device: &wgpu::Device, queue: &wgpu::Queue, d: &mut Dataset, active: &[Modifier], hidden: bool) {
+    let Some(parent) = d.object else { return };
+    let wanted = active.iter().find_map(|m| match &m.kind {
+        ModifierKind::Isosurface(i) => i.attribute.clone().map(|a| (a, i.level, i.hide_data)),
+        _ => None,
+    });
+    let (Some((name, level, hide)), Some(volume)) = (wanted, d.active_volume()) else {
+        if let Some(o) = d.iso.take().and_then(|c| c.object) {
+            renderer.remove(o);
+        }
+        return;
+    };
+    // The surface of the data steps aside (every frame, so that removing the modifier brings it back).
+    if hide {
+        for o in [Some(parent), d.shell.as_ref().and_then(|c| c.object), d.cap.as_ref().and_then(|c| c.object)].into_iter().flatten() {
+            if let Some(o) = renderer.object_mut(o) {
+                o.masked = true;
+            }
+        }
+    }
+    let keep = d.shell.as_ref().and_then(|s| s.mask.clone());
+    let calcs: Vec<(String, String)> = d.calcs.iter().map(|c| (c.name.clone(), c.expr.clone())).collect();
+    let source = (Arc::as_ptr(&volume) as usize as u64) ^ keep.as_ref().map_or(0, |k| (Arc::as_ptr(k) as usize as u64).rotate_left(21));
+    let key = DerivedKey { planes: vec![], crinkle: vec![], threshold: Some((name.clone(), level, 0.0)), calcs, all: vec![], chains: vec![], source };
+    if d.iso.as_ref().map(|c| &c.key) != Some(&key) {
+        if let Some(o) = d.iso.take().and_then(|c| c.object) {
+            renderer.remove(o);
+        }
+        let mut iso = Derived { object: None, key, attrs: vec![], scalar: None, mask: None, arrow_places: None };
+        if let Some((values, per_cell)) = cell_values(&volume, &d.calcs, &name) {
+            let values = if per_cell { cells_to_points(&volume, &values) } else { values };
+            let section = volume.iso_surface(&values, level, keep.as_ref().map(|k| k.as_slice()));
+            if !section.indices.is_empty() {
+                let mut attrs = section.attrs;
+                add_calcs(&mut attrs, &d.calcs, &section.positions);
+                let mesh = kf_core::TriMesh {
+                    positions: section.positions,
+                    normals: section.normals,
+                    indices: section.indices,
+                    attrs: vec![],
+                    edges: vec![],
+                    volume: None,
+                };
+                iso.object = Some(renderer.add(device, &Geometry::Mesh(mesh)));
+                iso.attrs = attrs;
+            }
+        }
+        d.iso = Some(iso);
+    }
+    if let Some(iso) = d.iso.as_mut() {
+        mirror(renderer, queue, parent, iso, &d.color_by, false, hidden);
+    }
+}
+
 /// The chains of slices: a slice made a child of another slice cuts what that one left, so only the last
 /// slice of each chain is shown. Each chain lists its planes (in object space), first cut first.
 pub(in crate::session) fn slice_chains(active: &[Modifier], model: &Mat4) -> Vec<Vec<[f32; 4]>> {

@@ -61,6 +61,7 @@ impl Session {
                         d.slice.as_ref(),
                         d.slice_cap.as_ref(),
                         d.slice_points.as_ref(),
+                        d.iso.as_ref(),
                         d.paths.as_ref(),
                         d.streak_lines.as_ref(),
                     ]
@@ -177,6 +178,11 @@ impl Session {
             NewModifier::Mirror => {
                 let side = self.owner_bounds(owner).map_or(origin, |b| Vec3::new(b.min.x, origin.y, origin.z));
                 ModifierKind::Mirror(ClipPlane::plane(side, Vec3::X))
+            }
+            // The first attribute, at the middle of its values.
+            NewModifier::Isosurface => {
+                let first = attrs.iter().find(|a| a.0 != "id").or(attrs.first());
+                ModifierKind::Isosurface(Isosurface::sanitised(first.map(|a| a.0.clone()), first.map_or(0.0, |a| (a.1.0 + a.1.1) * 0.5), true))
             }
             NewModifier::Threshold => {
                 let first = attrs.first();

@@ -120,7 +120,7 @@ pub(in crate::session) fn sync_mirror(renderer: &mut Renderer, d: &Dataset, acti
             _ => None,
         })
         .filter(|m| m.is_finite());
-    let derived = [&d.shell, &d.cap, &d.slice, &d.slice_cap, &d.slice_points, &d.paths, &d.streak_lines].into_iter().flatten().filter_map(|c| c.object);
+    let derived = [&d.shell, &d.cap, &d.slice, &d.slice_cap, &d.slice_points, &d.iso, &d.paths, &d.streak_lines].into_iter().flatten().filter_map(|c| c.object);
     for o in d.object.into_iter().chain(derived) {
         if let Some(o) = renderer.object_mut(o) {
             o.mirror = matrix;

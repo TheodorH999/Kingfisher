@@ -26,8 +26,8 @@ use kf_core::Bounds;
 use kf_render::Renderer;
 use kf_render::{Axis, Camera, CameraAnimation, Colormap, Representation, ViewTurn, Viewport};
 use session::{
-    Calculator, ClipPlane, ClipShape, ColorBy, Colorbar, Compare, CompareMethod, Dataset, Displace, Glyphs, Group, ModOwner, Modifier, ModifierKind,
-    NewModifier, Notation, Outliers, Pathlines, Ruler, Scan, Session, Streaklines, Threshold, Transform, Uncovered,
+    Calculator, ClipPlane, ClipShape, ColorBy, Colorbar, Compare, CompareMethod, Dataset, Displace, Glyphs, Group, Isosurface, ModOwner, Modifier,
+    ModifierKind, NewModifier, Notation, Outliers, Pathlines, Ruler, Scan, Session, Streaklines, Threshold, Transform, Uncovered,
 };
 use std::path::PathBuf;
 use ui::*;

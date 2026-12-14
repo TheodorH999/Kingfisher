@@ -1,0 +1,210 @@
+//! The surface where a value, given at the points of a volume mesh, has one level (marching tetrahedra: the cells are cut
+//! into tetrahedra, and the value varies linearly inside each).
+use crate::volume::{Section, nodes_of, tets_of};
+use crate::{Attribute, Volume};
+use glam::Vec3;
+use rustc_hash::FxHashMap;
+
+impl Volume {
+    /// The triangles where `values` (one per point) pass `level`, in the cells `keep` marks (all, if `None`). The data
+    /// at the points is carried onto them, and the normals point towards higher values. Tetrahedra with a point
+    /// whose value is no number are left out. Empty if the values do not fit the mesh.
+    pub fn iso_surface(&self, values: &[f32], level: f32, keep: Option<&[bool]>) -> Section {
+        let mut out = Section::default();
+        if values.len() != self.positions.len() || !level.is_finite() {
+            return out;
+        }
+        // The vertex on the edge between two points, made once however many tetrahedra share the edge.
+        let mut on_edge: FxHashMap<(u32, u32), u32> = FxHashMap::default();
+        let mut carried: Vec<Vec<f32>> = vec![vec![]; self.point_attrs.len()];
+        let mut normals: Vec<Vec3> = vec![];
+        let mut at = 0;
+        for (cell, &ty) in self.types.iter().enumerate() {
+            let n = nodes_of(ty).unwrap_or(0);
+            let points = self.conn.get(at..at + n);
+            at += n;
+            let Some(points) = points else { break };
+            if keep.is_some_and(|k| !k.get(cell).copied().unwrap_or(true)) {
+                continue;
+            }
+            for local in tets_of(ty) {
+                let corner = local.map(|l| points[l]);
+                let value = corner.map(|p| values[p as usize]);
+                if value.iter().any(|v| !v.is_finite()) {
+                    continue;
+                }
+                let above = value.map(|v| v > level);
+                let count = above.iter().filter(|a| **a).count();
+                if count == 0 || count == 4 {
+                    continue;
+                }
+                let place = corner.map(|p| self.positions[p as usize]);
+                // The edges a surface crosses, as triangles: one point against three, or two against two.
+                let mut vertex = |a: usize, b: usize| -> u32 {
+                    // (A point that has the level itself is the vertex of all the edges that meet there.)
+                    let (lo, hi) = (corner[a].min(corner[b]), corner[a].max(corner[b]));
+                    let key = if values[lo as usize] == level {
+                        (lo, lo)
+                    } else if values[hi as usize] == level {
+                        (hi, hi)
+                    } else {
+                        (lo, hi)
+                    };
+                    *on_edge.entry(key).or_insert_with(|| {
+                        let (p, q) = (key.0 as usize, key.1 as usize);
+                        let t = if p == q { 0.0 } else { (level - values[p]) / (values[q] - values[p]) };
+                        let t = if t.is_finite() { t.clamp(0.0, 1.0) } else { 0.5 };
+                        out.positions.push(self.positions[p].lerp(self.positions[q], t));
+                        normals.push(Vec3::ZERO);
+                        for (c, a) in carried.iter_mut().zip(&self.point_attrs) {
+                            c.push(a.values[p] + (a.values[q] - a.values[p]) * t);
+                        }
+                        out.positions.len() as u32 - 1
+                    })
+                };
+                let lone = (0..4).find(|&i| above.iter().filter(|a| **a == above[i]).count() == 1);
+                let tris: Vec<[u32; 3]> = match (count, lone) {
+                    (1 | 3, Some(a)) => {
+                        let o: Vec<usize> = (0..4).filter(|&i| i != a).collect();
+                        vec![[vertex(a, o[0]), vertex(a, o[1]), vertex(a, o[2])]]
+                    }
+                    _ => {
+                        let (up, down): (Vec<usize>, Vec<usize>) = ((0..4).filter(|&i| above[i]).collect(), (0..4).filter(|&i| !above[i]).collect());
+                        let (ac, ad, bd, bc) = (vertex(up[0], down[0]), vertex(up[0], down[1]), vertex(up[1], down[1]), vertex(up[1], down[0]));
+                        vec![[ac, ad, bd], [ac, bd, bc]]
+                    }
+                };
+                // Which way the value grows in this tetrahedron.
+                let (e1, e2, e3) = (place[1] - place[0], place[2] - place[0], place[3] - place[0]);
+                let det = e1.dot(e2.cross(e3));
+                if det.abs() < 1e-30 {
+                    continue;
+                }
+                let gradient = (e2.cross(e3) * (value[1] - value[0]) + e3.cross(e1) * (value[2] - value[0]) + e1.cross(e2) * (value[3] - value[0])) / det;
+                for [a, b, c] in tris {
+                    let (pa, pb, pc) = (out.positions[a as usize], out.positions[b as usize], out.positions[c as usize]);
+                    let normal = (pb - pa).cross(pc - pa);
+                    if normal.length_squared() == 0.0 {
+                        continue;
+                    }
+                    let tri = if normal.dot(gradient) >= 0.0 { [a, b, c] } else { [a, c, b] };
+                    // (Larger triangles count for more where they meet.)
+                    let weighted = if normal.dot(gradient) >= 0.0 { normal } else { -normal };
+                    for v in tri {
+                        normals[v as usize] += weighted;
+                    }
+                    out.indices.extend(tri);
+                }
+            }
+        }
+        // Vertices that no triangle came to use (it had no area) go.
+        let mut used = vec![false; out.positions.len()];
+        for &i in &out.indices {
+            used[i as usize] = true;
+        }
+        let mut renumbered = vec![0u32; used.len()];
+        let mut next = 0;
+        for (r, u) in renumbered.iter_mut().zip(&used) {
+            *r = next;
+            next += *u as u32;
+        }
+        let keep_used = |v: Vec<f32>| -> Vec<f32> { v.into_iter().zip(&used).filter(|(_, u)| **u).map(|(x, _)| x).collect() };
+        out.positions = std::mem::take(&mut out.positions).into_iter().zip(&used).filter(|(_, u)| **u).map(|(p, _)| p).collect();
+        out.normals = normals.into_iter().zip(&used).filter(|(_, u)| **u).map(|(n, _)| n.try_normalize().unwrap_or(Vec3::Z)).collect();
+        for i in &mut out.indices {
+            *i = renumbered[*i as usize];
+        }
+        out.attrs = self.point_attrs.iter().zip(carried).map(|(a, v)| Attribute::new(a.name.clone(), keep_used(v))).collect();
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::volume::{HEX, TET};
+
+    fn area(s: &Section) -> f32 {
+        s.indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|t| (s.positions[t[1] as usize] - s.positions[t[0] as usize]).cross(s.positions[t[2] as usize] - s.positions[t[0] as usize]).length() * 0.5)
+            .sum()
+    }
+
+    /// `n` x `n` x `n` cubes of side `h` around the origin.
+    fn cubes(n: usize, h: f32) -> Volume {
+        let p = n + 1;
+        let at = |i: usize, j: usize, k: usize| (i + p * (j + p * k)) as u32;
+        let positions =
+            (0..p * p * p).map(|q| (Vec3::new((q % p) as f32, (q / p % p) as f32, (q / (p * p)) as f32) - Vec3::splat(n as f32 / 2.0)) * h).collect();
+        let (mut types, mut conn) = (vec![], vec![]);
+        for k in 0..n {
+            for j in 0..n {
+                for i in 0..n {
+                    types.push(HEX);
+                    conn.extend([
+                        at(i, j, k),
+                        at(i + 1, j, k),
+                        at(i + 1, j + 1, k),
+                        at(i, j + 1, k),
+                        at(i, j, k + 1),
+                        at(i + 1, j, k + 1),
+                        at(i + 1, j + 1, k + 1),
+                        at(i, j + 1, k + 1),
+                    ]);
+                }
+            }
+        }
+        Volume { positions, types, conn, ..Default::default() }
+    }
+
+    #[test]
+    fn a_level_in_a_linear_field_is_a_plane_facing_the_higher_values() {
+        let mut v = cubes(3, 1.0);
+        let x: Vec<f32> = v.positions.iter().map(|p| p.x).collect();
+        v.point_attrs.push(Attribute::new("x", x.clone()));
+        v.point_attrs.push(Attribute::new("y", v.positions.iter().map(|p| p.y).collect()));
+        let s = v.iso_surface(&x, 0.25, None);
+        assert!(!s.indices.is_empty());
+        assert!(s.positions.iter().all(|p| (p.x - 0.25).abs() < 1e-5), "a plane");
+        assert!((area(&s) - 9.0).abs() < 1e-3, "{}", area(&s));
+        assert!(s.normals.iter().all(|n| (*n - Vec3::X).length() < 1e-4), "towards the higher values");
+        // What the points carry goes along, in step with the vertices.
+        assert_eq!(s.attrs[0].values.len(), s.positions.len());
+        assert!(s.attrs[0].values.iter().all(|x| (x - 0.25).abs() < 1e-5));
+        assert!(s.attrs[1].values.iter().zip(&s.positions).all(|(y, p)| (y - p.y).abs() < 1e-5));
+        // Outside the range of the values, nothing; with cells left out, only theirs.
+        assert!(v.iso_surface(&x, 5.0, None).indices.is_empty());
+        let mut keep = vec![false; v.cell_count()];
+        keep[0] = true;
+        assert!(v.iso_surface(&x, -2.0, Some(&keep)).indices.is_empty(), "below all of it");
+        assert!((area(&v.iso_surface(&x, -1.0, Some(&keep))) - 1.0).abs() < 1e-3, "and in the middle of it the face is one by one");
+    }
+
+    #[test]
+    fn a_sphere_is_a_surface_of_the_right_size_and_tight() {
+        let v = cubes(24, 0.1);
+        let r: Vec<f32> = v.positions.iter().map(|p| p.length()).collect();
+        let s = v.iso_surface(&r, 1.0, None);
+        assert!(s.positions.iter().all(|p| (p.length() - 1.0).abs() < 0.02));
+        let expected = 4.0 * std::f32::consts::PI;
+        assert!((area(&s) - expected).abs() / expected < 0.03, "{} against {expected}", area(&s));
+        // A closed surface has about half as many vertices as triangles: they are shared along the edges.
+        let triangles = s.indices.len() / 3;
+        assert!((s.positions.len() * 2).abs_diff(triangles) * 50 < triangles, "{} vertices, {triangles} triangles", s.positions.len());
+        // The normals point out, where the radius grows.
+        assert!(s.normals.iter().zip(&s.positions).all(|(n, p)| n.dot(p.normalize()) > 0.9));
+    }
+
+    #[test]
+    fn a_tetrahedron_gives_a_triangle_or_a_quad_and_bad_values_nothing() {
+        let v = Volume { positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z], types: vec![TET], conn: vec![0, 1, 2, 3], ..Default::default() };
+        assert_eq!(v.iso_surface(&[0.0, 1.0, 1.0, 1.0], 0.5, None).indices.len(), 3, "one point against three");
+        assert_eq!(v.iso_surface(&[0.0, 0.0, 1.0, 1.0], 0.5, None).indices.len(), 6, "two against two");
+        assert!(v.iso_surface(&[0.0, f32::NAN, 1.0, 1.0], 0.5, None).indices.is_empty());
+        assert!(v.iso_surface(&[0.0, 1.0], 0.5, None).indices.is_empty(), "values that do not fit");
+        assert!(v.iso_surface(&[0.0; 4], 0.5, None).indices.is_empty());
+    }
+}

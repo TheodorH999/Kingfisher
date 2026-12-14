@@ -167,7 +167,7 @@ fn the_m_window_puts_a_modifier_on_the_selected_dataset_and_only_a_slice_goes_un
 #[test]
 fn typing_narrows_the_modifiers_down() {
     let found = |q: &str| MODIFIERS.iter().copied().filter(|w| modifier_matches(q, *w)).map(|w| modifier_text(w).0).collect::<Vec<_>>();
-    assert_eq!(found("").len(), 15, "everything before anything is typed");
+    assert_eq!(found("").len(), 16, "everything before anything is typed");
     assert_eq!(found("cl"), vec!["Clip"]);
     assert_eq!(found("SLI"), vec!["Slice"], "no matter the case");
     assert_eq!(found("tran"), vec!["Transform"]);

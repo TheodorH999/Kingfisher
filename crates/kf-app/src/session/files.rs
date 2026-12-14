@@ -306,11 +306,19 @@ impl Session {
             if let Some(o) = d.object {
                 self.renderer.remove(o);
             }
-            for o in
-                [d.shell.as_ref(), d.cap.as_ref(), d.slice.as_ref(), d.slice_cap.as_ref(), d.slice_points.as_ref(), d.paths.as_ref(), d.streak_lines.as_ref()]
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|c| c.object)
+            for o in [
+                d.shell.as_ref(),
+                d.cap.as_ref(),
+                d.slice.as_ref(),
+                d.slice_cap.as_ref(),
+                d.slice_points.as_ref(),
+                d.iso.as_ref(),
+                d.paths.as_ref(),
+                d.streak_lines.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            .filter_map(|c| c.object)
             {
                 self.renderer.remove(o);
             }
@@ -424,6 +432,7 @@ impl Session {
             old.slice.as_ref(),
             old.slice_cap.as_ref(),
             old.slice_points.as_ref(),
+            old.iso.as_ref(),
             old.paths.as_ref(),
             old.streak_lines.as_ref(),
         ]
