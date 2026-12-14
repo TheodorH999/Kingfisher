@@ -324,6 +324,46 @@ pub(crate) fn size_panel(ui: &mut egui::Ui, enabled: &mut bool, size: Option<(st
     }
 }
 
+pub(crate) fn quality_panel(ui: &mut egui::Ui, enabled: &mut bool, report: Option<std::sync::Arc<kf_core::QualityReport>>) {
+    use kf_core::{EDGE_RATIO, MAX_ANGLE, MIN_ANGLE, SCALED_JACOBIAN};
+    enabled_row(
+        ui,
+        "Element quality",
+        enabled,
+        "Measures the shape of every element. Volume meshes get the measures of every cell as data (color by them, or threshold on them to find the bad ones); a surface mesh gets, at each vertex, the worst value of the triangles that meet there. Sequences of surface meshes are summed up for the frame shown only.",
+    );
+    let Some(r) = report else {
+        ui.weak("Nothing measured yet.");
+        return;
+    };
+    let row = |ui: &mut egui::Ui, name: &str, value: String| {
+        ui.horizontal(|ui| {
+            ui.label(name);
+            ui.strong(value);
+        });
+    };
+    row(ui, "Elements", r.count.to_string());
+    if r.inverted > 0 {
+        ui.colored_label(egui::Color32::from_rgb(240, 100, 90), format!("{} flat or turned inside out (scaled Jacobian of 0 or less)", r.inverted));
+    } else {
+        ui.weak("None is flat or turned inside out.");
+    }
+    for (name, stat, hint) in [
+        (EDGE_RATIO, r.edge_ratio, "Longest edge over the shortest: 1 is best. Large values are needles and slivers."),
+        (SCALED_JACOBIAN, r.scaled_jacobian, "How square the corners are, the worst of them: 1 is best, 0 is flat, below 0 is inverted."),
+        (MIN_ANGLE, r.min_angle, "The smallest angle between two edges of a face, in degrees. Small ones are bad."),
+        (MAX_ANGLE, r.max_angle, "The largest angle between two edges of a face, in degrees. Ones near 180 are bad."),
+    ] {
+        if let Some(s) = stat {
+            ui.horizontal(|ui| {
+                ui.label(name).on_hover_text(hint);
+                ui.strong(format!("{} / {} / {}", fmt_value(s.min), fmt_value(s.mean), fmt_value(s.max)));
+            });
+        }
+    }
+    ui.weak("smallest / average / largest");
+}
+
 pub(crate) fn axes_panel(ui: &mut egui::Ui, enabled: &mut bool, a: &mut session::Axes, bounds: Option<Bounds>) {
     enabled_row(
         ui,
@@ -749,10 +789,11 @@ pub(crate) fn add_to_selection(session: &mut Session, target: impl Into<ModOwner
 }
 
 /// The modifiers in the order they are offered.
-pub(crate) const MODIFIERS: [NewModifier; 16] = [
+pub(crate) const MODIFIERS: [NewModifier; 17] = [
     NewModifier::ClipPlane,
     NewModifier::Mirror,
     NewModifier::Isosurface,
+    NewModifier::Quality,
     NewModifier::Transform,
     NewModifier::Displace,
     NewModifier::Slice,
@@ -780,6 +821,7 @@ pub(crate) fn modifier_text(which: NewModifier) -> (&'static str, &'static str) 
     match which {
         NewModifier::Axes => ("Axes", "A box with numbered ticks around the data, and a scale bar"),
         NewModifier::ClipPlane => ("Clip", "Cut away everything on one side of a plane, or outside a box"),
+        NewModifier::Quality => ("Element quality", "Measure how good the elements are: shapes, angles and Jacobian"),
         NewModifier::Isosurface => ("Iso-surface", "The surface inside a volume mesh where an attribute has one value"),
         NewModifier::Mirror => ("Mirror", "A mirror image of the data in a plane, for a model that is cut in half by its symmetry"),
         NewModifier::Slice => ("Slice", "Draw the line where a plane cuts the surface (the face, for a volume)"),
@@ -814,6 +856,8 @@ pub(crate) struct PanelEnv {
     pub(crate) has_mesh: bool,
     /// What a size modifier measured, and the scale the data is shown at.
     pub(crate) size: Option<(std::sync::Arc<kf_core::SizeReport>, f32)>,
+    /// What an element quality modifier measured.
+    pub(crate) quality: Option<std::sync::Arc<kf_core::QualityReport>>,
     /// The other datasets a clip can cut with: closed meshes, as (id, name).
     pub(crate) meshes: Vec<(u64, String)>,
     /// The data is a sequence (pathlines need one).
@@ -823,7 +867,7 @@ pub(crate) struct PanelEnv {
 }
 
 pub(crate) fn modifier_panel(ui: &mut egui::Ui, m: &mut Modifier, env: PanelEnv) {
-    let PanelEnv { bounds, view_dir, attrs, hist, calc_errors, has_mesh, size, meshes, animated, others } = env;
+    let PanelEnv { bounds, view_dir, attrs, hist, calc_errors, has_mesh, size, quality, meshes, animated, others } = env;
     let meshes = &meshes[..];
     let (attrs, calc_errors) = (&attrs[..], &calc_errors[..]);
     let (slice, mirror) = (matches!(m.kind, ModifierKind::Slice(_)), matches!(m.kind, ModifierKind::Mirror(_)));
@@ -836,6 +880,7 @@ pub(crate) fn modifier_panel(ui: &mut egui::Ui, m: &mut Modifier, env: PanelEnv)
         ModifierKind::Calculator(c) => return calculator_panel(ui, m.id, &mut m.enabled, c, attrs, calc_errors),
         ModifierKind::FaceOrientation => return face_orientation_panel(ui, &mut m.enabled),
         ModifierKind::Size => return size_panel(ui, &mut m.enabled, size),
+        ModifierKind::Quality => return quality_panel(ui, &mut m.enabled, quality),
         ModifierKind::Pathlines(p) => return pathlines_panel(ui, &mut m.enabled, p, animated),
         ModifierKind::Displace(x) => return displace_panel(ui, &mut m.enabled, x, bounds, attrs),
         ModifierKind::Streaklines(s) => return streaklines_panel(ui, &mut m.enabled, s, bounds, animated),

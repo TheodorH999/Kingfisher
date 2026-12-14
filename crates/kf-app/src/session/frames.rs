@@ -307,6 +307,7 @@ impl Session {
                         | ModifierKind::Slice(_)
                         | ModifierKind::Mirror(_)
                         | ModifierKind::Isosurface(_)
+                        | ModifierKind::Quality
                         | ModifierKind::Threshold(_)
                         | ModifierKind::Glyphs(_)
                         | ModifierKind::Calculator(_)
@@ -384,6 +385,7 @@ impl Session {
                 probe.positions = None;
             }
             sync_size(&self.renderer, device, queue, d, &active);
+            sync_quality(&self.renderer, device, queue, d, &active);
             sync_color(&mut self.renderer, queue, obj, d);
             let hidden = self.renderer.object(obj).is_some_and(|o| o.suppressed);
             sync_volume(&mut self.renderer, device, queue, d, &active);

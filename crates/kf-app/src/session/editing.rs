@@ -195,6 +195,7 @@ impl Session {
             }
             NewModifier::FaceOrientation => ModifierKind::FaceOrientation,
             NewModifier::Size => ModifierKind::Size,
+            NewModifier::Quality => ModifierKind::Quality,
             NewModifier::Displace => {
                 ModifierKind::Displace(Displace { vector: displace::likely(&attrs.iter().map(|a| a.0.clone()).collect::<Vec<_>>()), factor: 1.0 })
             }

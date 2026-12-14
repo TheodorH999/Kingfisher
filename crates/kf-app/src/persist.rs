@@ -259,6 +259,7 @@ pub enum SavedKind {
         normal: [f32; 3],
         show_widget: bool,
     },
+    Quality,
     Isosurface {
         attribute: Option<String>,
         level: f32,
@@ -498,6 +499,7 @@ impl SavedModifier {
             ModifierKind::Calculator(c) => SavedKind::Calculator { name: c.name.clone(), expr: c.expr.clone() },
             ModifierKind::FaceOrientation => SavedKind::FaceOrientation,
             ModifierKind::Size => SavedKind::Size,
+            ModifierKind::Quality => SavedKind::Quality,
             ModifierKind::Streaklines(s) => {
                 let (center, size) = match &s.region.shape {
                     ClipShape::Box { center, size } => (*center, *size),
@@ -606,6 +608,7 @@ impl SavedModifier {
             SavedKind::Calculator { name, expr } => ModifierKind::Calculator(Calculator { name: name.clone(), expr: expr.clone() }),
             SavedKind::FaceOrientation => ModifierKind::FaceOrientation,
             SavedKind::Size => ModifierKind::Size,
+            SavedKind::Quality => ModifierKind::Quality,
             SavedKind::Streaklines { center, size, show_widget, count, length, color, show_particles } => ModifierKind::Streaklines(Streaklines::sanitised(
                 Vec3::from(*center),
                 Vec3::from(*size),

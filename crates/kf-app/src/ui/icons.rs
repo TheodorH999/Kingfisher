@@ -420,6 +420,8 @@ pub(crate) enum Icon {
     Mirror,
     /// An iso-surface modifier.
     Iso,
+    /// An element quality modifier.
+    Quality,
     /// A transform modifier.
     Move,
     /// Opening data.
@@ -474,6 +476,7 @@ pub(crate) fn modifier_icon(which: NewModifier) -> Icon {
         NewModifier::Slice => Icon::Slice,
         NewModifier::Mirror => Icon::Mirror,
         NewModifier::Isosurface => Icon::Iso,
+        NewModifier::Quality => Icon::Quality,
         NewModifier::Transform => Icon::Move,
         NewModifier::Threshold => Icon::Funnel,
         NewModifier::Glyphs => Icon::Arrow,
@@ -536,6 +539,13 @@ pub(crate) fn paint_icon(ui: &egui::Ui, rect: egui::Rect, kind: Icon) {
             let quad = vec![at(1.5, 10.0), at(9.5, 13.5), at(14.5, 7.0), at(6.5, 3.5)];
             painter.add(Shape::convex_polygon(quad, gold.gamma_multiply(0.3), Stroke::new(1.1, gold)));
             painter.line_segment([at(8.0, 8.5), at(8.0, 0.8)], Stroke::new(1.2, gold));
+        }
+        Icon::Quality => {
+            // Three triangles: a good one, a flat one and a thin one, with the bad ones in red.
+            let (green, red) = (Color32::from_rgb(110, 210, 120), Color32::from_rgb(240, 100, 90));
+            painter.add(Shape::convex_polygon(vec![at(1.5, 6.0), at(6.5, 6.0), at(4.0, 1.5)], green.gamma_multiply(0.4), Stroke::new(1.2, green)));
+            painter.add(Shape::convex_polygon(vec![at(8.0, 6.0), at(15.0, 6.0), at(10.5, 5.0)], red.gamma_multiply(0.4), Stroke::new(1.2, red)));
+            painter.add(Shape::convex_polygon(vec![at(1.5, 14.5), at(14.5, 14.5), at(3.0, 8.5)], red.gamma_multiply(0.4), Stroke::new(1.2, red)));
         }
         Icon::Iso => {
             // A lumpy surface with the contour line of a level around it.

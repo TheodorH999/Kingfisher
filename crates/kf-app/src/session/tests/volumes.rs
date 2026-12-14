@@ -1,4 +1,5 @@
 //! Volume rendering.
+use super::analysis::write_sheet_frames;
 use super::*;
 use kf_render::{Camera, Representation};
 
@@ -257,4 +258,65 @@ fn an_iso_surface_is_cut_where_a_value_is_reached_also_of_a_calculated_one() {
     assert!(s.datasets[0].iso.is_none() && !s.renderer.object(obj).unwrap().masked);
     assert!(s.renderer.object(o).is_none());
     let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn the_quality_of_cells_and_triangles_is_measured_as_data() {
+    let Some((dev, q)) = gpu() else { return };
+    let path = blob_file("quality");
+    let ctx = egui::Context::default();
+    let mut s = Session::new(&dev, &q);
+    s.open(&ctx, vec![path.clone()]);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].object.is_some());
+    let ds = s.datasets[0].id;
+    let update = |s: &mut Session| {
+        for _ in 0..3 {
+            s.update(&ctx, &dev, &q, 0.0)
+        }
+    };
+    assert!(any_fits([&s.datasets[0]], NewModifier::Quality));
+    let m = s.add_modifier(ds, None, NewModifier::Quality).unwrap();
+    update(&mut s);
+    // The cells of a volume mesh: cubes, each as good as can be.
+    let names = s.datasets[0].size_attr_names();
+    assert!(kf_core::QUALITY_NAMES.iter().all(|n| names.iter().any(|x| x == n)), "{names:?}");
+    let r = s.datasets[0].quality_report().expect("a report");
+    assert_eq!((r.count, r.inverted), (N * N * N, 0));
+    assert!((r.edge_ratio.unwrap().max - 1.0).abs() < 1e-3 && (r.scaled_jacobian.unwrap().min - 1.0).abs() < 1e-3);
+    assert!((r.min_angle.unwrap().min - 90.0).abs() < 0.1);
+    // They can be colored by, and are given up with the modifier.
+    s.datasets[0].color_by = ColorBy::Attribute("scaled Jacobian".into());
+    update(&mut s);
+    assert!(s.datasets[0].any_attr("scaled Jacobian").is_some());
+    s.remove_modifier(ds, m);
+    update(&mut s);
+    assert!(s.datasets[0].size_attr_names().is_empty() && s.datasets[0].quality_report().is_none());
+    assert_eq!(s.datasets[0].color_by, ColorBy::Solid);
+    let _ = std::fs::remove_file(path);
+
+    // A surface of right triangles gets the worst of them at each vertex.
+    let root = std::env::temp_dir().join(format!("kf-quality-{}", std::process::id()));
+    write_sheet_frames(&root, 1, 4, 1.0, 0.0);
+    let mut s = Session::new(&dev, &q);
+    s.open(&ctx, vec![root.join("f_0000.ply")]);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].object.is_some());
+    let ds = s.datasets[0].id;
+    let m = s.add_modifier(ds, None, NewModifier::Quality).unwrap();
+    update(&mut s);
+    let r = s.datasets[0].quality_report().expect("a report");
+    assert_eq!(r.count, 32);
+    assert!(
+        (r.edge_ratio.unwrap().max - 2.0f32.sqrt()).abs() < 1e-3
+            && (r.min_angle.unwrap().min - 45.0).abs() < 0.1
+            && (r.max_angle.unwrap().max - 90.0).abs() < 0.1
+    );
+    let edge = s.datasets[0].static_attrs.iter().find(|a| a.name == "edge ratio").expect("data at the vertices");
+    assert_eq!(edge.values.len(), 25);
+    assert!(edge.values.iter().all(|v| (v - 2.0f32.sqrt()).abs() < 1e-3));
+    assert!(s.datasets[0].attr_names.iter().any(|n| n == "min angle"));
+    s.remove_modifier(ds, m);
+    update(&mut s);
+    assert!(s.datasets[0].static_attrs.iter().all(|a| !kf_core::QUALITY_NAMES.contains(&a.name.as_str())));
+    assert!(!s.datasets[0].attr_names.iter().any(|n| n == "min angle") && s.datasets[0].quality_report().is_none());
+    std::fs::remove_dir_all(root).ok();
 }

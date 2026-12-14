@@ -55,6 +55,7 @@ Use release builds: debug builds are much slower with large data.
 | Threshold | Keeps only what has an attribute value in a range |
 | Glyphs | Arrows for a vector attribute |
 | Calculator | New attributes from expressions such as ``sqrt(vx^2 + vy^2)`` or `` `v magnitude` * 2 ``, with `von_mises(stress)` and `q_criterion(grad_u)` for tensors |
+| Element quality | How good the elements are: edge ratio, smallest and largest angle, and the scaled Jacobian (below 0: turned inside out). Volume meshes get them for every cell as data to color or threshold by; a surface mesh gets the worst value of the triangles at each vertex. A summary is shown, with the number of inverted elements |
 | Face orientation | Shows which side of each triangle you see |
 | Size | Bounding box, area, volume and element sizes |
 | Pathlines | The recent paths of some particles |

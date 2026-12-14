@@ -6,8 +6,12 @@ use super::*;
 /// Measure what a size modifier is on, and give the cells of a volume mesh their sizes as data.
 pub(in crate::session) fn sync_size(renderer: &Renderer, device: &wgpu::Device, queue: &wgpu::Queue, d: &mut Dataset, active: &[Modifier]) {
     let Some(parent) = d.object else { return };
-    if !active.iter().any(|m| m.kind == ModifierKind::Size) {
+    let (sizes, quality) = (active.iter().any(|m| m.kind == ModifierKind::Size), active.iter().any(|m| m.kind == ModifierKind::Quality));
+    if !sizes {
         d.size_report = None;
+    }
+    if !sizes && !quality {
+        d.quality_report = None;
         if d.sized_volume.take().is_some()
             && let ColorBy::Attribute(n) = &d.color_by
             && SIZE_NAMES.contains(&n.as_str())
@@ -17,10 +21,25 @@ pub(in crate::session) fn sync_size(renderer: &Renderer, device: &wgpu::Device, 
         }
         return;
     }
-    if d.sized_volume.is_none()
-        && let Some(v) = &d.volume
+    // The cells hold what is asked for: the sizes, the quality, or both.
+    let holds = |d: &Dataset, name: &str| d.sized_volume.as_ref().is_some_and(|v| v.cell_attrs.iter().any(|a| a.name == name));
+    if let Some(v) = d.volume.clone()
+        && (d.sized_volume.is_none() || holds(d, kf_core::CELL_VOLUME) != sizes || holds(d, kf_core::EDGE_RATIO) != quality)
     {
-        d.sized_volume = Some(Arc::new(v.with_sizes()));
+        let mut measured = if sizes { v.with_sizes() } else { (*v).clone() };
+        d.quality_report = quality.then(|| (0, Arc::new(measured.add_quality())));
+        // (Colored by what is gone, it is not any more.)
+        if let ColorBy::Attribute(n) = &d.color_by
+            && SIZE_NAMES.contains(&n.as_str())
+            && !measured.cell_attrs.iter().any(|a| a.name == *n)
+        {
+            d.color_by = ColorBy::Solid;
+            d.applied = None;
+        }
+        d.sized_volume = Some(Arc::new(measured));
+    }
+    if !sizes {
+        return;
     }
     let key = d.shown.map_or(0, |f| f as u64 + 1);
     if d.size_report.as_ref().is_some_and(|(k, _)| *k == key) {
@@ -319,4 +338,55 @@ fn compare_values(c: &mut Calc, spec: &CompareSpec, mine: Side, theirs: Side, su
         return fail(c, "the values do not line up with the points".into());
     }
     Some(Attribute::new(c.name.clone(), values))
+}
+
+/// Measure the shape of the elements of a surface mesh (a volume mesh gets its quality with its sizes, see `sync_size`). A mesh that
+/// is not a sequence gets the worst value of the triangles at each vertex as data; of a sequence, only the frame shown is summed up.
+pub(in crate::session) fn sync_quality(renderer: &Renderer, device: &wgpu::Device, queue: &wgpu::Queue, d: &mut Dataset, active: &[Modifier]) {
+    let Some(parent) = d.object else { return };
+    if d.volume.is_some() {
+        return;
+    }
+    let is_quality = |n: &str| kf_core::QUALITY_NAMES.contains(&n);
+    if !active.iter().any(|m| m.kind == ModifierKind::Quality) {
+        d.quality_report = None;
+        if d.static_attrs.iter().any(|a| is_quality(&a.name)) {
+            d.static_attrs.retain(|a| !is_quality(&a.name));
+            d.attr_names.retain(|n| !is_quality(n));
+            d.attr_ranges.retain(|n, _| !is_quality(n));
+            if matches!(&d.color_by, ColorBy::Attribute(n) if is_quality(n)) {
+                d.color_by = ColorBy::Solid;
+                d.applied = None;
+            }
+        }
+        return;
+    }
+    let Some(indices) = d.topology.as_ref().and_then(|t| t.indices.clone()) else { return };
+    let key = d.shown.map_or(0, |f| f as u64 + 1);
+    if d.quality_report.as_ref().is_some_and(|(k, _)| *k == key) {
+        return;
+    }
+    let positions: Option<Vec<Vec3>> = if d.is_animated() {
+        d.frame_positions().cloned()
+    } else {
+        match &d.rest {
+            Some((rest, _)) => Some(rest.as_ref().clone()),
+            None => renderer.read_positions(device, queue, parent),
+        }
+    };
+    let Some(positions) = positions else { return };
+    let q = kf_core::triangle_quality(&positions, &indices);
+    let report = q.report();
+    if !d.is_animated() {
+        for (name, values) in kf_core::worst_at_vertices(&q, &indices, positions.len()).named() {
+            if d.static_attrs.iter().any(|a| a.name == name) {
+                continue;
+            }
+            let a = Attribute::new(name, values);
+            d.attr_names.push(name.to_string());
+            d.union_range(name, a.range);
+            d.static_attrs.push(a);
+        }
+    }
+    d.quality_report = Some((key, Arc::new(report)));
 }

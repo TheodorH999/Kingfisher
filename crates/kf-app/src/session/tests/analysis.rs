@@ -276,7 +276,7 @@ fn a_sequence_is_compared_with_another_one_that_has_other_particles() {
 
 /// `frames` files of a flat sheet in the z = 0 plane from 0 to `width` along x and to 1 along y, `n` x `n` quads, with
 /// a temperature of 20 + 30 x + 2 frame + `offset` on its vertices.
-fn write_sheet_frames(dir: &std::path::Path, frames: usize, n: usize, width: f32, offset: f32) {
+pub(super) fn write_sheet_frames(dir: &std::path::Path, frames: usize, n: usize, width: f32, offset: f32) {
     std::fs::create_dir_all(dir).unwrap();
     for f in 0..frames {
         let mut text = format!(

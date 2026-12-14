@@ -232,6 +232,8 @@ pub struct Dataset {
     pub(in crate::session) volume_view: Option<VolumeView>,
     /// What a size modifier found out, and for which frame.
     pub(in crate::session) size_report: Option<(u64, Arc<kf_core::SizeReport>)>,
+    /// What an element quality modifier measured (and for which frame).
+    pub(in crate::session) quality_report: Option<(u64, Arc<kf_core::QualityReport>)>,
     /// The outer surface of the cells a threshold keeps. It replaces the loaded surface.
     pub(in crate::session) shell: Option<Derived>,
     /// The cross-section where clip planes cut the volume.
@@ -307,6 +309,7 @@ impl Dataset {
             sized_volume: None,
             volume_view: None,
             size_report: None,
+            quality_report: None,
             shown_set: None,
             pos_cache: None,
             coordinate: None,
@@ -359,6 +362,11 @@ impl Dataset {
         self.size_report.as_ref().map(|(_, r)| (r.clone(), self.model.transform_vector3(Vec3::X).length()))
     }
 
+    /// What an element quality modifier measured, if it is on and has run.
+    pub fn quality_report(&self) -> Option<Arc<kf_core::QualityReport>> {
+        self.quality_report.as_ref().map(|(_, r)| r.clone())
+    }
+
     /// The per-cell values a size modifier adds (empty when there is none).
     pub fn size_attr_names(&self) -> Vec<String> {
         self.sized_volume
@@ -390,6 +398,7 @@ impl Dataset {
         }
         (self.glyph_positions, self.glyph_normals, self.pos_cache, self.slice_positions) = (None, None, None, None);
         (self.shown_set, self.size_report, self.sized_volume, self.outliers, self.hist_cache) = (None, None, None, None, None);
+        self.quality_report = None;
         self.coordinate = None;
         self.volume_view = None;
     }
@@ -637,4 +646,13 @@ pub(in crate::session) fn has_extent(b: &Bounds) -> bool {
 }
 
 /// The per-cell values of a size modifier.
-pub(in crate::session) const SIZE_NAMES: [&str; 3] = [kf_core::CELL_VOLUME, kf_core::CELL_MIN_EDGE, kf_core::CELL_MAX_EDGE];
+/// The per-cell values a size or an element quality modifier gives a volume mesh.
+pub(in crate::session) const SIZE_NAMES: [&str; 7] = [
+    kf_core::CELL_VOLUME,
+    kf_core::CELL_MIN_EDGE,
+    kf_core::CELL_MAX_EDGE,
+    kf_core::EDGE_RATIO,
+    kf_core::SCALED_JACOBIAN,
+    kf_core::MIN_ANGLE,
+    kf_core::MAX_ANGLE,
+];

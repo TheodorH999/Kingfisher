@@ -153,6 +153,8 @@ pub enum ModifierKind {
     Mirror(ClipPlane),
     /// The surface where an attribute has one value, inside a volume mesh.
     Isosurface(Isosurface),
+    /// How good the elements are: their shapes measured, as data on the cells.
+    Quality,
     Threshold(Threshold),
     Glyphs(Glyphs),
     /// A new attribute computed from the others by an expression.
@@ -183,6 +185,7 @@ impl ModifierKind {
             ModifierKind::Slice(_) => NewModifier::Slice,
             ModifierKind::Mirror(_) => NewModifier::Mirror,
             ModifierKind::Isosurface(_) => NewModifier::Isosurface,
+            ModifierKind::Quality => NewModifier::Quality,
             ModifierKind::Threshold(_) => NewModifier::Threshold,
             ModifierKind::Glyphs(_) => NewModifier::Glyphs,
             ModifierKind::Calculator(_) => NewModifier::Calculator,
@@ -204,6 +207,7 @@ impl ModifierKind {
             ModifierKind::Slice(_) => "Slice",
             ModifierKind::Mirror(_) => "Mirror",
             ModifierKind::Isosurface(_) => "Iso-surface",
+            ModifierKind::Quality => "Element quality",
             ModifierKind::Threshold(_) => "Threshold",
             ModifierKind::Glyphs(_) => "Glyphs",
             ModifierKind::Calculator(_) => "Calculator",
@@ -226,6 +230,7 @@ pub enum NewModifier {
     Slice,
     Mirror,
     Isosurface,
+    Quality,
     ClipPlane,
     Threshold,
     Glyphs,
@@ -257,6 +262,8 @@ pub fn dataset_fits(d: &Dataset, which: NewModifier) -> bool {
         // These need a surface.
         NewModifier::Slice | NewModifier::FaceOrientation => !d.is_points(),
         NewModifier::Outliers => d.is_points(),
+        // Elements to measure.
+        NewModifier::Quality => !d.is_points(),
         // Needs the cells of a volume mesh.
         NewModifier::Isosurface => d.active_volume().is_some(),
         // Compares two sequences, or two single files, of particles or of surfaces.
@@ -295,6 +302,7 @@ pub fn applies(d: &Dataset, kind: &ModifierKind) -> bool {
         | ModifierKind::Transform(_)
         | ModifierKind::Slice(_)
         | ModifierKind::Mirror(_)
+        | ModifierKind::Quality
         | ModifierKind::Outliers(_)
         | ModifierKind::FaceOrientation
         | ModifierKind::Displace(_)

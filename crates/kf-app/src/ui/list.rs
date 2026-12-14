@@ -650,6 +650,7 @@ pub(crate) fn dataset_row(
                 | Icon::Slice
                 | Icon::Mirror
                 | Icon::Iso
+                | Icon::Quality
                 | Icon::Move
                 | Icon::Funnel
                 | Icon::Arrow
@@ -699,6 +700,14 @@ pub(crate) fn dataset_row(
                     }
                     if fits(NewModifier::Slice) && menu_item(ui, Icon::Slice, "Slice").on_hover_text("Draw the line where a plane cuts the surface").clicked() {
                         act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Slice));
+                        ui.close();
+                    }
+                    if fits(NewModifier::Quality)
+                        && menu_item(ui, Icon::Quality, "Element quality")
+                            .on_hover_text("Measure how good the elements are: edge ratio, angles and Jacobian, as data to color by")
+                            .clicked()
+                    {
+                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Quality));
                         ui.close();
                     }
                     if fits(NewModifier::Isosurface)
@@ -914,6 +923,7 @@ pub(crate) fn modifier_row(
             ModifierKind::Slice(_) => Icon::Slice,
             ModifierKind::Mirror(_) => Icon::Mirror,
             ModifierKind::Isosurface(_) => Icon::Iso,
+            ModifierKind::Quality => Icon::Quality,
             ModifierKind::Transform(_) => Icon::Move,
             ModifierKind::Threshold(_) => Icon::Funnel,
             ModifierKind::Glyphs(_) => Icon::Arrow,
@@ -1115,6 +1125,7 @@ pub(crate) fn group_header(
                 ("Transform", "Translate, rotate and scale every dataset of the group together", NewModifier::Transform),
                 ("Slice", "Draw the line where a plane cuts the surface, in every dataset of the group", NewModifier::Slice),
                 ("Mirror", "A mirror image of every dataset of the group in a plane", NewModifier::Mirror),
+                ("Element quality", "Measure how good the elements of every dataset in the group are", NewModifier::Quality),
                 ("Iso-surface", "The surface where an attribute has one value, in every volume mesh of the group", NewModifier::Isosurface),
                 ("Threshold", "Keep only what has an attribute value in a range, in every dataset of the group", NewModifier::Threshold),
                 ("Glyphs", "Arrows for a vector attribute", NewModifier::Glyphs),

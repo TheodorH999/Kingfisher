@@ -51,7 +51,10 @@ impl App {
             && let Some(d) = self.session.datasets.iter_mut().find(|d| d.id == ds)
         {
             let made = match d.modifiers.iter().find(|m| m.id == mid).map(|m| &m.kind) {
-                Some(ModifierKind::Size) => d.size_attr_names(),
+                Some(ModifierKind::Size) => d.size_attr_names().into_iter().filter(|n| !kf_core::QUALITY_NAMES.contains(&n.as_str())).collect(),
+                Some(ModifierKind::Quality) => {
+                    kf_core::QUALITY_NAMES.iter().map(|n| n.to_string()).filter(|n| d.size_attr_names().contains(n) || d.attr_names.contains(n)).collect()
+                }
                 Some(ModifierKind::Calculator(c)) if d.attr_names.contains(&c.name) => vec![c.name.clone()],
                 _ => vec![],
             };
@@ -168,6 +171,10 @@ impl App {
                 ModOwner::Dataset(ds) => self.session.datasets.iter().find(|d| d.id == ds).and_then(|d| d.size_report()),
                 ModOwner::Group(_) => None,
             };
+            let quality = match owner {
+                ModOwner::Dataset(ds) => self.session.datasets.iter().find(|d| d.id == ds).and_then(|d| d.quality_report()),
+                ModOwner::Group(_) => None,
+            };
             // Histogram of the attribute a threshold of a dataset filters by, over the attribute's whole range.
             let hist = match owner {
                 ModOwner::Dataset(ds) => self
@@ -204,7 +211,7 @@ impl App {
                 }
             });
             if let Some(m) = self.session.modifiers_of_mut(owner).and_then(|ms| ms.iter_mut().find(|m| m.id == mid)) {
-                modifier_panel(ui, m, PanelEnv { bounds, view_dir, attrs, hist, calc_errors, has_mesh, size, meshes, animated, others });
+                modifier_panel(ui, m, PanelEnv { bounds, view_dir, attrs, hist, calc_errors, has_mesh, size, quality, meshes, animated, others });
                 modifier_shown = true;
             }
             if self.session.modifiers_of(owner).is_some_and(|ms| ms.iter().any(|m| m.id == mid && matches!(m.kind, ModifierKind::Outliers(_)))) {
