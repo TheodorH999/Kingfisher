@@ -487,6 +487,7 @@ pub(crate) fn modifier_icon(which: NewModifier) -> Icon {
         NewModifier::Pathlines => Icon::Path,
         NewModifier::Displace => Icon::Displace,
         NewModifier::Streaklines => Icon::Streak,
+        NewModifier::Streamlines => Icon::Path,
         NewModifier::Outliers => Icon::Outlier,
         NewModifier::Compare => Icon::Compare,
     }

@@ -422,3 +422,54 @@ fn an_ensight_case_with_time_steps_opens_as_a_sequence() {
     assert!(d.active_volume().is_some_and(|v| v.types == vec![kf_core::volume::HEX]));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The same box with a flow instead of the blob: along x, turning towards +y with height (`flow`, a vector at the points).
+fn flow_file(tag: &str) -> PathBuf {
+    let blob = blob_file(tag);
+    let text = std::fs::read_to_string(&blob).unwrap();
+    let (head, rest) = text.split_once("POINT_DATA").unwrap();
+    let (_, cells) = rest.split_once("CELL_DATA").unwrap();
+    let p = N + 1;
+    let mut vectors = String::new();
+    for k in 0..p {
+        for _ in 0..p * p {
+            vectors += &format!("1 {} 0\n", k as f32 / N as f32 * 0.5);
+        }
+    }
+    let out = format!("{head}POINT_DATA {}\nVECTORS flow float\n{vectors}CELL_DATA{cells}", p * p * p);
+    std::fs::write(&blob, out).unwrap();
+    blob
+}
+
+#[test]
+fn streamlines_follow_a_vector_through_a_volume_mesh() {
+    let Some((dev, q)) = gpu() else { return };
+    let path = flow_file("streams");
+    let ctx = egui::Context::default();
+    let mut s = Session::new(&dev, &q);
+    s.open(&ctx, vec![path.clone()]);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].object.is_some());
+    let ds = s.datasets[0].id;
+    assert!(any_fits([&s.datasets[0]], NewModifier::Streamlines));
+    let m = s.add_modifier(ds, None, NewModifier::Streamlines).unwrap();
+    let ModifierKind::Streamlines(x) = s.modifiers_of(ds.into()).unwrap()[0].kind.clone() else { panic!() };
+    assert_eq!(x.vector.as_deref(), Some("flow"));
+    for _ in 0..3 {
+        s.update(&ctx, &dev, &q, 0.0);
+    }
+    assert!(s.datasets[0].streams.as_ref().and_then(|c| c.object).is_some());
+    // Coloured by the speed, every point of the lines has it: at least the 1 of the flow along x, and not much more.
+    s.datasets[0].color_by = ColorBy::Attribute("flow magnitude".into());
+    for _ in 0..3 {
+        s.update(&ctx, &dev, &q, 0.0);
+    }
+    let speed = &s.datasets[0].streams.as_ref().unwrap().attrs[0].values;
+    assert!(speed.len() > 100 && speed.iter().all(|v| (0.99..1.2).contains(v)), "{} {:?}", speed.len(), &speed[..4]);
+    // Removing the modifier removes the lines.
+    s.remove_modifier(ds, m);
+    for _ in 0..3 {
+        s.update(&ctx, &dev, &q, 0.0);
+    }
+    assert!(s.datasets[0].streams.is_none());
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}

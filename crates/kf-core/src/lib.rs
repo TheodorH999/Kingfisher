@@ -7,6 +7,7 @@ pub mod quality;
 mod resample;
 pub mod size;
 pub mod slice;
+pub mod streamline;
 pub mod tensor;
 pub use resample::{CellValues, VolumeGrid, resample};
 pub mod volume;

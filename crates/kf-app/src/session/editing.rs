@@ -206,6 +206,10 @@ impl Session {
             }
             NewModifier::Pathlines => ModifierKind::Pathlines(Pathlines::default()),
             NewModifier::Streaklines => ModifierKind::Streaklines(Streaklines::around(self.owner_bounds(owner))),
+            NewModifier::Streamlines => ModifierKind::Streamlines(Streamlines::around(
+                self.owner_bounds(owner),
+                displace::likely(&attrs.iter().map(|a| a.0.clone()).collect::<Vec<_>>()),
+            )),
             NewModifier::Outliers => ModifierKind::Outliers(Outliers::around(self.owner_bounds(owner), &attrs.iter().map(|a| a.0.clone()).collect::<Vec<_>>())),
             NewModifier::Compare => {
                 // An attribute that both have, if there is one; the first other sequence.
@@ -313,6 +317,7 @@ impl Session {
         let plane = match &mods.iter().find(|m| m.id == modifier)?.kind {
             ModifierKind::ClipPlane(plane) | ModifierKind::Slice(plane) | ModifierKind::Mirror(plane) => plane,
             ModifierKind::Streaklines(s) => &s.region,
+            ModifierKind::Streamlines(s) => &s.region,
             ModifierKind::Outliers(o) if o.outside => &o.region,
             _ => return None,
         };
@@ -357,6 +362,7 @@ impl Session {
             kind:
                 ModifierKind::ClipPlane(ClipPlane { shape: ClipShape::Box { center, size }, .. })
                 | ModifierKind::Streaklines(Streaklines { region: ClipPlane { shape: ClipShape::Box { center, size }, .. }, .. })
+                | ModifierKind::Streamlines(Streamlines { region: ClipPlane { shape: ClipShape::Box { center, size }, .. }, .. })
                 | ModifierKind::Outliers(Outliers { region: ClipPlane { shape: ClipShape::Box { center, size }, .. }, .. }),
             ..
         }) = m

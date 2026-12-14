@@ -752,6 +752,14 @@ pub(crate) fn dataset_row(
                         act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Streaklines));
                         ui.close();
                     }
+                    if fits(NewModifier::Streamlines)
+                        && menu_item(ui, Icon::Path, "Streamlines")
+                            .on_hover_text("Lines that follow a vector, such as a velocity, through a volume mesh")
+                            .clicked()
+                    {
+                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Streamlines));
+                        ui.close();
+                    }
                     if fits(NewModifier::Outliers)
                         && menu_item(ui, Icon::Outlier, "Outliers").on_hover_text("Mark the points with broken values, far from the rest or too fast").clicked()
                     {
@@ -932,6 +940,7 @@ pub(crate) fn modifier_row(
             ModifierKind::Size => Icon::Size,
             ModifierKind::Pathlines(_) => Icon::Path,
             ModifierKind::Streaklines(_) => Icon::Streak,
+            ModifierKind::Streamlines(_) => Icon::Path,
             ModifierKind::Outliers(_) => Icon::Outlier,
             ModifierKind::Displace(_) => Icon::Displace,
             ModifierKind::Compare(_) => Icon::Compare,
@@ -1136,6 +1145,7 @@ pub(crate) fn group_header(
                 ("Displace", "Move the points of every dataset in the group by a vector", NewModifier::Displace),
                 ("Pathlines", "The paths of some particles of every sequence in the group", NewModifier::Pathlines),
                 ("Streaklines", "Lines for the points that pass through a box, in every sequence of the group", NewModifier::Streaklines),
+                ("Streamlines", "Lines that follow a vector through every volume mesh of the group", NewModifier::Streamlines),
                 ("Outliers", "Mark the points that look wrong, in every point cloud of the group", NewModifier::Outliers),
                 ("Compare", "Set an attribute against the same one of another sequence of particles, in every sequence of the group", NewModifier::Compare),
             ] {

@@ -56,6 +56,7 @@ Use release builds: debug builds are much slower with large data.
 | Transform | Translates, rotates and scales |
 | Displace | Moves points by a vector times a factor, e.g. a structural displacement |
 | Iso-surface | The surface inside a volume mesh where an attribute (also a calculated one, such as `q_criterion`) has a value, for up to 16 levels at once, each with its own opacity. It carries the mesh's data, so it can be colored by any of it |
+| Streamlines | Lines that follow a vector (a velocity, say) through a volume mesh, from seed points spread through a box, forward and optionally backward. They end at the walls and where the flow stops, and can be colored by the mesh's data or by the vector's magnitude |
 | Threshold | Keeps only what has an attribute value in a range |
 | Glyphs | Arrows for a vector attribute |
 | Calculator | New attributes from expressions such as ``sqrt(vx^2 + vy^2)`` or `` `v magnitude` * 2 ``, with `von_mises(stress)` and `q_criterion(grad_u)` for tensors |

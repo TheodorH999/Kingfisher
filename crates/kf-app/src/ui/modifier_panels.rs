@@ -428,6 +428,31 @@ pub(crate) fn streaklines_panel(ui: &mut egui::Ui, enabled: &mut bool, s: &mut S
     ui.weak("A frame with another number of points starts the lines again.");
 }
 
+/// Properties of a streamlines modifier: the vector to follow, and the box the lines start in.
+pub(crate) fn streamlines_panel(ui: &mut egui::Ui, enabled: &mut bool, s: &mut Streamlines, bounds: Option<Bounds>, vectors: &[String]) {
+    enabled_row(
+        ui,
+        "Streamlines",
+        enabled,
+        "Lines that follow a vector field (a velocity, say) through the cells of a volume mesh, started from points spread through a box. They end at the walls of the mesh and where the flow stops. Color them like any data. Only the first active streamlines modifier of a dataset is drawn.",
+    );
+    ui.horizontal(|ui| {
+        ui.label("Vector");
+        egui::ComboBox::from_id_salt("streamlines_vector").selected_text(s.vector.as_deref().unwrap_or("choose…")).show_ui(ui, |ui| {
+            for v in vectors {
+                ui.selectable_value(&mut s.vector, Some(v.clone()), v);
+            }
+        });
+    });
+    ui.label("Seeds in the box");
+    if let ClipShape::Box { center, size } = &mut s.region.shape {
+        box_panel(ui, &mut s.region.show_widget, center, size, bounds);
+    }
+    ui.add(egui::DragValue::new(&mut s.seeds).range(1..=MAX_STREAM_SEEDS).speed(1.0).prefix("seeds "))
+        .on_hover_text("About this many lines, spread evenly through the box");
+    ui.checkbox(&mut s.both, "Also backwards").on_hover_text("Follow the flow back to where it came from as well as forward");
+}
+
 pub(crate) fn outliers_panel(ui: &mut egui::Ui, enabled: &mut bool, o: &mut Outliers, bounds: Option<Bounds>, attrs: &[(String, (f32, f32))]) {
     enabled_row(
         ui,
@@ -811,7 +836,7 @@ pub(crate) fn add_to_selection(session: &mut Session, target: impl Into<ModOwner
 }
 
 /// The modifiers in the order they are offered.
-pub(crate) const MODIFIERS: [NewModifier; 17] = [
+pub(crate) const MODIFIERS: [NewModifier; 18] = [
     NewModifier::ClipPlane,
     NewModifier::Mirror,
     NewModifier::Isosurface,
@@ -827,6 +852,7 @@ pub(crate) const MODIFIERS: [NewModifier; 17] = [
     NewModifier::Axes,
     NewModifier::Pathlines,
     NewModifier::Streaklines,
+    NewModifier::Streamlines,
     NewModifier::Outliers,
     NewModifier::Compare,
 ];
@@ -856,6 +882,7 @@ pub(crate) fn modifier_text(which: NewModifier) -> (&'static str, &'static str) 
         NewModifier::Pathlines => ("Pathlines", "Lines through the places some points had in the last frames"),
         NewModifier::Displace => ("Displace", "Move the points by a vector, such as a displacement"),
         NewModifier::Streaklines => ("Streaklines", "Lines for the points that pass through a box"),
+        NewModifier::Streamlines => ("Streamlines", "Lines that follow a vector, such as a velocity, through a volume mesh"),
         NewModifier::Outliers => ("Outliers", "Mark the points with broken values, far from the rest or too fast"),
         NewModifier::Compare => ("Compare", "Set an attribute against the same one of another sequence of points or of a surface"),
     }
@@ -906,6 +933,15 @@ pub(crate) fn modifier_panel(ui: &mut egui::Ui, m: &mut Modifier, env: PanelEnv)
         ModifierKind::Pathlines(p) => return pathlines_panel(ui, &mut m.enabled, p, animated),
         ModifierKind::Displace(x) => return displace_panel(ui, &mut m.enabled, x, bounds, attrs),
         ModifierKind::Streaklines(s) => return streaklines_panel(ui, &mut m.enabled, s, bounds, animated),
+        ModifierKind::Streamlines(s) => {
+            return streamlines_panel(
+                ui,
+                &mut m.enabled,
+                s,
+                bounds,
+                &kf_core::vector_groups(&attrs.iter().map(|a| a.0.clone()).collect::<Vec<_>>()).into_iter().map(|g| g.0).collect::<Vec<_>>(),
+            );
+        }
         ModifierKind::Outliers(o) => return outliers_panel(ui, &mut m.enabled, o, bounds, attrs),
         ModifierKind::Isosurface(x) => return isosurface_panel(ui, &mut m.enabled, x, attrs),
         ModifierKind::Compare(c) => return compare_panel(ui, m.id, &mut m.enabled, c, attrs, &others, calc_errors, animated),

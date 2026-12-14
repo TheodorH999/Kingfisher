@@ -2,7 +2,7 @@
 //! pick up where this one left off. Files are referenced by path, never copied.
 use crate::session::{
     Axes, Calculator, ClipPlane, ClipShape, ColorBy, Compare, Displace, Glyphs, IsoLevel, Isosurface, Modifier, ModifierKind, Outliers, Pathlines, Streaklines,
-    Threshold, Transform, Uncovered,
+    Streamlines, Threshold, Transform, Uncovered,
 };
 use glam::Vec3;
 use kf_render::{Axis, Camera, Colormap, ObjectStyle, Representation};
@@ -310,6 +310,16 @@ pub enum SavedKind {
         vector: Option<String>,
         factor: f32,
     },
+    Streamlines {
+        vector: Option<String>,
+        center: [f32; 3],
+        size: [f32; 3],
+        #[serde(default = "yes")]
+        show_widget: bool,
+        seeds: u32,
+        #[serde(default = "yes")]
+        both: bool,
+    },
     Streaklines {
         center: [f32; 3],
         size: [f32; 3],
@@ -518,6 +528,20 @@ impl SavedModifier {
             ModifierKind::FaceOrientation => SavedKind::FaceOrientation,
             ModifierKind::Size => SavedKind::Size,
             ModifierKind::Quality => SavedKind::Quality,
+            ModifierKind::Streamlines(s) => {
+                let (center, size) = match &s.region.shape {
+                    ClipShape::Box { center, size } => (*center, *size),
+                    _ => (Vec3::ZERO, Vec3::ONE),
+                };
+                SavedKind::Streamlines {
+                    vector: s.vector.clone(),
+                    center: center.to_array(),
+                    size: size.to_array(),
+                    show_widget: s.region.show_widget,
+                    seeds: s.seeds,
+                    both: s.both,
+                }
+            }
             ModifierKind::Streaklines(s) => {
                 let (center, size) = match &s.region.shape {
                     ClipShape::Box { center, size } => (*center, *size),
@@ -634,6 +658,9 @@ impl SavedModifier {
             SavedKind::FaceOrientation => ModifierKind::FaceOrientation,
             SavedKind::Size => ModifierKind::Size,
             SavedKind::Quality => ModifierKind::Quality,
+            SavedKind::Streamlines { vector, center, size, show_widget, seeds, both } => {
+                ModifierKind::Streamlines(Streamlines::sanitised(vector.clone(), Vec3::from(*center), Vec3::from(*size), *show_widget, *seeds, *both))
+            }
             SavedKind::Streaklines { center, size, show_widget, count, length, color, show_particles } => ModifierKind::Streaklines(Streaklines::sanitised(
                 Vec3::from(*center),
                 Vec3::from(*size),
@@ -867,6 +894,19 @@ mod tests {
                         parent: None,
                         enabled: true,
                         kind: SavedKind::Glyphs { vector: Some("v".into()), scale: 0.1, normalize: true, max_count: 500, show_data: false },
+                    },
+                    SavedModifier {
+                        id: 9,
+                        parent: None,
+                        enabled: true,
+                        kind: SavedKind::Streamlines {
+                            vector: Some("v".into()),
+                            center: [1.0, 2.0, 3.0],
+                            size: [0.5, 0.5, 2.0],
+                            show_widget: false,
+                            seeds: 77,
+                            both: false,
+                        },
                     },
                     SavedModifier {
                         id: 10,

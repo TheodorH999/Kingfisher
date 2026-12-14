@@ -77,6 +77,7 @@ impl Session {
                 ModifierKind::Threshold(t) => missing.extend(t.attribute.clone().filter(|a| !names.contains(a) && !COORDINATES.contains(&a.as_str()))),
                 ModifierKind::Glyphs(g) => missing.extend(g.vector.clone().filter(|v| v != SURFACE_NORMAL && !vectors.contains(v))),
                 ModifierKind::Displace(x) => missing.extend(x.vector.clone().filter(|v| !vectors.contains(v))),
+                ModifierKind::Streamlines(x) => missing.extend(x.vector.clone().filter(|v| !vectors.contains(v))),
                 ModifierKind::Isosurface(i) => missing.extend(i.attribute.clone().filter(|a| !names.contains(a))),
                 ModifierKind::Compare(c) => missing.extend(c.attribute.clone().filter(|a| !names.contains(a))),
                 _ => {}
@@ -109,6 +110,7 @@ fn bring_to(kind: &mut ModifierKind, b: &Bounds) {
         | ModifierKind::Slice(c)
         | ModifierKind::Mirror(c)
         | ModifierKind::Streaklines(Streaklines { region: c, .. })
+        | ModifierKind::Streamlines(Streamlines { region: c, .. })
         | ModifierKind::Outliers(Outliers { region: c, .. }) => match &mut c.shape {
             ClipShape::Plane => {
                 // Does the plane pass between the corners?

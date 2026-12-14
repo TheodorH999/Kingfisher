@@ -153,6 +153,8 @@ pub enum ModifierKind {
     Mirror(ClipPlane),
     /// The surface where an attribute has one value, inside a volume mesh.
     Isosurface(Isosurface),
+    /// Lines that follow a vector field through a volume mesh from seed points in a box.
+    Streamlines(Streamlines),
     /// How good the elements are: their shapes measured, as data on the cells.
     Quality,
     Threshold(Threshold),
@@ -185,6 +187,7 @@ impl ModifierKind {
             ModifierKind::Slice(_) => NewModifier::Slice,
             ModifierKind::Mirror(_) => NewModifier::Mirror,
             ModifierKind::Isosurface(_) => NewModifier::Isosurface,
+            ModifierKind::Streamlines(_) => NewModifier::Streamlines,
             ModifierKind::Quality => NewModifier::Quality,
             ModifierKind::Threshold(_) => NewModifier::Threshold,
             ModifierKind::Glyphs(_) => NewModifier::Glyphs,
@@ -207,6 +210,7 @@ impl ModifierKind {
             ModifierKind::Slice(_) => "Slice",
             ModifierKind::Mirror(_) => "Mirror",
             ModifierKind::Isosurface(_) => "Iso-surface",
+            ModifierKind::Streamlines(_) => "Streamlines",
             ModifierKind::Quality => "Element quality",
             ModifierKind::Threshold(_) => "Threshold",
             ModifierKind::Glyphs(_) => "Glyphs",
@@ -230,6 +234,7 @@ pub enum NewModifier {
     Slice,
     Mirror,
     Isosurface,
+    Streamlines,
     Quality,
     ClipPlane,
     Threshold,
@@ -266,6 +271,8 @@ pub fn dataset_fits(d: &Dataset, which: NewModifier) -> bool {
         NewModifier::Quality => !d.is_points(),
         // Needs the cells of a volume mesh.
         NewModifier::Isosurface => d.active_volume().is_some(),
+        // Needs a volume mesh with a vector among its data.
+        NewModifier::Streamlines => d.active_volume().is_some() && !kf_core::vector_groups(&d.attr_names).is_empty(),
         // Compares two sequences, or two single files, of particles or of surfaces.
         NewModifier::Compare => true,
         // These follow particles from frame to frame.
@@ -294,7 +301,9 @@ pub fn applies(d: &Dataset, kind: &ModifierKind) -> bool {
         // What it judges by or shows has to be there. (With nothing chosen it does nothing anywhere.)
         ModifierKind::Threshold(t) => t.attribute.as_deref().is_none_or(has),
         ModifierKind::Glyphs(g) => g.vector.as_ref().is_none_or(|v| if v == SURFACE_NORMAL { !d.is_points() } else { has_vector(v) }),
-        ModifierKind::Pathlines(_) | ModifierKind::Streaklines(_) | ModifierKind::Compare(_) | ModifierKind::Isosurface(_) => dataset_fits(d, kind.sort()),
+        ModifierKind::Pathlines(_) | ModifierKind::Streaklines(_) | ModifierKind::Compare(_) | ModifierKind::Isosurface(_) | ModifierKind::Streamlines(_) => {
+            dataset_fits(d, kind.sort())
+        }
         // These work on anything, or see to it themselves: a slice and outliers only cut meshes and mark points,
         // faces are shaded on meshes only, and a displacement skips vectors that are not there.
         ModifierKind::Axes(_)
@@ -603,6 +612,41 @@ impl Isosurface {
             levels.push(IsoLevel { value: 0.0, opacity: 1.0 });
         }
         Self { attribute, levels, hide_data, smooth }
+    }
+}
+
+/// The most seed points one streamlines modifier has.
+pub const MAX_STREAM_SEEDS: u32 = 5000;
+
+/// Lines that follow a vector attribute through a volume mesh, from seed points spread through a box.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Streamlines {
+    /// Name of the vector group, `None` until one is chosen.
+    pub vector: Option<String>,
+    /// The box the seeds are spread in (`shape` is always a box here), with the widget flag of the viewport box.
+    pub region: ClipPlane,
+    /// About this many seed points.
+    pub seeds: u32,
+    /// Follow the flow back to where it came from as well as forward.
+    pub both: bool,
+}
+
+impl Streamlines {
+    /// A box of a quarter of the size of `bounds` in its middle.
+    pub fn around(bounds: Option<Bounds>, vector: Option<String>) -> Self {
+        let (center, size) = bounds.map_or((Vec3::ZERO, Vec3::ONE), |b| (b.center(), (b.max - b.min) * 0.25));
+        Self { vector, region: ClipPlane { shape: ClipShape::Box { center, size }, ..ClipPlane::plane(center, Vec3::X) }, seeds: 100, both: true }
+    }
+
+    /// Settings from saved numbers, kept inside what makes sense.
+    pub fn sanitised(vector: Option<String>, center: Vec3, size: Vec3, show_widget: bool, seeds: u32, both: bool) -> Self {
+        let (center, size) = if center.is_finite() && size.is_finite() { (center, size.abs()) } else { (Vec3::ZERO, Vec3::ONE) };
+        Self {
+            vector,
+            region: ClipPlane { show_widget, shape: ClipShape::Box { center, size }, ..ClipPlane::plane(center, Vec3::X) },
+            seeds: seeds.clamp(1, MAX_STREAM_SEEDS),
+            both,
+        }
     }
 }
 
