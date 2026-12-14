@@ -35,6 +35,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev mesa-vulkan-drivers
 
+      - name: NASM (the video encoder's assembly)
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then sudo apt-get install -y nasm; else choco install nasm -y && echo "C:\\Program Files\\NASM" >> "$GITHUB_PATH"; fi
+        shell: bash
+
       - name: Rust
         run: |
           rustup update stable

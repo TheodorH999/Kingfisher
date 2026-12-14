@@ -124,7 +124,7 @@ impl Export {
             return Ok(false);
         }
         if let Sink::Mp4(w, _) = &mut self.sink {
-            w.close();
+            w.close()?;
         }
         self.finish(tl);
         Ok(true)

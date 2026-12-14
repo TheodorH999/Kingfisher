@@ -525,7 +525,7 @@ impl App {
                     }
                     if ui
                         .button(format!("Export all {frames} frames as MP4"))
-                        .on_hover_text("One H.264 video of every timeline frame, at the frame rate and bitrate above (sides are rounded down to even numbers)")
+                        .on_hover_text("One AV1 video of every timeline frame, at the frame rate and bitrate above (sides are rounded down to even numbers). Encoding takes about half a second per full-HD frame. Plays in VLC, browsers and recent QuickTime; some older players need an AV1 extension.")
                         .on_disabled_hover_text("Open a numbered file sequence first")
                         .clicked()
                     {

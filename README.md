@@ -6,7 +6,7 @@ A desktop viewer for meshes, point clouds and numbered file sequences, built for
 
 ## Build and run
 
-You need a recent stable Rust (1.95 or newer) and a C++ compiler for the H.264 encoder (on macOS: the Xcode command line tools).
+You need a recent stable Rust (1.95 or newer). The video encoder has assembly code for speed, so you also need [NASM](https://www.nasm.us) on x86-64 machines (`brew install nasm`, `apt install nasm`, or `choco install nasm`), and a C compiler on ARM ones (on macOS: the Xcode command line tools).
 
 ```sh
 cargo run --release                          # start with the welcome window
@@ -71,7 +71,7 @@ Use release builds: debug builds are much slower with large data.
 **Output and workflow**
 - PNG screenshots at any size, optionally with a transparent background
 - Text on renders and videos: frame number, time, own labels and the color bar (drag it to move it, drag its corner to resize it), previewed in the view
-- Export of a sequence as PNG frames or as an MP4 video
+- Export of a sequence as PNG frames or as an MP4 video (AV1, which some older players cannot show)
 - Reload (`R`) files that were written again (settings and modifiers stay), pick up the new frames of sequences and new files in opened folders
 - Sessions: save and reopen the whole setup; the last session is saved automatically
 - Undo and redo of changes to datasets, groups and modifiers, with a history list to jump to any step
@@ -150,10 +150,8 @@ cargo fmt --all
 
 With `KF_REQUIRE_GPU=1` a missing GPU is a failure instead; the [CI workflow](.github/workflows/ci.yml) sets it and runs on Linux and Windows.
 
-Run the tests in release mode; some interface tests trip debug assertions inside egui.
-
 ## License
 
 [MIT](LICENSE). Some colormaps come from others and keep their own terms: see [THIRD_PARTY.md](THIRD_PARTY.md).
 
-Video export compiles the OpenH264 encoder from source. H.264 is covered by patents, and Cisco's patent license applies only to the binaries Cisco itself distributes.
+Video is encoded as AV1 with [rav1e](https://github.com/xiph/rav1e) (BSD-2-Clause), which is free of royalties, unlike H.264. AV1 files play in VLC, browsers and recent QuickTime; older players, and some editors and presentation programs, need an AV1 extension. Encoding is slow: about half a second for each full-HD frame.
