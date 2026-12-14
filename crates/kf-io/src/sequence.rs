@@ -25,7 +25,19 @@ pub fn is_supported(p: &Path) -> bool {
         )
 }
 
-/// Replace directories by the supported files they contain.
+/// Leave out the files that are pieces of a parallel file (`.pvtu`, `.pvti`, ...) among them: the parallel file stands for
+/// them, and opened as well they would show the same data again (and run together as a sequence of their own).
+fn without_pieces(files: Vec<PathBuf>) -> Vec<PathBuf> {
+    let name = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let pieces: std::collections::HashSet<PathBuf> = files.iter().flat_map(|f| crate::vtu::pieces_of(f)).map(|p| name(&p)).collect();
+    if pieces.is_empty() {
+        return files;
+    }
+    files.into_iter().filter(|f| !pieces.contains(&name(f))).collect()
+}
+
+/// Replace directories by the supported files they contain. The pieces of a parallel file are left out when the
+/// parallel file is there too, as ParaView does in its file dialog.
 pub fn expand_dirs(paths: Vec<PathBuf>) -> Vec<PathBuf> {
     let mut out = vec![];
     for p in paths {
@@ -48,7 +60,7 @@ pub fn expand_dirs(paths: Vec<PathBuf>) -> Vec<PathBuf> {
             }
         }
     }
-    out
+    without_pieces(out)
 }
 
 /// The frames of a ParaView collection: the files it lists, one for each time.
@@ -183,6 +195,36 @@ mod tests {
             assert!(is_supported(Path::new(f)), "{f}");
         }
         assert!(!is_supported(Path::new("a.txt")));
+    }
+
+    #[test]
+    fn the_pieces_of_a_parallel_file_are_not_opened_besides_it() {
+        let dir = std::env::temp_dir().join(format!("kf_pieces_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["p_0.vtu", "p_1.vtu", "other.vtu", "q_0.vtu", "q_1.vtu"] {
+            std::fs::write(dir.join(f), "x").unwrap();
+        }
+        let parallel = |ty: &str, files: &[&str]| {
+            let pieces: String = files.iter().map(|f| format!("<Piece Source=\"{f}\"/>")).collect();
+            format!("<VTKFile type=\"P{ty}\"><P{ty} GhostLevel=\"0\">{pieces}</P{ty}></VTKFile>")
+        };
+        std::fs::write(dir.join("p.pvtu"), parallel("UnstructuredGrid", &["p_0.vtu", "p_1.vtu"])).unwrap();
+        let names = |v: Vec<PathBuf>| v.iter().map(|p| p.file_name().unwrap().to_str().unwrap().to_string()).collect::<Vec<_>>();
+        // A folder: the pieces of `p.pvtu` stay out; `q_0` and `q_1` have no parallel file, and stay.
+        assert_eq!(names(expand_dirs(vec![dir.clone()])), ["other.vtu", "p.pvtu", "q_0.vtu", "q_1.vtu"]);
+        // Selected one by one, the same.
+        let all: Vec<PathBuf> = ["p_0.vtu", "p.pvtu", "p_1.vtu", "other.vtu"].iter().map(|f| dir.join(f)).collect();
+        assert_eq!(names(expand_dirs(all)), ["p.pvtu", "other.vtu"]);
+        // A piece on its own is still opened.
+        assert_eq!(names(expand_dirs(vec![dir.join("p_0.vtu")])), ["p_0.vtu"]);
+        // Every kind of parallel file names its pieces.
+        for (ty, ext) in [("ImageData", "pvti"), ("StructuredGrid", "pvts"), ("RectilinearGrid", "pvtr"), ("PolyData", "pvtp")] {
+            let path = dir.join(format!("x.{ext}"));
+            std::fs::write(&path, parallel(ty, &["a.piece", "b.piece"])).unwrap();
+            assert_eq!(names(crate::vtu::pieces_of(&path)), ["a.piece", "b.piece"], "{ext}");
+        }
+        assert!(crate::vtu::pieces_of(&dir.join("other.vtu")).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

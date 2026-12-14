@@ -532,6 +532,24 @@ pub(crate) fn collection(path: &Path) -> Result<Vec<(f64, std::path::PathBuf)>, 
     Ok(out)
 }
 
+/// The piece files a parallel file (`.pvtu`, `.pvtp`, `.pvti`, `.pvts`, `.pvtr`) names, next to it; none for any other
+/// file, or one that cannot be read.
+pub(crate) fn pieces_of(path: &Path) -> Vec<std::path::PathBuf> {
+    let parallel = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .is_some_and(|e| matches!(e.as_str(), "pvtu" | "pvtp" | "pvti" | "pvts" | "pvtr"));
+    if !parallel {
+        return vec![];
+    }
+    let Ok(bytes) = std::fs::read(path) else { return vec![] };
+    let Ok(xml) = parse(&bytes) else { return vec![] };
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let Some(grid) = xml.child("VTKFile").and_then(|f| f.children.iter().find(|c| c.name.starts_with('P'))) else { return vec![] };
+    grid.children.iter().filter(|c| c.name == "Piece").filter_map(|p| p.attr("Source")).map(|s| dir.join(s)).collect()
+}
+
 pub fn load(path: &Path) -> Result<Geometry, LoadError> {
     let (points, cells, data) = read(path)?;
     Ok(build(points, &cells, data))
