@@ -269,7 +269,8 @@ struct Globals {
     cam_right: [f32; 4],
     cam_up: [f32; 4],
     specular: f32,
-    _pad: [f32; 3],
+    up_axis: u32,
+    _pad: [f32; 2],
 }
 
 #[repr(C)]
@@ -2146,7 +2147,8 @@ impl Renderer {
             cam_right: camera.view().row(0).truncate().extend(0.0).to_array(),
             cam_up: camera.view().row(1).truncate().extend(0.0).to_array(),
             specular: if self.highlights { 1.0 } else { 0.0 },
-            _pad: [0.0; 3],
+            up_axis: camera.up_axis.min(2) as u32,
+            _pad: [0.0; 2],
         };
         queue.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&globals));
         for o in &self.objects {

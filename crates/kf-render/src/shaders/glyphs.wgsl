@@ -43,6 +43,6 @@ struct GOut {
     let n = normalize(in.normal);
     let v = select(normalize(g.eye.xyz - in.world), normalize(g.eye.xyz), g.eye.w == 0.0);
     let ndl = abs(dot(n, v));
-    let ambient = mix(0.18, 0.34, n.z * 0.5 + 0.5);
+    let ambient = mix(0.18, 0.34, comp(n, g.up_axis) * 0.5 + 0.5);
     return vec4<f32>(in.color * (ambient + 0.72 * ndl), 1.0);
 }

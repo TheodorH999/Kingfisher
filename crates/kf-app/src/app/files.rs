@@ -107,6 +107,7 @@ impl App {
         let mut s = self.session.capture();
         s.camera = Some(persist::camera_to_saved(&self.camera));
         s.ortho = self.camera.ortho;
+        s.up_axis = Some(self.camera.up_axis as u8);
         s.show_axes = self.show_axes;
         s.overlay = Some(self.shot.text.clone());
         if let Some(v) = &mut s.view {
@@ -145,8 +146,13 @@ impl App {
         match persist::load(path) {
             Ok(saved) => {
                 self.session.restore(ctx, &saved);
-                self.restore_camera =
-                    saved.camera.and_then(persist::camera_from_saved).filter(|_| !self.session.datasets.is_empty()).map(|c| Camera { ortho: saved.ortho, ..c });
+                let up_axis = saved.up_axis.map_or(2, |a| a.min(2) as usize);
+                self.camera.up_axis = up_axis;
+                self.restore_camera = saved.camera.and_then(persist::camera_from_saved).filter(|_| !self.session.datasets.is_empty()).map(|c| Camera {
+                    ortho: saved.ortho,
+                    up_axis,
+                    ..c
+                });
                 self.show_axes = saved.show_axes;
                 self.shot.text = saved.overlay.clone().unwrap_or_default();
                 self.show_stats = saved.view.as_ref().is_some_and(|v| v.stats);

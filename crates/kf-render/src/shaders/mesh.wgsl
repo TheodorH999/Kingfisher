@@ -22,7 +22,7 @@ fn shade(in: VsOut, front: bool) -> vec3<f32> {
     let v = select(normalize(g.eye.xyz - in.world), normalize(g.eye.xyz), g.eye.w == 0.0);
     if (dot(n, v) < 0.0) { n = -n; }
     let ndl = clamp(dot(n, v), 0.0, 1.0);
-    let ambient = mix(0.18, 0.34, n.z * 0.5 + 0.5);
+    let ambient = mix(0.18, 0.34, comp(n, g.up_axis) * 0.5 + 0.5);
     let spec = pow(ndl, 48.0) * 0.25 * g.specular;
     var base = base_color(in.world, in.scalar);
     if ((o.face_orient & 1u) != 0u) {

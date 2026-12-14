@@ -85,7 +85,27 @@ impl ViewTurn {
     }
 }
 
-/// Orbit camera, Z-up.
+/// Turn a direction as the camera works it out (with Z up) into the world's, whose up axis is `up_axis` (0 X, 1 Y,
+/// 2 Z). The turn is a rotation, so right-handed stays right-handed: Y up has X to the right and Z towards the viewer
+/// in the front view.
+fn to_world(up_axis: usize, v: Vec3) -> Vec3 {
+    match up_axis {
+        0 => Vec3::new(v.z, v.x, v.y),
+        1 => Vec3::new(v.x, v.z, -v.y),
+        _ => v,
+    }
+}
+
+/// The other way round: a world direction as the camera works with it.
+fn to_local(up_axis: usize, v: Vec3) -> Vec3 {
+    match up_axis {
+        0 => Vec3::new(v.y, v.z, v.x),
+        1 => Vec3::new(v.x, -v.z, v.y),
+        _ => v,
+    }
+}
+
+/// Orbit camera. Which world axis is up is `up_axis` (Z unless told otherwise): the camera turns around it.
 #[derive(Clone, Debug)]
 pub struct Camera {
     pub target: Vec3,
@@ -97,11 +117,13 @@ pub struct Camera {
     pub ortho: bool,
     /// Orthographic only because an axis view switched it on; rotating the view undoes that.
     pub auto_ortho: bool,
+    /// The world axis that is up (0 X, 1 Y, 2 Z).
+    pub up_axis: usize,
 }
 
 impl Default for Camera {
     fn default() -> Self {
-        Self { target: Vec3::ZERO, distance: 5.0, yaw: -0.8, pitch: 0.5, fov_y: 45f32.to_radians(), ortho: false, auto_ortho: false }
+        Self { target: Vec3::ZERO, distance: 5.0, yaw: -0.8, pitch: 0.5, fov_y: 45f32.to_radians(), ortho: false, auto_ortho: false, up_axis: 2 }
     }
 }
 
@@ -109,18 +131,18 @@ impl Camera {
     pub fn eye(&self) -> Vec3 {
         let (sp, cp) = self.pitch.sin_cos();
         let (sy, cy) = self.yaw.sin_cos();
-        self.target + self.distance * Vec3::new(cp * cy, cp * sy, sp)
+        self.target + self.distance * to_world(self.up_axis, Vec3::new(cp * cy, cp * sy, sp))
     }
 
-    /// The direction that is up on screen. It is Z, except straight above or below, where Z is no help: there the
+    /// The direction that is up on screen. It is the up axis, except straight above or below, where Z is no help: there the
     /// yaw says which way is up (looking down from the top with the default yaw of an axis view, Y points up).
     pub fn up(&self) -> Vec3 {
         let (sp, cp) = self.pitch.sin_cos();
         if cp.abs() < 1e-3 {
             let (sy, cy) = self.yaw.sin_cos();
-            Vec3::new(-sp.signum() * cy, -sp.signum() * sy, 0.0)
+            to_world(self.up_axis, Vec3::new(-sp.signum() * cy, -sp.signum() * sy, 0.0))
         } else {
-            Vec3::Z
+            to_world(self.up_axis, Vec3::Z)
         }
     }
 
@@ -216,6 +238,7 @@ impl Camera {
 
     /// Look along a world axis direction (camera sits on `dir` side of target).
     pub fn set_direction(&mut self, dir: Vec3) {
+        let dir = to_local(self.up_axis, dir);
         // Straight above or below is exactly that, turned so that X is to the right and Y up (Blender's top view).
         self.pitch = dir.z.clamp(-1.0, 1.0).asin();
         if dir.x.abs() + dir.y.abs() > 1e-6 {
@@ -437,5 +460,35 @@ mod tests {
         let fwd = (cam.target - cam.eye()).normalize();
         let right = fwd.cross(Vec3::Z).normalize();
         assert!(cam.project(cam.target + right, 1.0).unwrap().x > 0.1);
+    }
+
+    #[test]
+    fn any_axis_can_be_up_and_the_camera_turns_around_it() {
+        for up in 0..3 {
+            let axis = [Vec3::X, Vec3::Y, Vec3::Z][up];
+            let mut cam = Camera { up_axis: up, ..Camera::default() };
+            // Up on screen is the axis, however the view is orbited, and the eye is above the floor for a positive pitch.
+            for (yaw, pitch) in [(0.3, 0.4), (2.0, -0.7), (-1.0, 1.0)] {
+                (cam.yaw, cam.pitch) = (yaw, pitch);
+                assert!(cam.up().distance(axis) < 1e-5, "up {up}: {:?}", cam.up());
+                assert!(((cam.eye() - cam.target).normalize().dot(axis) - pitch.sin()).abs() < 1e-5);
+                // A proper view: right x up points at the viewer.
+                let back = (cam.eye() - cam.target).normalize();
+                assert!(cam.right().cross(cam.up()).dot(back) > 0.5 && cam.right().dot(back).abs() < 1e-5);
+            }
+            // Looking down the up axis, and from the side the front view has, round trip through the directions.
+            cam.set_direction(axis);
+            assert!((cam.eye() - cam.target).normalize().distance(axis) < 1e-5);
+            assert!(cam.up().dot(axis).abs() < 1e-5, "straight above, up is across the axis");
+            let side = [Vec3::Y, Vec3::Z, Vec3::X][up];
+            cam.set_direction(-side);
+            assert!((cam.eye() - cam.target).normalize().distance(-side) < 1e-5);
+            assert!(cam.up().distance(axis) < 1e-5);
+        }
+        // Y up: the front view looks from +Z, with X to the right.
+        let mut cam = Camera { up_axis: 1, ..Camera::default() };
+        cam.set_direction(Vec3::Z);
+        cam.pitch = 0.0;
+        assert!(cam.right().distance(Vec3::X) < 1e-4, "{:?}", cam.right());
     }
 }

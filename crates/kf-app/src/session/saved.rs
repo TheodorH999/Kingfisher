@@ -92,6 +92,7 @@ impl Session {
             end_frame: self.timeline.end,
             show_axes: [false; 3],
             ortho: false,
+            up_axis: None,
             face_orientation: false,
             background: Some(self.renderer.background),
             custom_colormaps: self.renderer.custom_colormaps().into_iter().map(|(_, _, src)| src.to_string()).collect(),

@@ -39,14 +39,15 @@ fn lines(xy: vec2<f32>, cell: f32) -> vec2<f32> {
     let near = unproject(in.ndc, 1.0);
     let far = unproject(in.ndc, 0.001);
     let dir = normalize(far - near);
-    let t = -near.z / select(dir.z, 1e-9, abs(dir.z) < 1e-9);
+    let up_dir = comp(dir, g.up_axis);
+    let t = -comp(near, g.up_axis) / select(up_dir, 1e-9, abs(up_dir) < 1e-9);
     let hit = near + dir * t;
-    let major = lines(hit.xy, g.grid_scale);
-    let minor = lines(hit.xy, g.grid_scale / max(g.grid_div, 1.0));
+    let major = lines(floor_xy(hit), g.grid_scale);
+    let minor = lines(floor_xy(hit), g.grid_scale / max(g.grid_div, 1.0));
     var a = max(major.x * major.y * 0.55, minor.x * minor.y * 0.22);
     // Not behind the viewer, and dimmer towards the horizon and far away.
     let away = length(hit - near) / max(g.view_scale, 1e-6);
-    a = a * select(0.0, 1.0, t > 0.0) * smoothstep(0.0, 0.08, abs(dir.z)) * (1.0 - smoothstep(6.0, 40.0, away));
+    a = a * select(0.0, 1.0, t > 0.0) * smoothstep(0.0, 0.08, abs(up_dir)) * (1.0 - smoothstep(6.0, 40.0, away));
     let clip = g.view_proj * vec4<f32>(hit, 1.0);
     var out: GridFrag;
     out.color = vec4<f32>(0.62, 0.64, 0.7, a);

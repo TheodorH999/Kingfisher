@@ -19,6 +19,9 @@ pub struct SavedSession {
     /// Orthographic instead of perspective camera.
     #[serde(default)]
     pub ortho: bool,
+    /// Which world axis is up (0 X, 1 Y, 2 Z); `None`: Z.
+    #[serde(default)]
+    pub up_axis: Option<u8>,
     /// The frame number shown on the timeline.
     pub frame_number: Option<i64>,
     pub fps: Option<f32>,
@@ -920,6 +923,7 @@ mod tests {
             show_axes: [true, false, true],
             face_orientation: false,
             ortho: true,
+            up_axis: Some(1),
             background: Some([[0.2, 0.3, 0.4], [0.0, 0.1, 0.2]]),
             custom_colormaps: vec![],
             rulers: vec![SavedRuler { name: "Ruler 1".into(), a: [0.0, 1.0, 2.0], b: [3.0, 1.0, 2.0], corner: Some([0.0, 0.0, 2.0]), visible: false }],

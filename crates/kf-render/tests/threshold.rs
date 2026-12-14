@@ -751,3 +751,30 @@ fn highlights_can_be_turned_off_and_leave_a_matt_surface() {
     let matt = sc.shot()[mid];
     assert!(shiny > matt + 20, "shiny {shiny}, matt {matt}");
 }
+
+#[test]
+fn the_floor_and_the_light_follow_whichever_axis_is_up() {
+    let mut mesh = grid_mesh();
+    mesh.compute_normals();
+    let Some(mut sc) = Scene::new(Geometry::Mesh(mesh)) else { return };
+    sc.renderer.grid.show = true;
+    let id = sc.id;
+    sc.renderer.object_mut(id).unwrap().style.color = [0.5, 0.5, 0.5, 1.0];
+    // Turning the world so that Y (or X) is up, and the data with it, is the same picture as before.
+    let shot = |sc: &mut Scene, up: usize| {
+        sc.cam = Camera { distance: 9.0, yaw: 0.5, pitch: 0.6, up_axis: up, ..Camera::default() };
+        sc.shot()
+    };
+    let z = shot(&mut sc, 2);
+    // The mesh lies in the plane z = 0; to be the floor of the picture for another up axis it is turned the same way.
+    for (up, turn) in [
+        (1, glam::Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+        (0, glam::Mat4::from_cols_array_2d(&[[0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]])),
+    ] {
+        // (The model matrix turns the Z-up world into the Y-up (or X-up) one: Z goes to the up axis.)
+        sc.renderer.object_mut(id).unwrap().model = turn;
+        let other = shot(&mut sc, up);
+        let diff = z.iter().zip(&other).map(|(a, b)| (*a as i32 - *b as i32).unsigned_abs() as u64).sum::<u64>() as f64 / z.len() as f64;
+        assert!(diff < 1.0, "up {up}: the picture differs by {diff} per byte");
+    }
+}

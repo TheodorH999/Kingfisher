@@ -304,6 +304,7 @@ impl App {
                 cavity: &mut self.session.renderer.cavity,
                 object_colors: &mut self.session.renderer.object_colors,
                 highlights: &mut self.session.renderer.highlights,
+                up_axis: &mut self.camera.up_axis,
                 outline: &mut self.show_outline,
             },
         );

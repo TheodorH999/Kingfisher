@@ -1,4 +1,8 @@
-struct Globals { view_proj: mat4x4<f32>, eye: vec4<f32>, viewport: vec2<f32>, grid_axis: u32, axes: u32, axes_far: f32, view_scale: f32, grid_scale: f32, grid_div: f32, bg_top: vec4<f32>, bg_bottom: vec4<f32>, inv_view_proj: mat4x4<f32>, cam_right: vec4<f32>, cam_up: vec4<f32>, specular: f32 };
+struct Globals { view_proj: mat4x4<f32>, eye: vec4<f32>, viewport: vec2<f32>, grid_axis: u32, axes: u32, axes_far: f32, view_scale: f32, grid_scale: f32, grid_div: f32, bg_top: vec4<f32>, bg_bottom: vec4<f32>, inv_view_proj: mat4x4<f32>, cam_right: vec4<f32>, cam_up: vec4<f32>, specular: f32, up_axis: u32 };
+
+// A component of a vector, by number, and the two across the up axis (the floor).
+fn comp(v: vec3<f32>, i: u32) -> f32 { return select(select(v.x, v.y, i == 1u), v.z, i == 2u); }
+fn floor_xy(v: vec3<f32>) -> vec2<f32> { return select(select(vec2<f32>(v.y, v.z), vec2<f32>(v.x, v.z), g.up_axis == 1u), v.xy, g.up_axis == 2u); }
 // color_mode: low byte = mode (0 solid, 1 per-point rgb, 2 coordinate, 3 scalar attribute),
 // second byte = coordinate axis (0 x, 1 y, 2 z)
 // edge_flags: bit 0 = feature edges only, bit 1 = also show boundary edges
