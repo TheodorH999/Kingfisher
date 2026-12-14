@@ -18,7 +18,10 @@ pub struct Group {
 
 pub fn is_supported(p: &Path) -> bool {
     crate::foam::case_of(p).is_some()
-        || matches!(p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(), Some("stl" | "ply" | "vtk" | "vtu" | "vtp"))
+        || matches!(
+            p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(),
+            Some("stl" | "ply" | "vtk" | "vtu" | "vtp" | "vti" | "vts" | "vtr" | "pvtu" | "pvtp" | "pvd" | "obj")
+        )
 }
 
 /// Replace directories by the supported files they contain.
@@ -45,6 +48,14 @@ pub fn expand_dirs(paths: Vec<PathBuf>) -> Vec<PathBuf> {
         }
     }
     out
+}
+
+/// The frames of a ParaView collection: the files it lists, one for each time.
+fn collection_group(path: &Path) -> Option<Group> {
+    let files = crate::vtu::collection(path).ok().filter(|f| !f.is_empty())?;
+    let name = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let numbers = crate::foam::numbers(&files);
+    Some(Group { name, frames: files.into_iter().zip(numbers).map(|((_, path), number)| FrameFile { number, path }).collect() })
 }
 
 /// The frames of an OpenFOAM case: its time directories (the case itself if there are none).
@@ -92,6 +103,12 @@ pub fn group(paths: &[PathBuf]) -> Vec<Group> {
             && let Some(case) = crate::foam::case_of(p)
         {
             cases.push(foam_group(&case));
+            continue;
+        }
+        if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pvd"))
+            && let Some(g) = collection_group(p)
+        {
+            cases.push(g);
             continue;
         }
         match key_of(p) {

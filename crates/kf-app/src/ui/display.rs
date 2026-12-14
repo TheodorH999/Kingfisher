@@ -107,7 +107,10 @@ impl App {
             let picked = if folder {
                 dialog.set_title("Folder with the new frames").pick_folder()
             } else {
-                dialog.set_title("File to read instead").add_filter("Geometry", &["stl", "ply", "vtk", "vtu", "vtp", "foam"]).pick_file()
+                dialog
+                    .set_title("File to read instead")
+                    .add_filter("Geometry", &["stl", "ply", "vtk", "vtu", "vtp", "vti", "vts", "vtr", "pvtu", "pvtp", "pvd", "obj", "foam"])
+                    .pick_file()
             };
             if let Some(path) = picked {
                 self.session.change_source(&ctx, id, path);

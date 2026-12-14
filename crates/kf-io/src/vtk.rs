@@ -1,4 +1,5 @@
-//! Legacy VTK reader (`.vtk`, ASCII and BINARY), for unstructured grids and polydata.
+//! Legacy VTK reader (`.vtk`, ASCII and BINARY), for unstructured grids and polydata, and structured points, structured
+//! grids and rectilinear grids (which are made of hexahedra, or quadrilaterals if flat).
 //!
 //! Volume cells (tetrahedra, hexahedra, wedges, pyramids) are shown by their outer surface: a
 //! face used by exactly one cell. Surface cells (triangles, quads, polygons, strips) are shown
@@ -46,6 +47,11 @@ impl<'a> Reader<'a> {
     }
 
     fn number(&mut self) -> Result<usize, LoadError> {
+        let w = self.word()?;
+        w.parse().or_else(|_| err(format!("expected a number, found '{w}'")))
+    }
+
+    fn float(&mut self) -> Result<f64, LoadError> {
         let w = self.word()?;
         w.parse().or_else(|_| err(format!("expected a number, found '{w}'")))
     }
@@ -213,14 +219,25 @@ pub fn load(path: &Path) -> Result<Geometry, LoadError> {
     let mut data = Section { point: vec![], cell: vec![] };
     let mut in_cells = false; // CELL_DATA seen last
     let mut section_n = 0usize;
+    let mut dims: Option<[usize; 3]> = None;
+    let (mut origin, mut spacing) = ([0.0f64; 3], [1.0f64; 3]);
+    let mut axes: [Vec<f32>; 3] = Default::default();
 
     while let Some(key) = r.token() {
         match key {
             "DATASET" => {
                 dataset = r.word()?.to_ascii_uppercase();
-                if dataset != "UNSTRUCTURED_GRID" && dataset != "POLYDATA" {
-                    return err(format!("dataset type {dataset} is not supported (unstructured grids and polydata are)"));
+                if !["UNSTRUCTURED_GRID", "POLYDATA", "STRUCTURED_POINTS", "STRUCTURED_GRID", "RECTILINEAR_GRID"].contains(&dataset.as_str()) {
+                    return err(format!("dataset type {dataset} is not supported"));
                 }
+            }
+            "DIMENSIONS" => dims = Some([r.number()?, r.number()?, r.number()?]),
+            "ORIGIN" => origin = [r.float()?, r.float()?, r.float()?],
+            "SPACING" | "ASPECT_RATIO" => spacing = [r.float()?, r.float()?, r.float()?],
+            "X_COORDINATES" | "Y_COORDINATES" | "Z_COORDINATES" => {
+                let n = r.number()?;
+                let ty = r.word()?.to_string();
+                axes[(key.as_bytes()[0] - b'X') as usize] = r.array(n, &ty, |v| v as f32)?;
             }
             "POINTS" => {
                 let n = r.number()?;
@@ -298,12 +315,38 @@ pub fn load(path: &Path) -> Result<Geometry, LoadError> {
             other => return err(format!("unsupported keyword '{other}'")),
         }
     }
+    // A structured data set: the points of a regular or rectilinear one follow from what it says, and the cells from its dimensions.
+    let structured = matches!(dataset.as_str(), "STRUCTURED_POINTS" | "STRUCTURED_GRID" | "RECTILINEAR_GRID");
+    let mut structured_cells = 0;
+    if structured {
+        let Some(d) = dims else { return err("a structured data set has no DIMENSIONS") };
+        match dataset.as_str() {
+            "STRUCTURED_POINTS" => points = crate::grid::regular_points(d, [0; 3], origin, spacing, None),
+            "RECTILINEAR_GRID" => {
+                if (0..3).any(|a| axes[a].len() != d[a]) {
+                    return err("the coordinates do not fit DIMENSIONS");
+                }
+                points = crate::grid::axes_points(&axes[0], &axes[1], &axes[2]);
+            }
+            _ => {}
+        }
+        if points.len() != d[0] * d[1] * d[2] {
+            return err(format!("{} points for the dimensions {} x {} x {}", points.len(), d[0], d[1], d[2]));
+        }
+        cells = crate::grid::block_cells(d);
+        structured_cells = crate::grid::cell_count(d);
+        if cells.len() != structured_cells {
+            // (A line or a point has no cells to show, and so no use for their data.)
+            data.cell.clear();
+        }
+    }
     if points.is_empty() {
         return err("the file has no points");
     }
 
     // The cells in VTK's order: an unstructured grid's as listed, polydata's verts, lines, polys, strips.
-    if dataset == "POLYDATA" {
+    if structured {
+    } else if dataset == "POLYDATA" {
         for c in [verts, lines, polys, strips].into_iter().flatten() {
             cells.append(c);
         }
@@ -321,7 +364,7 @@ pub fn load(path: &Path) -> Result<Geometry, LoadError> {
         }
     }
     for (name, v) in &data.cell {
-        if v.len() != cells.len() {
+        if v.len() != if structured { structured_cells } else { cells.len() } {
             return err(format!("cell data '{name}' has {} values for {} cells", v.len(), cells.len()));
         }
     }
@@ -601,5 +644,24 @@ mod tests {
                 attr(&m, a);
             }
         }
+    }
+
+    #[test]
+    fn structured_points_and_rectilinear_grids_are_blocks_of_cells() {
+        let p = write(
+            "sp.vtk",
+            b"# vtk DataFile Version 3.0\nx\nASCII\nDATASET STRUCTURED_POINTS\nDIMENSIONS 3 2 2\nORIGIN 1 0 0\nSPACING 0.5 1 2\n\
+              POINT_DATA 12\nSCALARS f float 1\nLOOKUP_TABLE default\n0 1 2 0 1 2 0 1 2 0 1 2\nCELL_DATA 2\nSCALARS c float 1\nLOOKUP_TABLE default\n10 20\n",
+        );
+        let m = mesh(load(&p).unwrap());
+        let v = m.volume.expect("cells");
+        assert_eq!((v.types.clone(), v.positions.len(), v.positions[11]), (vec![12, 12], 12, Vec3::new(2.0, 1.0, 2.0)));
+        assert_eq!(v.cell_attrs.iter().find(|a| a.name == "c").unwrap().values, vec![10.0, 20.0]);
+        let r = write(
+            "rg.vtk",
+            b"# vtk DataFile Version 3.0\nx\nASCII\nDATASET RECTILINEAR_GRID\nDIMENSIONS 2 2 1\nX_COORDINATES 2 float\n0 4\nY_COORDINATES 2 float\n0 3\nZ_COORDINATES 1 float\n5\n",
+        );
+        let m = mesh(load(&r).unwrap());
+        assert_eq!((m.indices.len() / 3, m.positions.iter().map(|p| p.z).sum::<f32>()), (2, 20.0));
     }
 }

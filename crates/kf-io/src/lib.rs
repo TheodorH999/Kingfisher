@@ -3,6 +3,8 @@ use kf_core::{FrameData, Geometry, Topology};
 use std::path::Path;
 
 mod foam;
+mod grid;
+mod obj;
 mod ply;
 mod sequence;
 mod stl;
@@ -56,8 +58,9 @@ pub fn load_lite(path: &Path) -> Result<Geometry, LoadError> {
         match ext.as_str() {
             "stl" => stl::load(path),
             "ply" => ply::load(path),
+            "obj" => obj::load(path),
             "vtk" => vtk::load(path),
-            "vtu" | "vtp" => vtu::load(path),
+            "vtu" | "vtp" | "vti" | "vts" | "vtr" | "pvtu" | "pvtp" => vtu::load(path),
             _ => Err(LoadError::UnsupportedExtension(ext)),
         }
     }?;
@@ -69,7 +72,11 @@ pub fn load_lite(path: &Path) -> Result<Geometry, LoadError> {
 /// Whether the meshes of a sequence in this format may differ from frame to frame (the cell formats, where a
 /// solver may remesh). Their frames bring their own connectivity.
 pub fn meshes_may_change(path: &Path) -> bool {
-    foam::case_of(path).is_some() || matches!(path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(), Some("vtk" | "vtu" | "vtp"))
+    foam::case_of(path).is_some()
+        || matches!(
+            path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(),
+            Some("vtk" | "vtu" | "vtp" | "vti" | "vts" | "vtr" | "pvtu" | "pvtp")
+        )
 }
 
 /// A loaded geometry as a frame of the sequence it belongs to.

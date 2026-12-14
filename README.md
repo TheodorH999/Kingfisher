@@ -24,8 +24,9 @@ Use release builds: debug builds are much slower with large data.
 | --- | --- |
 | PLY | ASCII and binary (little and big endian): points or faces, vertex colors, any further vertex properties as attributes |
 | STL | ASCII and binary |
-| VTK (legacy `.vtk`) | ASCII and binary unstructured grids and polydata: surface cells and volume cells (tetrahedra, hexahedra, voxels, wedges, pyramids), point and cell data |
-| VTK XML (`.vtu`, `.vtp`) | Unstructured grids and polydata, with the data as text, base64 or appended (raw or base64), zlib-compressed or not, in one or several pieces |
+| Wavefront OBJ | Vertices (with colors if given) and faces of any size (cut into triangles); without faces a point cloud. Normals, textures and materials are not used |
+| VTK (legacy `.vtk`) | ASCII and binary unstructured grids, polydata, structured points, structured and rectilinear grids (these are shown as hexahedra, or quadrilaterals if flat): surface cells and volume cells (tetrahedra, hexahedra, voxels, wedges, pyramids), point and cell data |
+| VTK XML (`.vtu`, `.vtp`, `.vti`, `.vts`, `.vtr`, `.pvtu`, `.pvtp`, `.pvd`) | Unstructured grids, polydata, image data, structured and rectilinear grids (the last three as hexahedra, or quadrilaterals if flat), with the data as text, base64 or appended (raw or base64), zlib-compressed or not, in one or several pieces. A parallel file (`.pvtu`, `.pvtp`) is its piece files joined, points at the same place with the same values welded. A ParaView collection (`.pvd`) opens as a sequence, one frame for each time (the first part of it) |
 | OpenFOAM (a case folder, or the `.foam` file in it) | `constant/polyMesh` and the cell fields of the time folders (`volScalarField`, `volVectorField`, symmetric and full tensors), ASCII or binary, also gzipped. Each time folder is a frame. Hexahedra, prisms, pyramids and tetrahedra stay what they are; other polyhedra are cut into tetrahedra and pyramids. Boundary patches, point fields and decomposed (`processor*`) cases are not read |
 
 - **Sequences:** files that differ only in a trailing number (`frame_0001.ply`, `frame_0002.ply`, ...) open as one animated dataset. A point cloud may change its number of points. STL and PLY meshes must keep their connectivity; VTK and VTK XML meshes may change completely from frame to frame (a solver that remeshes).
@@ -120,7 +121,7 @@ Floating windows (Render, shortcuts, background, history, the add menus) close o
 - Pathlines and streaklines follow a particle by its place in the file, so all frames must list the particles in the same order.
 - Clipping to a mesh needs a closed surface, and samples it on a 128³ grid.
 - Volume rendering samples the cells on a regular grid (256 along the longest side by default), so smaller cells are lost; every new frame of a sequence is sampled again. Translucent surfaces and overlapping volumes do not blend exactly with it, and a click picks the cell on the outer surface.
-- There is no HDF5 support yet, and of the VTK XML family only `.vtu` and `.vtp` are read (no image data, structured grids or parallel `.pvtu`; LZ4 and LZMA compression are not understood).
+- There is no HDF5 support yet, and of the VTK XML family `.vtu`, `.vtp`, `.vti`, `.vts`, `.vtr`, `.pvtu` and `.pvtp` are read (no parallel `.pvti`, `.pvts` or `.pvtr`; LZ4 and LZMA compression are not understood). Structured grids are turned into cells, which is heavy for very large image volumes.
 
 ## Development
 

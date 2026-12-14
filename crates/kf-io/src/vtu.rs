@@ -1,10 +1,12 @@
-//! VTK XML reader (`.vtu` unstructured grids and `.vtp` polydata).
+//! VTK XML reader (`.vtu` unstructured grids, `.vtp` polydata, `.vti` image data, `.vts` structured and `.vtr`
+//! rectilinear grids, and the parallel `.pvtu` and `.pvtp`).
 //!
 //! Data may be written as text (`ascii`), as base64 inside the element (`binary`) or after the XML in an
 //! `AppendedData` block (raw or base64); zlib compression is understood. Like the legacy reader, volume cells are
 //! shown by their outer surface (and kept for cutting), surface cells as they are, and a file without any surface
 //! becomes a point cloud. Vectors become three attributes `name_x`, `name_y`, `name_z`.
-//! Several pieces are joined into one mesh. Image data, rectilinear and structured grids are not read.
+//! Several pieces are joined into one mesh. Image data, rectilinear and structured grids are made of hexahedra (or
+//! quadrilaterals, if flat). A parallel file (`.pvtu`, `.pvtp`) is the pieces it names, joined where they meet.
 use crate::LoadError;
 use crate::vtk::{Cells, Section, build, push_components};
 use glam::Vec3;
@@ -293,33 +295,86 @@ fn cells_of(fmt: &Format, parent: &Node, types: Option<&Node>, fixed: u8) -> Res
     Ok(Cells { types, offsets, conn })
 }
 
-/// The points, cells and data of one `Piece`.
-fn piece(fmt: &Format, piece: &Node, polydata: bool) -> Result<(Vec<Vec3>, Cells, Section), LoadError> {
-    let npts = piece.number("NumberOfPoints")?;
-    let Some(coords) = piece.child("Points").and_then(|p| p.child("DataArray")) else { return err("a piece has no points") };
-    let c = fmt.array(coords, |v| v as f32)?;
-    if c.len() != npts * 3 {
-        return err(format!("{} coordinates for {npts} points", c.len()));
-    }
-    let points: Vec<Vec3> = c.as_chunks::<3>().0.iter().map(|c| Vec3::new(c[0], c[1], c[2])).collect();
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Unstructured,
+    Poly,
+    Image,
+    Rectilinear,
+    Structured,
+}
 
-    let mut cells = Cells::default();
-    if polydata {
-        // The cells come in this order, and so does their data.
-        for (name, ty) in [("Verts", 1), ("Lines", 4), ("Strips", 6), ("Polys", 7)] {
-            if let Some(part) = piece.child(name) {
-                cells.append(cells_of(fmt, part, None, ty)?);
-            }
-        }
-    } else if let Some(part) = piece.child("Cells") {
-        cells = cells_of(fmt, part, Some(array_named(part, "types")?), 0)?;
+/// The numbers of an attribute such as `Extent="0 4 0 2 0 0"`.
+fn numbers<T: std::str::FromStr, const N: usize>(node: &Node, key: &str) -> Result<Option<[T; N]>, LoadError> {
+    let Some(v) = node.attr(key) else { return Ok(None) };
+    let list: Vec<T> = v.split_ascii_whitespace().filter_map(|w| w.parse().ok()).collect();
+    match list.try_into() {
+        Ok(a) => Ok(Some(a)),
+        Err(_) => err(format!("{key}=\"{v}\" should be {N} numbers")),
     }
-    if cells.offsets.is_empty() {
-        cells.offsets.push(0);
+}
+
+/// The points, cells and data of one `Piece` of a data set `grid`.
+fn piece(fmt: &Format, grid: &Node, piece: &Node, kind: Kind) -> Result<(Vec<Vec3>, Cells, Section), LoadError> {
+    let (points, mut cells, npts, ncells);
+    if matches!(kind, Kind::Unstructured | Kind::Poly) {
+        npts = piece.number("NumberOfPoints")?;
+        let Some(coords) = piece.child("Points").and_then(|p| p.child("DataArray")) else { return err("a piece has no points") };
+        let c = fmt.array(coords, |v| v as f32)?;
+        if c.len() != npts * 3 {
+            return err(format!("{} coordinates for {npts} points", c.len()));
+        }
+        points = c.as_chunks::<3>().0.iter().map(|c| Vec3::new(c[0], c[1], c[2])).collect();
+        let mut found = Cells::default();
+        if kind == Kind::Poly {
+            // The cells come in this order, and so does their data.
+            for (name, ty) in [("Verts", 1), ("Lines", 4), ("Strips", 6), ("Polys", 7)] {
+                if let Some(part) = piece.child(name) {
+                    found.append(cells_of(fmt, part, None, ty)?);
+                }
+            }
+        } else if let Some(part) = piece.child("Cells") {
+            found = cells_of(fmt, part, Some(array_named(part, "types")?), 0)?;
+        }
+        if found.offsets.is_empty() {
+            found.offsets.push(0);
+        }
+        ncells = found.len();
+        cells = found;
+    } else {
+        let Some(extent) = numbers::<i64, 6>(piece, "Extent")?.or(numbers::<i64, 6>(grid, "WholeExtent")?) else { return err("a piece has no extent") };
+        let Some(dims) = crate::grid::dims_of(extent) else { return err("an extent is empty") };
+        npts = dims[0] * dims[1] * dims[2];
+        points = match kind {
+            Kind::Image => {
+                let origin = numbers::<f64, 3>(grid, "Origin")?.unwrap_or([0.0; 3]);
+                let spacing = numbers::<f64, 3>(grid, "Spacing")?.unwrap_or([1.0; 3]);
+                crate::grid::regular_points(dims, [extent[0], extent[2], extent[4]], origin, spacing, numbers::<f64, 9>(grid, "Direction")?)
+            }
+            Kind::Rectilinear => {
+                let Some(coords) = piece.child("Coordinates") else { return err("a rectilinear piece has no coordinates") };
+                let axes: Vec<Vec<f32>> =
+                    coords.children.iter().filter(|c| c.name == "DataArray").map(|a| fmt.array(a, |v| v as f32)).collect::<Result<_, _>>()?;
+                if axes.len() != 3 || (0..3).any(|a| axes[a].len() != dims[a]) {
+                    return err("the coordinates do not fit the extent");
+                }
+                crate::grid::axes_points(&axes[0], &axes[1], &axes[2])
+            }
+            _ => {
+                let Some(coords) = piece.child("Points").and_then(|p| p.child("DataArray")) else { return err("a piece has no points") };
+                let c = fmt.array(coords, |v| v as f32)?;
+                if c.len() != npts * 3 {
+                    return err(format!("{} coordinates for {npts} points", c.len()));
+                }
+                c.as_chunks::<3>().0.iter().map(|c| Vec3::new(c[0], c[1], c[2])).collect()
+            }
+        };
+        cells = crate::grid::block_cells(dims);
+        ncells = crate::grid::cell_count(dims);
     }
 
     let mut data = Section { point: vec![], cell: vec![] };
-    for (tag, count, out) in [("PointData", npts, &mut data.point), ("CellData", cells.len(), &mut data.cell)] {
+    for (tag, count, out) in [("PointData", npts, &mut data.point), ("CellData", ncells, &mut data.cell)] {
         for array in piece.child(tag).map_or(&[][..], |n| &n.children[..]).iter().filter(|a| a.name == "DataArray") {
             // (Text arrays are of no use here.)
             if array.attr("type") == Some("String") {
@@ -334,19 +389,94 @@ fn piece(fmt: &Format, piece: &Node, polydata: bool) -> Result<(Vec<Vec3>, Cells
             push_components(out, name, ncomp, values);
         }
     }
+    // A line or a point of a structured grid has no cells to show, and so no use for their data.
+    if cells.len() != ncells && !matches!(kind, Kind::Unstructured | Kind::Poly) {
+        data.cell.clear();
+    }
+    if cells.offsets.is_empty() {
+        cells.offsets.push(0);
+    }
     Ok((points, cells, data))
 }
 
-pub fn load(path: &Path) -> Result<Geometry, LoadError> {
+type Parts = (Vec<Vec3>, Cells, Section);
+
+/// Join pieces one after the other. With `weld`, points of different pieces at the same place with the same values
+/// are one (the pieces of a parallel run meet at their borders).
+fn join(parts: Vec<Parts>, weld: bool) -> Result<Parts, LoadError> {
+    let (mut points, mut cells, mut data): (Vec<Vec3>, Cells, Option<Section>) = (vec![], Cells::default(), None);
+    for (pts, mut cs, d) in parts {
+        let base = points.len() as u32;
+        cs.conn.iter_mut().for_each(|i| *i += base);
+        points.extend(pts);
+        cells.append(cs);
+        match &mut data {
+            None => data = Some(d),
+            Some(all) => {
+                let same = |a: &[(String, Vec<f32>)], b: &[(String, Vec<f32>)]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.0 == y.0);
+                if !same(&all.point, &d.point) || !same(&all.cell, &d.cell) {
+                    return err("the pieces do not have the same data");
+                }
+                for (a, b) in all.point.iter_mut().zip(d.point).chain(all.cell.iter_mut().zip(d.cell)) {
+                    a.1.extend(b.1);
+                }
+            }
+        }
+    }
+    let Some(mut data) = data else { return err("the file has no piece") };
+    if points.is_empty() {
+        return err("the file has no points");
+    }
+    if cells.offsets.is_empty() {
+        cells.offsets.push(0);
+    }
+    if weld {
+        let mut seen: rustc_hash::FxHashMap<[u32; 4], u32> = rustc_hash::FxHashMap::default();
+        let (mut remap, mut keep) = (Vec::with_capacity(points.len()), vec![]);
+        for (i, p) in points.iter().enumerate() {
+            // What identifies a point: where it is and what its values are.
+            let values = data.point.iter().fold(0u32, |h, (_, v)| h.rotate_left(5) ^ v[i].to_bits()).wrapping_mul(0x9E37_79B1);
+            let key = [p.x.to_bits(), p.y.to_bits(), p.z.to_bits(), values];
+            let at = *seen.entry(key).or_insert_with(|| {
+                keep.push(i);
+                keep.len() as u32 - 1
+            });
+            remap.push(at);
+        }
+        cells.conn.iter_mut().for_each(|c| *c = remap[*c as usize]);
+        points = keep.iter().map(|&i| points[i]).collect();
+        for (_, v) in &mut data.point {
+            *v = keep.iter().map(|&i| v[i]).collect();
+        }
+    }
+    Ok((points, cells, data))
+}
+
+/// The points, cells and data of a VTK XML file; of a parallel one (`.pvtu`, `.pvtp`), of all the pieces it names.
+pub(crate) fn read(path: &Path) -> Result<Parts, LoadError> {
     let bytes = std::fs::read(path)?;
     // The appended data is not XML: it begins after an underscore and may hold anything.
     let appended_tag = find(&bytes, b"<AppendedData");
     let xml = parse(&bytes[..appended_tag.unwrap_or(bytes.len())])?;
     let Some(file) = xml.child("VTKFile") else { return err("not a VTK XML file") };
-    let polydata = match file.attr("type") {
-        Some("UnstructuredGrid") => false,
-        Some("PolyData") => true,
-        Some(other) => return err(format!("data set type {other} is not supported (unstructured grids and polydata are)")),
+    let kind = match file.attr("type") {
+        Some("UnstructuredGrid") => Kind::Unstructured,
+        Some("PolyData") => Kind::Poly,
+        Some("ImageData") => Kind::Image,
+        Some("RectilinearGrid") => Kind::Rectilinear,
+        Some("StructuredGrid") => Kind::Structured,
+        Some(t @ ("PUnstructuredGrid" | "PPolyData")) => {
+            // The pieces are files of their own, next to this one.
+            let Some(grid) = file.children.iter().find(|c| c.name == t) else { return err("the file holds no data set") };
+            let dir = path.parent().unwrap_or(Path::new("."));
+            let mut parts = vec![];
+            for p in grid.children.iter().filter(|c| c.name == "Piece") {
+                let Some(source) = p.attr("Source") else { return err("a piece names no file") };
+                parts.push(read(&dir.join(source))?);
+            }
+            return join(parts, true);
+        }
+        Some(other) => return err(format!("data set type {other} is not supported")),
         None => return err("the file has no type"),
     };
     let compressed = match file.attr("compressor") {
@@ -371,39 +501,39 @@ pub fn load(path: &Path) -> Result<Geometry, LoadError> {
         compressed,
         appended,
     };
-    let grid = match file.children.iter().find(|c| c.name == "UnstructuredGrid" || c.name == "PolyData") {
-        Some(g) => g,
-        None => return err("the file holds no data set"),
+    let name = match kind {
+        Kind::Unstructured => "UnstructuredGrid",
+        Kind::Poly => "PolyData",
+        Kind::Image => "ImageData",
+        Kind::Rectilinear => "RectilinearGrid",
+        Kind::Structured => "StructuredGrid",
     };
+    let Some(grid) = file.children.iter().find(|c| c.name == name) else { return err("the file holds no data set") };
+    let parts = grid.children.iter().filter(|c| c.name == "Piece").map(|p| piece(&fmt, grid, p, kind)).collect::<Result<Vec<_>, _>>()?;
+    join(parts, false)
+}
 
-    // Pieces are joined one after the other.
-    let (mut points, mut cells, mut data): (Vec<Vec3>, Cells, Option<Section>) = (vec![], Cells::default(), None);
-    for p in grid.children.iter().filter(|c| c.name == "Piece") {
-        let (pts, mut cs, d) = piece(&fmt, p, polydata)?;
-        let base = points.len() as u32;
-        cs.conn.iter_mut().for_each(|i| *i += base);
-        points.extend(pts);
-        cells.append(cs);
-        match &mut data {
-            None => data = Some(d),
-            Some(all) => {
-                let same = |a: &[(String, Vec<f32>)], b: &[(String, Vec<f32>)]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.0 == y.0);
-                if !same(&all.point, &d.point) || !same(&all.cell, &d.cell) {
-                    return err("the pieces do not have the same data");
-                }
-                for (a, b) in all.point.iter_mut().zip(d.point).chain(all.cell.iter_mut().zip(d.cell)) {
-                    a.1.extend(b.1);
-                }
-            }
+/// The files of a ParaView collection (`.pvd`) with the times they belong to, in the order of the times. Of the
+/// parts that belong to one time only the first is taken, and files that are not there are left out.
+pub(crate) fn collection(path: &Path) -> Result<Vec<(f64, std::path::PathBuf)>, LoadError> {
+    let bytes = std::fs::read(path)?;
+    let xml = parse(&bytes)?;
+    let Some(set) = xml.child("VTKFile").and_then(|f| f.child("Collection")) else { return err("not a ParaView collection") };
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let mut out: Vec<(f64, std::path::PathBuf)> = vec![];
+    for d in set.children.iter().filter(|c| c.name == "DataSet") {
+        let (Some(file), time) = (d.attr("file"), d.attr("timestep").and_then(|t| t.trim().parse::<f64>().ok()).unwrap_or(0.0)) else { continue };
+        let p = dir.join(file);
+        if p.is_file() && !out.iter().any(|(t, _)| *t == time) {
+            out.push((time, p));
         }
     }
-    let Some(data) = data else { return err("the file has no piece") };
-    if points.is_empty() {
-        return err("the file has no points");
-    }
-    if cells.offsets.is_empty() {
-        cells.offsets.push(0);
-    }
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    Ok(out)
+}
+
+pub fn load(path: &Path) -> Result<Geometry, LoadError> {
+    let (points, cells, data) = read(path)?;
     Ok(build(points, &cells, data))
 }
 
@@ -647,5 +777,121 @@ mod tests {
         assert_ne!(mesh.indices, topology.indices.clone().unwrap());
         // A format with a fixed mesh still has to keep it.
         assert!(!crate::meshes_may_change(Path::new("x.ply")) && crate::meshes_may_change(Path::new("x.VTU")));
+    }
+
+    fn file(name: &str, content: &str) -> std::path::PathBuf {
+        write(name, content.as_bytes())
+    }
+
+    fn array(ty: &str, name: &str, ncomp: usize, values: &str) -> String {
+        format!("<DataArray type=\"{ty}\" Name=\"{name}\" NumberOfComponents=\"{ncomp}\" format=\"ascii\">{values}</DataArray>")
+    }
+
+    fn volume(g: &Geometry) -> std::sync::Arc<kf_core::Volume> {
+        match g {
+            Geometry::Mesh(m) => m.volume.clone().expect("cells"),
+            _ => panic!("a mesh"),
+        }
+    }
+
+    #[test]
+    fn image_data_is_a_block_of_hexahedra_with_its_data() {
+        let xml = format!(
+            "<VTKFile type=\"ImageData\" version=\"0.1\"><ImageData WholeExtent=\"0 2 0 1 0 1\" Origin=\"1 0 0\" Spacing=\"0.5 1 2\"><Piece Extent=\"0 2 0 1 0 1\">\
+             <PointData>{}</PointData><CellData>{}</CellData></Piece></ImageData></VTKFile>",
+            array("Float32", "f", 1, "0 1 2 0 1 2 0 1 2 0 1 2"),
+            array("Float32", "c", 1, "10 20")
+        );
+        let g = crate::load(&file("a.vti", &xml)).unwrap();
+        let v = volume(&g);
+        assert_eq!(v.types, vec![12, 12]);
+        assert_eq!(v.positions.len(), 12);
+        assert_eq!(v.positions[1], Vec3::new(1.5, 0.0, 0.0));
+        assert_eq!(v.positions[11], Vec3::new(2.0, 1.0, 2.0));
+        assert_eq!(v.cell_attrs.iter().find(|a| a.name == "c").unwrap().values, vec![10.0, 20.0]);
+        assert_eq!(v.point_attrs.iter().find(|a| a.name == "f").unwrap().values[2], 2.0);
+        // The extent may start anywhere: the points follow it.
+        let xml = xml.replace("Extent=\"0 2 0 1 0 1\" Origin", "Extent=\"2 4 0 1 0 1\" Origin").replace("<Piece Extent=\"0 2", "<Piece Extent=\"2 4");
+        assert_eq!(volume(&crate::load(&file("b.vti", &xml)).unwrap()).positions[0], Vec3::new(2.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn a_flat_grid_is_a_surface_and_a_line_is_points() {
+        let flat = "<VTKFile type=\"ImageData\"><ImageData WholeExtent=\"0 2 0 2 0 0\"><Piece Extent=\"0 2 0 2 0 0\"><CellData>CELLS</CellData></Piece></ImageData></VTKFile>"
+            .replace("CELLS", &array("Float32", "c", 1, "1 2 3 4"));
+        let Geometry::Mesh(m) = crate::load(&file("flat.vti", &flat)).unwrap() else { panic!("a mesh") };
+        assert_eq!((m.indices.len() / 3, m.volume.is_none()), (8, true));
+        let line = "<VTKFile type=\"ImageData\"><ImageData WholeExtent=\"0 3 0 0 0 0\"><Piece Extent=\"0 3 0 0 0 0\"><PointData>@P@</PointData><CellData>@C@</CellData></Piece></ImageData></VTKFile>"
+            .replace("@P@", &array("Float32", "p", 1, "1 2 3 4"))
+            .replace("@C@", &array("Float32", "c", 1, "1 2 3"));
+        let Geometry::Points(p) = crate::load(&file("line.vti", &line)).unwrap() else { panic!("points") };
+        assert_eq!(p.positions.len(), 4);
+    }
+
+    #[test]
+    fn rectilinear_and_structured_grids_are_read() {
+        let r = format!(
+            "<VTKFile type=\"RectilinearGrid\"><RectilinearGrid WholeExtent=\"0 2 0 1 0 1\"><Piece Extent=\"0 2 0 1 0 1\"><Coordinates>{}{}{}</Coordinates></Piece></RectilinearGrid></VTKFile>",
+            array("Float32", "x", 1, "0 1 3"),
+            array("Float32", "y", 1, "0 2"),
+            array("Float32", "z", 1, "0 1")
+        );
+        let v = volume(&crate::load(&file("r.vtr", &r)).unwrap());
+        assert_eq!((v.types.len(), v.positions[2]), (2, Vec3::new(3.0, 0.0, 0.0)));
+        let corners = "0 0 0 1 0 0 0 1 0 1 1 0 0 0 1 1 0 1 0 1 1 1 1 1";
+        let s = format!(
+            "<VTKFile type=\"StructuredGrid\"><StructuredGrid WholeExtent=\"0 1 0 1 0 1\"><Piece Extent=\"0 1 0 1 0 1\"><Points>{}</Points></Piece></StructuredGrid></VTKFile>",
+            array("Float32", "", 3, corners)
+        );
+        let v = volume(&crate::load(&file("s.vts", &s)).unwrap());
+        assert_eq!((v.types.clone(), v.positions.len()), (vec![12], 8));
+    }
+
+    fn tet(points: &str) -> String {
+        format!(
+            "<VTKFile type=\"UnstructuredGrid\"><UnstructuredGrid><Piece NumberOfPoints=\"4\" NumberOfCells=\"1\"><PointData>{}</PointData><Points>{}</Points><Cells>{}{}{}</Cells></Piece></UnstructuredGrid></VTKFile>",
+            array("Float32", "p", 1, "1 1 1 1"),
+            array("Float32", "", 3, points),
+            array("Int32", "connectivity", 1, "0 1 2 3"),
+            array("Int32", "offsets", 1, "4"),
+            array("UInt8", "types", 1, "10")
+        )
+    }
+
+    #[test]
+    fn the_pieces_of_a_parallel_file_are_joined_where_they_meet() {
+        let dir = file("p_0.vtu", &tet("0 0 0 1 0 0 0 1 0 0 0 1")).parent().unwrap().to_path_buf();
+        std::fs::write(dir.join("p_1.vtu"), tet("1 0 0 0 1 0 0 0 1 1 1 1")).unwrap();
+        let pvtu = "<VTKFile type=\"PUnstructuredGrid\"><PUnstructuredGrid GhostLevel=\"0\"><PPointData><PDataArray type=\"Float32\" Name=\"p\"/></PPointData>\
+                    <Piece Source=\"p_0.vtu\"/><Piece Source=\"p_1.vtu\"/></PUnstructuredGrid></VTKFile>";
+        std::fs::write(dir.join("p.pvtu"), pvtu).unwrap();
+        let g = crate::load(&dir.join("p.pvtu")).unwrap();
+        let v = volume(&g);
+        // Five points, not eight, and the face where they meet is inside, not on the surface: 4 + 4 - 2 triangles.
+        assert_eq!((v.types.len(), v.positions.len()), (2, 5));
+        let Geometry::Mesh(m) = &g else { panic!() };
+        assert_eq!(m.indices.len() / 3, 6);
+        // The file of one piece alone still has its own surface.
+        let Geometry::Mesh(m) = crate::load(&dir.join("p_0.vtu")).unwrap() else { panic!() };
+        assert_eq!(m.indices.len() / 3, 4);
+    }
+
+    #[test]
+    fn a_collection_lists_the_frames_of_a_sequence_by_time() {
+        let dir = file("c_a.vtu", &tet("0 0 0 1 0 0 0 1 0 0 0 1")).parent().unwrap().to_path_buf();
+        std::fs::write(dir.join("c_b.vtu"), tet("0 0 0 2 0 0 0 2 0 0 0 2")).unwrap();
+        let pvd = "<VTKFile type=\"Collection\"><Collection>\
+                   <DataSet timestep=\"1.5\" part=\"0\" file=\"c_b.vtu\"/><DataSet timestep=\"0.5\" part=\"0\" file=\"c_a.vtu\"/>\
+                   <DataSet timestep=\"2.5\" part=\"0\" file=\"gone.vtu\"/><DataSet timestep=\"0.5\" part=\"1\" file=\"c_b.vtu\"/></Collection></VTKFile>";
+        let path = dir.join("run.pvd");
+        std::fs::write(&path, pvd).unwrap();
+        let groups = crate::group(std::slice::from_ref(&path));
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].name, "run");
+        assert_eq!(
+            groups[0].frames.iter().map(|f| (f.number, f.path.file_name().unwrap().to_str().unwrap().to_string())).collect::<Vec<_>>(),
+            vec![(0, "c_a.vtu".to_string()), (1, "c_b.vtu".to_string())]
+        );
+        assert!(crate::is_supported(&path));
     }
 }
