@@ -133,6 +133,7 @@ impl App {
             // The first click on a dataset only selects it; what was picked before is let go.
             match hit.filter(|&id| picks_inside(self.selected, id)) {
                 Some(id) => {
+                    self.probe_view = self.current_view;
                     self.session.probe_at(
                         &rs.device,
                         &rs.queue,
@@ -173,12 +174,15 @@ impl App {
                 (None, Some(v)) => mark_particle(ui, &self.camera, rect, v, ppp),
                 _ => {}
             }
-            let (open, plot) = probe_window(ui.ctx(), rect, &info);
-            if plot {
-                self.session.open_plot(info.ds, true);
-            }
-            if !open {
-                self.session.probe = None;
+            // (The window is in the view where it was picked; the marks are in all.)
+            if self.current_view == self.probe_view {
+                let (open, plot) = probe_window(ui.ctx(), rect, &info);
+                if plot {
+                    self.session.open_plot(info.ds, true);
+                }
+                if !open {
+                    self.session.probe = None;
+                }
             }
         }
     }

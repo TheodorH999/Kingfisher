@@ -86,6 +86,9 @@ impl App {
 
     /// Let go of a view that was closed.
     pub(crate) fn forget_view(&mut self, rs: &eframe::egui_wgpu::RenderState, number: u32) {
+        if self.probe_view == number {
+            self.probe_view = 1;
+        }
         if let Some(i) = self.extra_views.iter().position(|v| v.number == number) {
             let gone = self.extra_views.remove(i);
             rs.renderer.write().free_texture(&gone.state.texture_id);
@@ -94,6 +97,7 @@ impl App {
 
     /// One tile: the main view as it is, or an extra one put in its place for the while.
     pub(crate) fn view_in_tile(&mut self, ui: &mut egui::Ui, rs: &eframe::egui_wgpu::RenderState, number: u32) {
+        self.current_view = number;
         let Some(i) = self.extra_views.iter().position(|v| v.number == number) else {
             self.view(ui, rs);
             return;

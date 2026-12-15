@@ -103,6 +103,8 @@ pub(crate) fn fits(tree: &Tree<Pane>, numbers: &[u32]) -> bool {
 /// What `egui_tiles` asks of the program: how to draw a tile, and what closing one means.
 struct Tiled<'a> {
     app: &'a mut App,
+    /// Whether the tab bars show: when editing the layout, or for a tile that holds several tiles one at a time.
+    tabs: bool,
     rs: &'a eframe::egui_wgpu::RenderState,
 }
 
@@ -133,6 +135,10 @@ impl egui_tiles::Behavior<Pane> for Tiled<'_> {
         true
     }
 
+    fn tab_bar_height(&self, _style: &egui::Style) -> f32 {
+        if self.tabs { 24.0 } else { 0.0 }
+    }
+
     fn simplification_options(&self) -> egui_tiles::SimplificationOptions {
         // Each tile has a tab bar to take it by.
         egui_tiles::SimplificationOptions { all_panes_must_have_tabs: true, ..Default::default() }
@@ -152,7 +158,9 @@ impl App {
                 tree.tiles.set_visible(id, there[i] && !self.layout.hidden[i]);
             }
         }
-        tree.ui(&mut Tiled { app: self, rs }, ui);
+        let stacked = tree.tiles.iter().any(|(_, t)| matches!(t, Tile::Container(Container::Tabs(tabs)) if tabs.children.len() > 1));
+        let tabs = self.edit_layout || stacked;
+        tree.ui(&mut Tiled { app: self, tabs, rs }, ui);
         self.views = tree;
     }
 

@@ -15,10 +15,18 @@ pub(crate) use windows::*;
 pub(crate) struct App {
     /// The Layout menu asked for another view (made when the render state is at hand).
     pub(crate) add_view: bool,
+    /// A view the Layout menu asked to close.
+    pub(crate) close_view: Option<u32>,
     pub(crate) extra_views: Vec<extra_views::ExtraView>,
     /// How the views are laid out in the middle of the window.
     pub(crate) views: egui_tiles::Tree<Pane>,
     pub(crate) view_count: u32,
+    /// The number of the view being drawn (1 is the main one), and of the one in which something was last picked: the
+    /// window about it is shown there only.
+    pub(crate) current_view: u32,
+    pub(crate) probe_view: u32,
+    /// Whether the tabs of the tiles show, to drag them by (they show anyway for tiles that hold several).
+    pub(crate) edit_layout: bool,
     /// What the Layout menu changes besides the tiles: the panels that are hidden.
     pub(crate) layout: persist::Layout,
     /// The settings as last written, to write them again only when they change.
@@ -159,6 +167,12 @@ impl eframe::App for App {
             ui.label(&self.session.status);
         });
         egui::CentralPanel::default().show(ui, |ui| self.tiles_ui(ui, &rs));
+        if let Some(n) = self.close_view.take() {
+            if let Some(tile) = self.views.tiles.find_pane(&Pane::View(n)) {
+                self.views.remove_recursively(tile);
+            }
+            self.forget_view(&rs, n);
+        }
         if std::mem::take(&mut self.add_view) {
             self.add_view(&rs);
         }
@@ -178,9 +192,13 @@ impl App {
         let saved_layout = saved.layout;
         let mut app = Self {
             add_view: false,
+            close_view: None,
             extra_views: vec![],
             views: default_tree(),
             view_count: 0,
+            current_view: 1,
+            probe_view: 1,
+            edit_layout: false,
             layout: persist::Layout { hidden: saved_layout.hidden, ..Default::default() },
             last_settings: None,
             viewport,
@@ -471,7 +489,6 @@ impl App {
                     self.shot_open = !self.shot_open;
                 }
                 ui.menu_button("Layout", |ui| {
-                    ui.label("Drag a tab to an edge of a tile to split there, or onto a tile to stack with it.");
                     for (pane, name) in [(Pane::Datasets, "Datasets"), (Pane::Plot, "Over time"), (Pane::Timeline, "Timeline")] {
                         let Some(i) = pane.hide_index() else { continue };
                         let mut shown = !self.layout.hidden[i];
@@ -488,6 +505,14 @@ impl App {
                         self.add_view = true;
                         ui.close();
                     }
+                    for v in &self.extra_views {
+                        if ui.button(format!("Close view {}", v.number())).clicked() {
+                            self.close_view = Some(v.number());
+                            ui.close();
+                        }
+                    }
+                    ui.checkbox(&mut self.edit_layout, "Edit the layout")
+                        .on_hover_text("Show the tabs of the tiles: drag one to an edge of a tile to split there, onto a tile to stack with it");
                     if ui.button("Reset the layout").clicked() {
                         self.reset_layout();
                         ui.close();
