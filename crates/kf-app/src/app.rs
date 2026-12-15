@@ -210,6 +210,8 @@ impl eframe::App for App {
 
 impl App {
     pub(crate) fn new(cc: &eframe::CreationContext<'_>) -> Option<Self> {
+        // Lists stop at their ends instead of rubber-banding past them.
+        cc.egui_ctx.all_styles_mut(|style| style.spacing.scroll.kinetic.rubber_band = false);
         let rs = cc.wgpu_render_state.as_ref()?;
         let viewport = Viewport::new(&rs.device, [800, 600]);
         let texture_id = rs.renderer.write().register_native_texture(&rs.device, viewport.color_view(), eframe::wgpu::FilterMode::Linear);
