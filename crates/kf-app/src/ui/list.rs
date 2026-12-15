@@ -120,7 +120,11 @@ pub(crate) fn ruler_panel(ui: &mut egui::Ui, r: &mut Ruler) {
             ui.label(format!("Length {}", reading(r)));
         }
     }
-    ui.weak(format!("Drag the {} in the viewport. X removes the {}.", if protractor { "points" } else { "end points" }, kind.to_lowercase()));
+    ui.weak(format!(
+        "Drag the {} in the viewport; hold Ctrl (or Cmd) to snap to the nearest vertex or particle. X removes the {}.",
+        if protractor { "points" } else { "end points" },
+        kind.to_lowercase()
+    ));
 }
 
 /// The memory lines of the dataset info: GPU buffers, and what is kept on the CPU side.

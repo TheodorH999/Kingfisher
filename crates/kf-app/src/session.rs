@@ -124,6 +124,9 @@ pub struct Session {
     /// Which sequences the timeline was built from, and whether each was shown: it is built again when this changes.
     times_key: Vec<(u64, bool)>,
     next_ruler: u64,
+    /// The positions of what the ruler end that is dragged with Ctrl can snap to, by dataset (and the frame they are
+    /// of); kept only while it is dragged.
+    snap_cache: HashMap<u64, (Option<usize>, Vec<Vec3>)>,
     pub datasets: Vec<Dataset>,
     /// The folders that were opened.
     pub folders: Vec<Folder>,
@@ -180,6 +183,7 @@ impl Session {
             plot: None,
             times_key: vec![],
             next_ruler: 1,
+            snap_cache: HashMap::new(),
             datasets: vec![],
             folders: vec![],
             groups: vec![],

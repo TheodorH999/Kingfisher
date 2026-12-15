@@ -18,7 +18,7 @@ impl App {
         self.draw_found(ui, rs, rect, ppp);
         self.draw_readouts(ui, rect);
         self.drag_clip_handles(ui, rect);
-        self.draw_rulers(ui, rect);
+        self.draw_rulers(ui, rect, rs, ppp);
         if let Some((_, _, t)) = &widget {
             transform_gizmo::draw(ui, &self.camera, rect, t, gizmo_hover, self.gizmo_drag.map(|d| d.2));
         }
@@ -275,13 +275,24 @@ impl App {
     }
 
     /// Rulers and protractors: their points can be dragged; the length or angle is written beside them.
-    fn draw_rulers(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
+    fn draw_rulers(&mut self, ui: &mut egui::Ui, rect: egui::Rect, rs: &eframe::egui_wgpu::RenderState, ppp: f32) {
         let selected_ruler = self.selected_ruler;
+        // Ctrl (or Cmd) while an end is dragged: it snaps to the vertex, particle or ruler end nearest to the pointer.
+        let snapping = ui.input(|i| (i.modifiers.ctrl || i.modifiers.command) && i.pointer.primary_down());
+        let mut snap = None;
+        if snapping {
+            if let Some(px) = ui.input(|i| i.pointer.latest_pos()).and_then(|p| viewport_pixel(p, rect, ppp, self.viewport.size())) {
+                let size = self.viewport.size();
+                snap = self.session.snap_point(&rs.device, &rs.queue, &self.camera, size, [px[0] as f32, px[1] as f32], SNAP_RADIUS * ppp, selected_ruler);
+            }
+        } else {
+            self.session.end_snapping();
+        }
         let mut grabbed_ruler = None;
         let shown: Vec<bool> = self.session.rulers.iter().map(|r| self.session.ruler_shown(r)).collect();
         for r in self.session.rulers.iter_mut().zip(shown).filter(|(_, s)| *s).map(|(r, _)| r) {
             let label = reading(r);
-            if ruler::show(ui, &self.camera, rect, r, selected_ruler == Some(r.id), &label) {
+            if ruler::show(ui, &self.camera, rect, r, selected_ruler == Some(r.id), &label, snapping, snap) {
                 grabbed_ruler = Some(r.id);
             }
         }
@@ -346,6 +357,9 @@ impl App {
         }
     }
 }
+
+/// How near to a vertex the pointer must be for a ruler end to snap to it, in points.
+const SNAP_RADIUS: f32 = 16.0;
 
 /// Whether a click on dataset `hit` looks into it, rather than only selecting it.
 pub(crate) fn picks_inside(selected: Option<u64>, hit: u64) -> bool {

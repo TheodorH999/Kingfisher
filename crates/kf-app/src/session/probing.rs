@@ -506,3 +506,58 @@ impl Session {
         center.is_finite().then(|| Bounds { min: center - half, max: center + half })
     }
 }
+
+impl Session {
+    /// The vertex, particle or ruler end nearest to pixel `at` of a viewport of `size`, within `radius` pixels: where
+    /// a ruler end dragged with Ctrl snaps to. Of the datasets, those that are drawn count; the ends of the ruler
+    /// `ignore` do not.
+    #[allow(clippy::too_many_arguments)]
+    pub fn snap_point(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        camera: &kf_render::Camera,
+        size: [u32; 2],
+        at: [f32; 2],
+        radius: f32,
+        ignore: Option<u64>,
+    ) -> Option<Vec3> {
+        let drawn: Vec<u64> = self
+            .datasets
+            .iter()
+            .filter(|d| d.group.is_none_or(|g| group_shown(&self.groups, g)))
+            .filter(|d| d.object.and_then(|o| self.renderer.object(o)).is_some_and(|o| o.draws_geometry() && o.style.visible))
+            .map(|d| d.id)
+            .collect();
+        for &id in &drawn {
+            let Some(d) = self.datasets.iter().find(|d| d.id == id) else { continue };
+            let key = d.shown_frame();
+            if self.snap_cache.get(&id).is_some_and(|(k, _)| *k == key) {
+                continue;
+            }
+            if let Some(p) = self.particle_positions(device, queue, d).map(|p| p.into_owned()) {
+                self.snap_cache.insert(id, (key, p));
+            }
+        }
+        let mut best: Option<(f32, Vec3)> = None;
+        let mut offer = |hit: Option<(f32, Vec3)>| {
+            if let Some(h) = hit.filter(|h| best.is_none_or(|b| h.0 < b.0)) {
+                best = Some(h);
+            }
+        };
+        for id in drawn {
+            if let (Some((_, positions)), Some(d)) = (self.snap_cache.get(&id), self.datasets.iter().find(|d| d.id == id)) {
+                offer(probe::nearest_point(camera, size, &d.model, positions, at, radius));
+            }
+        }
+        let ends: Vec<Vec3> =
+            self.rulers.iter().filter(|r| Some(r.id) != ignore && self.ruler_shown(r)).flat_map(|r| [Some(r.a), Some(r.b), r.corner]).flatten().collect();
+        offer(probe::nearest_point(camera, size, &glam::Mat4::IDENTITY, &ends, at, radius));
+        best.map(|b| b.1)
+    }
+
+    /// Forget the positions kept for snapping.
+    pub fn end_snapping(&mut self) {
+        self.snap_cache.clear();
+    }
+}

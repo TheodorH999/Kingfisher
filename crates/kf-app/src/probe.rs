@@ -59,6 +59,26 @@ pub fn pick(view: &View, positions: &[Vec3], at: [f32; 2], slack: f32, shown: im
     under.or(beside).map(|f| f.1)
 }
 
+/// The point of `positions` (in object space; `model` takes them to the world) that is nearest to pixel `at` on
+/// screen and no further than `radius` pixels away: its distance and place in the world.
+pub fn nearest_point(camera: &Camera, size: [u32; 2], model: &glam::Mat4, positions: &[Vec3], at: [f32; 2], radius: f32) -> Option<(f32, Vec3)> {
+    let [w, h] = size.map(|s| s.max(1) as f32);
+    let clip = camera.view_proj(w / h) * *model;
+    let mut best: Option<(f32, Vec3)> = None;
+    for p in positions {
+        let c = clip * p.extend(1.0);
+        if c.w <= 1e-6 {
+            continue;
+        }
+        let (x, y) = ((c.x / c.w + 1.0) * 0.5 * w, (1.0 - c.y / c.w) * 0.5 * h);
+        let d = (x - at[0]).hypot(y - at[1]);
+        if d <= radius && best.is_none_or(|b| d < b.0) {
+            best = Some((d, *p));
+        }
+    }
+    best.map(|(d, p)| (d, model.transform_point3(p)))
+}
+
 /// The line of sight through pixel `at`: where it starts (level with the eye) and where it goes.
 pub fn ray(camera: &Camera, size: [u32; 2], at: [f32; 2]) -> (Vec3, Vec3) {
     let [w, h] = size.map(|s| s.max(1) as f32);
@@ -234,6 +254,19 @@ mod tests {
     fn pixel(camera: &Camera, p: Vec3) -> [f32; 2] {
         let n = camera.project(p, 1.0).unwrap();
         [(n.x + 1.0) * 200.0, (1.0 - n.y) * 200.0]
+    }
+
+    #[test]
+    fn snapping_finds_the_vertex_nearest_to_the_pointer_within_the_radius() {
+        let camera = Camera { distance: 10.0, ..Camera::default() };
+        let points = [Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 2.0, 0.0)];
+        let model = Mat4::from_translation(Vec3::new(0.0, 0.0, 0.5));
+        let at = pixel(&camera, Vec3::new(1.0, 0.0, 0.5));
+        // Near the second point (a few pixels off): its place in the world, with the model applied.
+        let (d, world) = nearest_point(&camera, [400, 400], &model, &points, [at[0] + 3.0, at[1] - 2.0], 16.0).unwrap();
+        assert!(d < 4.0 && (world - Vec3::new(1.0, 0.0, 0.5)).length() < 1e-4, "{d} {world:?}");
+        // Too far from all of them: nothing.
+        assert!(nearest_point(&camera, [400, 400], &model, &points, [390.0, 390.0], 16.0).is_none());
     }
 
     #[test]

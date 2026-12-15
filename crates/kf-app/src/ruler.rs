@@ -35,7 +35,10 @@ fn arc(corner: Vec3, a: Vec3, b: Vec3) -> Vec<Vec3> {
 
 /// Draw a ruler or protractor and let its points be dragged. Returns true when it was grabbed (pressed or
 /// dragged), so that it can be selected.
-pub fn show(ui: &egui::Ui, camera: &Camera, area: Rect, r: &mut Ruler, selected: bool, text: &str) -> bool {
+/// With `snapping` (Ctrl held) the end that is dragged goes to `snap`, the vertex nearest to the pointer, when there is
+/// one, and a ring marks it.
+#[allow(clippy::too_many_arguments)]
+pub fn show(ui: &egui::Ui, camera: &Camera, area: Rect, r: &mut Ruler, selected: bool, text: &str, snapping: bool, snap: Option<Vec3>) -> bool {
     let Some(at) = places(camera, area, r) else { return false };
     let mut grabbed = false;
     let mut hot = [false; 3];
@@ -53,7 +56,10 @@ pub fn show(ui: &egui::Ui, camera: &Camera, area: Rect, r: &mut Ruler, selected:
                 _ => r.corner.as_mut(),
             };
             if let Some(point) = point {
-                *point = dragged(camera, area, *point, handle.drag_delta());
+                *point = match snap.filter(|_| snapping) {
+                    Some(to) => to,
+                    None => dragged(camera, area, *point, handle.drag_delta()),
+                };
             }
         }
         grabbed |= handle.is_pointer_button_down_on() || handle.clicked() || handle.dragged();
@@ -75,6 +81,12 @@ pub fn show(ui: &egui::Ui, camera: &Camera, area: Rect, r: &mut Ruler, selected:
         }
         if curve.len() > 1 {
             painter.add(egui::Shape::line(curve.clone(), Stroke::new(width, stroke)));
+        }
+    }
+    if snapping && let Some(to) = snap.and_then(|s| crate::to_screen(camera, area, s)) {
+        let hot = hot.iter().any(|h| *h);
+        if hot {
+            painter.circle_stroke(to, HANDLE + 5.0, Stroke::new(2.0, Color32::from_rgb(255, 176, 64)));
         }
     }
     for (i, &p) in at.iter().enumerate() {
