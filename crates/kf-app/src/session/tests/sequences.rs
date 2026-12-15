@@ -242,7 +242,7 @@ fn the_timeline_counts_only_the_sequences_that_are_shown() {
     s.renderer.object_mut(short).unwrap().style.visible = true;
     s.update(&ctx, &dev, &q, 0.0);
     assert_eq!(s.timeline.times.len(), 3);
-    std::fs::remove_dir_all(dir).ok();
+    let _ = dir; // (the shared test data stays)
 }
 
 #[test]
