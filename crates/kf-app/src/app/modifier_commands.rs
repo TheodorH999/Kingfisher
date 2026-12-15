@@ -165,7 +165,7 @@ impl Command {
             Command::StreakShowBox => on(app.selected_streaks().is_some_and(|s| s.region.show_widget), "the streakline box in the viewport"),
             Command::StreakBoxFit => "Streaklines: box around the data".into(),
             Command::OutlierBroken => {
-                on(!app.selected_outliers().is_some_and(|o| o.broken), "outliers that are not a number").replace("Hide", "Look for").replace("Show", "Look for")
+                if app.selected_outliers().is_some_and(|o| o.broken) { "Outliers: stop looking for NaN" } else { "Outliers: look for NaN" }.into()
             }
             Command::OutlierFar => {
                 if app.selected_outliers().is_some_and(|o| o.far) { "Outliers: stop looking for far points" } else { "Outliers: look for far points" }.into()
