@@ -39,6 +39,30 @@ fn a_ruler_can_be_dragged_into_a_group_and_next_to_another_ruler() {
     assert_eq!((ruler_group(&h, r2), h.session.rulers.iter().map(|r| r.id).collect::<Vec<_>>()), (Some(g1), vec![r1, r2]));
 }
 
+#[test]
+fn a_ruler_can_be_dragged_above_or_below_a_dataset_and_a_dataset_next_to_a_ruler() {
+    let Some((mut h, [a, b], _)) = Harness::new() else { return };
+    let r = h.session.add_ruler(Vec3::ZERO, Vec3::X);
+    h.frame(vec![]);
+    let order = |h: &Harness| h.last.order.iter().copied().filter(|r| matches!(r, ListRow::Dataset(_) | ListRow::Ruler(_))).collect::<Vec<_>>();
+    assert_eq!(order(&h), [ListRow::Dataset(a), ListRow::Dataset(b), ListRow::Ruler(r)], "at first below the datasets");
+    // Onto the upper half of the first dataset: above everything.
+    let from = rect_of(&h.last, r).center();
+    h.drag(from, |act| act.entry_rects.iter().find(|e| e.0 == a).unwrap().1.center_top() + vec2(0.0, 3.0));
+    assert_eq!(order(&h), [ListRow::Ruler(r), ListRow::Dataset(a), ListRow::Dataset(b)]);
+    // Below the first dataset: between the two.
+    let from = rect_of(&h.last, r).center();
+    h.drag(from, |act| act.entry_rects.iter().find(|e| e.0 == a).unwrap().1.center_bottom() - vec2(0.0, 3.0));
+    assert_eq!(order(&h), [ListRow::Dataset(a), ListRow::Ruler(r), ListRow::Dataset(b)]);
+    // The second dataset onto the lower half of the ruler: it stays below it; onto the upper half: above it.
+    let from = h.name(b);
+    h.drag(from, |act| rect_of(act, r).center_top() + vec2(0.0, 2.0));
+    assert_eq!(order(&h), [ListRow::Dataset(a), ListRow::Dataset(b), ListRow::Ruler(r)]);
+    let from = h.name(a);
+    h.drag(from, |act| rect_of(act, r).center_bottom() - vec2(0.0, 2.0));
+    assert_eq!(order(&h), [ListRow::Dataset(b), ListRow::Ruler(r), ListRow::Dataset(a)]);
+}
+
 fn rect_of(a: &ListActions, ruler: u64) -> egui::Rect {
     a.ruler_rects.iter().find(|r| r.0 == ruler).unwrap().1
 }

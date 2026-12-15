@@ -280,26 +280,13 @@ impl App {
                 }
             }
         }
-        if let Some((id, next_to, after)) = act.reorder {
-            let rest = others(ListRow::Dataset(id));
-            let movers: Vec<u64> = self.session.datasets.iter().map(|d| d.id).filter(|d| *d != next_to && rest.contains(&ListRow::Dataset(*d))).collect();
-            let mut anchor = if after { id } else { next_to };
-            for d in movers {
-                self.session.move_dataset(d, anchor, after);
-                if after {
-                    anchor = d;
-                }
-            }
-        }
-        if let Some((id, next_to, after)) = act.reorder_ruler {
-            let rest = others(ListRow::Ruler(id));
-            let movers: Vec<u64> = self.session.rulers.iter().map(|r| r.id).filter(|r| *r != next_to && rest.contains(&ListRow::Ruler(*r))).collect();
-            let mut anchor = if after { id } else { next_to };
-            for r in movers {
-                self.session.move_ruler(r, anchor, after);
-                if after {
-                    anchor = r;
-                }
+        if let Some((row, _, _)) = act.place {
+            // The others follow it, in the order of the list, each below the one before.
+            let mut previous = row;
+            let rest: Vec<ListRow> = self.list_order.iter().copied().filter(|r| others(row).contains(r)).collect();
+            for r in rest {
+                place_row(&mut self.session, r, previous, true);
+                previous = r;
             }
         }
     }

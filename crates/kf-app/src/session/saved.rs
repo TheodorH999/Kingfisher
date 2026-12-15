@@ -108,6 +108,11 @@ impl Session {
                     visible: r.visible,
                     color: Some(r.color),
                     group: r.group,
+                    at_top: self.ruler_place(r) == Place::Top,
+                    after: match self.ruler_place(r) {
+                        Place::After(d) => Some(d),
+                        _ => None,
+                    },
                 })
                 .collect(),
             view: Some(crate::persist::SavedView {
@@ -300,6 +305,7 @@ impl Session {
             }
         }
         let mut skipped = 0;
+        let mut dataset_ids: HashMap<u64, u64> = HashMap::new();
         for sd in &saved.datasets {
             let existing: Vec<PathBuf> = sd.files.iter().filter(|p| p.exists()).cloned().collect();
             if existing.is_empty() {
@@ -308,6 +314,9 @@ impl Session {
             }
             let before = self.datasets.len();
             self.open(ctx, existing);
+            if let Some(first) = self.datasets.get(before) {
+                dataset_ids.insert(sd.id, first.id);
+            }
             for d in self.datasets.iter_mut().skip(before) {
                 if !sd.name.trim().is_empty() {
                     d.name = sd.name.clone();
@@ -349,6 +358,11 @@ impl Session {
                         x.color = c;
                     }
                     x.group = r.group.and_then(|g| group_ids.get(&g).copied());
+                    x.place = match (r.at_top, r.after.and_then(|d| dataset_ids.get(&d))) {
+                        (_, Some(&d)) => Place::After(d),
+                        (true, None) => Place::Top,
+                        _ => Place::End,
+                    };
                 }
             }
         }

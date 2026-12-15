@@ -129,6 +129,7 @@ mod tests {
             visible: true,
             color: [255; 3],
             group: None,
+            place: crate::session::Place::End,
         };
         assert_eq!(r.length(), 5.0);
     }
@@ -145,6 +146,7 @@ mod tests {
             visible: true,
             color: [255; 3],
             group: None,
+            place: crate::session::Place::End,
         };
         for (b, degrees) in [(Vec3::Y, 90.0), (Vec3::new(1.0, 1.0, 0.0), 45.0), (Vec3::X * 5.0, 0.0), (-Vec3::X, 180.0)] {
             let r = with(Vec3::X * 3.0, b);

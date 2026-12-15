@@ -1,5 +1,7 @@
 //! The list of datasets, groups, modifiers and rulers, with its menus and drag and drop.
 use super::*;
+use crate::session::Place;
+use std::collections::HashMap;
 
 /// What a ruler or protractor measures, as written.
 pub(crate) fn reading(r: &Ruler) -> String {
@@ -38,9 +40,17 @@ pub(crate) struct DragRuler(pub(crate) u64);
 
 /// The rulers and protractors of one group (`None`: of no group) as rows: an eye, an icon, the name (click to
 /// select, drag to move) and what it measures. Another ruler dragged onto a row goes above or below it.
-pub(crate) fn ruler_rows(ui: &mut egui::Ui, rulers: &mut [Ruler], group: Option<u64>, look: RowLook, selected: Option<u64>, act: &mut ListActions) -> Vec<f32> {
+pub(crate) fn ruler_rows(
+    ui: &mut egui::Ui,
+    rulers: &mut [Ruler],
+    places: &HashMap<u64, Place>,
+    (group, place): (Option<u64>, Place),
+    look: RowLook,
+    selected: Option<u64>,
+    act: &mut ListActions,
+) -> Vec<f32> {
     let mut centers = vec![];
-    for r in rulers.iter_mut().filter(|r| r.group == group) {
+    for r in rulers.iter_mut().filter(|r| r.group == group && places.get(&r.id) == Some(&place)) {
         act.order.push(ListRow::Ruler(r.id));
         let on = selected == Some(r.id) || act.marked.contains(&ListRow::Ruler(r.id));
         let row = ui.horizontal(|ui| {
@@ -72,25 +82,7 @@ pub(crate) fn ruler_rows(ui: &mut egui::Ui, rulers: &mut [Ruler], group: Option<
             ui.weak(reading(r));
         });
         centers.push(row.response.rect.center().y);
-        // Another ruler dropped on the row: above it over the upper half, else below.
-        let ctx = ui.ctx().clone();
-        if !egui::DragAndDrop::has_payload_of_type::<DragRuler>(&ctx) {
-            continue;
-        }
-        let rect = row.response.rect;
-        let area = egui::Rect::from_min_max(rect.min, egui::pos2(ui.max_rect().right().max(rect.right()), rect.max.y));
-        let Some(pointer) = ctx.pointer_interact_pos().filter(|p| area.contains(*p) && ui.clip_rect().contains(*p)) else { continue };
-        if egui::DragAndDrop::payload::<DragRuler>(&ctx).is_some_and(|p| p.0 == r.id) {
-            continue;
-        }
-        let after = pointer.y > rect.center().y;
-        let y = if after { area.bottom() + 1.0 } else { area.top() - 1.0 };
-        ui.painter().hline(area.x_range(), y, egui::Stroke::new(2.0, ui.visuals().selection.stroke.color));
-        if ctx.input(|i| i.pointer.any_released())
-            && let Some(p) = egui::DragAndDrop::take_payload::<DragRuler>(&ctx)
-        {
-            act.reorder_ruler = Some((p.0, r.id, after));
-        }
+        drop_next_to(ui, row.response.rect, row.response.rect.center().y, ListRow::Ruler(r.id), act);
     }
     centers
 }
@@ -192,10 +184,8 @@ pub(crate) struct ListActions {
     pub(crate) move_to: Option<(u64, Option<u64>)>,
     pub(crate) new_group_with: Option<u64>,
     pub(crate) new_group: bool,
-    /// Put a dataset next to another: (the one moved, the other, below it rather than above).
-    pub(crate) reorder: Option<(u64, u64, bool)>,
-    /// The same for rulers and protractors.
-    pub(crate) reorder_ruler: Option<(u64, u64, bool)>,
+    /// Put a dataset or ruler next to another row: (the one moved, the other, below it rather than above).
+    pub(crate) place: Option<(ListRow, ListRow, bool)>,
     pub(crate) move_ruler_to: Option<(u64, Option<u64>)>,
     /// A ruler or protractor was clicked.
     pub(crate) select_ruler: Option<u64>,
@@ -338,7 +328,8 @@ pub(crate) fn dataset_list(ui: &mut egui::Ui, session: &mut Session, selected: O
     }
 
     let group_names: Vec<(u64, String)> = groups.iter().map(|g| (g.id, g.name.clone())).collect();
-    let mut env = ListEnv { datasets, rulers, renderer, group_names: &group_names, selected, selected_mod, selected_group };
+    let places = rulers.iter().map(|r| (r.id, session::effective_place(datasets, r))).collect();
+    let mut env = ListEnv { datasets, rulers, places, renderer, group_names: &group_names, selected, selected_mod, selected_group };
     let roots: Vec<usize> = (0..groups.len()).filter(|&i| groups[i].parent.is_none_or(|p| !groups.iter().any(|g| g.id == p))).collect();
     for i in roots {
         group_block(ui, groups, i, 0, false, &mut env, act);
@@ -352,10 +343,14 @@ pub(crate) fn dataset_list(ui: &mut egui::Ui, session: &mut Session, selected: O
                     ui.weak("No group");
                 });
             }
+            let look = RowLook { depth: 0, hidden_by_group: false };
+            let selected_ruler = act.selected_ruler;
+            ruler_rows(ui, env.rulers, &env.places, (None, Place::Top), look, selected_ruler, act);
             for d in env.datasets.iter_mut().filter(|d| d.group.is_none()) {
-                dataset_entry(ui, d, env.renderer, env.group_names, (env.selected, env.selected_mod), RowLook { depth: 0, hidden_by_group: false }, act);
+                dataset_entry(ui, d, env.renderer, env.group_names, (env.selected, env.selected_mod), look, act);
+                ruler_rows(ui, env.rulers, &env.places, (None, Place::After(d.id)), look, selected_ruler, act);
             }
-            ruler_rows(ui, env.rulers, None, RowLook { depth: 0, hidden_by_group: false }, act.selected_ruler, act);
+            ruler_rows(ui, env.rulers, &env.places, (None, Place::End), look, selected_ruler, act);
         })
         .response;
     drop_zone(ui, &ungrouped, None, act);
@@ -386,32 +381,41 @@ pub(crate) fn dataset_entry(
     let (row, rect) = (block.inner, block.response.rect);
     #[cfg(test)]
     act.entry_rects.push((d.id, rect));
+    drop_next_to(ui, rect, row.center().y, ListRow::Dataset(d.id), act);
+    row
+}
+
+/// A dataset or ruler dragged over a row of the list goes above it (over the upper half of the line at `split`) or
+/// below it (and what hangs from it, as far as `block` reaches), and a line shows where. Taken here, before the group
+/// around gets to see it.
+pub(crate) fn drop_next_to(ui: &mut egui::Ui, block: egui::Rect, split: f32, target: ListRow, act: &mut ListActions) {
     let ctx = ui.ctx().clone();
-    if !egui::DragAndDrop::has_payload_of_type::<DragDataset>(&ctx) {
-        return row;
-    }
-    let right = ui.max_rect().right().max(rect.right());
-    let area = egui::Rect::from_min_max(rect.min, egui::pos2(right, rect.max.y));
-    let Some(pointer) = ctx.pointer_interact_pos().filter(|p| area.contains(*p) && ui.clip_rect().contains(*p)) else { return row };
-    if egui::DragAndDrop::payload::<DragDataset>(&ctx).is_some_and(|p| p.0 == d.id) {
-        return row;
-    }
-    let after = pointer.y > row.center().y;
+    let dragged = egui::DragAndDrop::payload::<DragDataset>(&ctx)
+        .map(|p| ListRow::Dataset(p.0))
+        .or_else(|| egui::DragAndDrop::payload::<DragRuler>(&ctx).map(|p| ListRow::Ruler(p.0)));
+    let Some(dragged) = dragged.filter(|d| *d != target) else { return };
+    let area = egui::Rect::from_min_max(block.min, egui::pos2(ui.max_rect().right().max(block.right()), block.max.y));
+    let Some(pointer) = ctx.pointer_interact_pos().filter(|p| area.contains(*p) && ui.clip_rect().contains(*p)) else { return };
+    let after = pointer.y > split;
     let y = if after { area.bottom() + 1.0 } else { area.top() - 1.0 };
     ui.painter().hline(area.x_range(), y, egui::Stroke::new(2.0, ui.visuals().selection.stroke.color));
-    // Taken here, before the group around gets to see it.
-    if ctx.input(|i| i.pointer.any_released())
-        && let Some(p) = egui::DragAndDrop::take_payload::<DragDataset>(&ctx)
-    {
-        act.reorder = Some((p.0, d.id, after));
+    if ctx.input(|i| i.pointer.any_released()) {
+        let taken = match dragged {
+            ListRow::Dataset(_) => egui::DragAndDrop::take_payload::<DragDataset>(&ctx).is_some(),
+            _ => egui::DragAndDrop::take_payload::<DragRuler>(&ctx).is_some(),
+        };
+        if taken {
+            act.place = Some((dragged, target, after));
+        }
     }
-    row
 }
 
 /// What the list needs while it is drawn, bundled so the group tree can recurse.
 pub(crate) struct ListEnv<'a> {
     pub(crate) datasets: &'a mut Vec<Dataset>,
     pub(crate) rulers: &'a mut Vec<Ruler>,
+    /// Where each ruler is really listed (by id).
+    pub(crate) places: HashMap<u64, Place>,
     pub(crate) renderer: &'a mut Renderer,
     pub(crate) group_names: &'a [(u64, String)],
     pub(crate) selected: Option<u64>,
@@ -461,23 +465,14 @@ pub(crate) fn group_block(
             let (fold, folder_icon) = group_header(ui, g, depth, members, (&targets, &offered), (has_parent, env.selected_group == Some(id)), act);
             folder = folder_icon;
             if !collapsed {
-                for d in env.datasets.iter_mut().filter(|d| d.group == Some(id)) {
-                    ticks.push(
-                        dataset_entry(
-                            ui,
-                            d,
-                            env.renderer,
-                            env.group_names,
-                            (env.selected, env.selected_mod),
-                            RowLook { depth: depth + 1, hidden_by_group: hidden },
-                            act,
-                        )
-                        .center()
-                        .y,
-                    );
-                }
+                let look = RowLook { depth: depth + 1, hidden_by_group: hidden };
                 let selected_ruler = act.selected_ruler;
-                ticks.extend(ruler_rows(ui, env.rulers, Some(id), RowLook { depth: depth + 1, hidden_by_group: hidden }, selected_ruler, act));
+                ticks.extend(ruler_rows(ui, env.rulers, &env.places, (Some(id), Place::Top), look, selected_ruler, act));
+                for d in env.datasets.iter_mut().filter(|d| d.group == Some(id)) {
+                    ticks.push(dataset_entry(ui, d, env.renderer, env.group_names, (env.selected, env.selected_mod), look, act).center().y);
+                    ticks.extend(ruler_rows(ui, env.rulers, &env.places, (Some(id), Place::After(d.id)), look, selected_ruler, act));
+                }
+                ticks.extend(ruler_rows(ui, env.rulers, &env.places, (Some(id), Place::End), look, selected_ruler, act));
                 if members == 0 && children.is_empty() && !env.rulers.iter().any(|r| r.group == Some(id)) {
                     ui.horizontal(|ui| {
                         ui.add_space(CHECK_W + GUTTER + 14.0 + folder_shift(ui) + depth as f32 * (GUTTER + MEMBER_INDENT + folder_shift(ui)));
@@ -560,6 +555,17 @@ pub(crate) fn drop_zone(ui: &mut egui::Ui, block: &egui::Response, target: Optio
     }
 }
 
+/// Put a dataset or a ruler right above or below another dataset or ruler.
+pub(crate) fn place_row(session: &mut Session, row: ListRow, next_to: ListRow, after: bool) {
+    match (row, next_to) {
+        (ListRow::Dataset(d), ListRow::Dataset(t)) => session.move_dataset(d, t, after),
+        (ListRow::Ruler(r), ListRow::Ruler(t)) => session.move_ruler(r, t, after),
+        (ListRow::Ruler(r), ListRow::Dataset(t)) => session.place_ruler_by_dataset(r, t, after),
+        (ListRow::Dataset(d), ListRow::Ruler(t)) => session.place_dataset_by_ruler(d, t, after),
+        _ => {}
+    }
+}
+
 /// Apply what the list asked for: selection, grouping and removal.
 pub(crate) fn apply_list_actions(session: &mut Session, selected: &mut Option<u64>, selected_mod: &mut Option<(ModOwner, u64)>, act: &ListActions) {
     if let Some(id) = act.select {
@@ -615,14 +621,11 @@ pub(crate) fn apply_list_actions(session: &mut Session, selected: &mut Option<u6
     if let Some((ds, g)) = act.move_to {
         session.assign_group(ds, g);
     }
-    if let Some((ds, next_to, after)) = act.reorder {
-        session.move_dataset(ds, next_to, after);
-    }
     if let Some((r, g)) = act.move_ruler_to {
         session.assign_ruler_group(r, g);
     }
-    if let Some((r, next_to, after)) = act.reorder_ruler {
-        session.move_ruler(r, next_to, after);
+    if let Some((row, next_to, after)) = act.place {
+        place_row(session, row, next_to, after);
     }
     if let Some((g, parent)) = act.move_group {
         session.set_group_parent(g, parent);

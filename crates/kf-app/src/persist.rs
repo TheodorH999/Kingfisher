@@ -74,6 +74,11 @@ pub struct SavedRuler {
     /// The group it is listed in (an id from the session's groups).
     #[serde(default)]
     pub group: Option<u64>,
+    /// Where it is listed: above all datasets of its group, or below this one (an id from the session's datasets).
+    #[serde(default)]
+    pub at_top: bool,
+    #[serde(default)]
+    pub after: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -1143,6 +1148,8 @@ mod tests {
                 visible: false,
                 color: Some([10, 200, 30]),
                 group: None,
+                at_top: true,
+                after: None,
             }],
             view: Some(SavedView {
                 mode: 2,

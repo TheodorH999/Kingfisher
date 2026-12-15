@@ -40,6 +40,26 @@ pub struct Ruler {
     pub color: [u8; 3],
     /// The group it is listed in, which hides it with the group; `None` outside of groups.
     pub group: Option<u64>,
+    /// Where it is listed among the datasets of its group.
+    pub place: Place,
+}
+
+/// Where a ruler or protractor is listed among the datasets of its group: above all of them, right below one of
+/// them (and its modifiers), or, as at first, below all of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Place {
+    Top,
+    After(u64),
+    #[default]
+    End,
+}
+
+/// Where a ruler really is listed: below the dataset it follows only while that is still in its group.
+pub fn effective_place(datasets: &[Dataset], r: &Ruler) -> Place {
+    match r.place {
+        Place::After(d) if !datasets.iter().any(|x| x.id == d && x.group == r.group) => Place::End,
+        p => p,
+    }
 }
 
 /// A color for the n-th ruler: hue, saturation and brightness each step by their own irrational fraction, so the
@@ -86,7 +106,7 @@ impl Session {
     pub(in crate::session) fn add_measure(&mut self, corner: Option<Vec3>, a: Vec3, b: Vec3) -> u64 {
         let id = self.next_ruler;
         self.next_ruler += 1;
-        let mut r = Ruler { id, name: String::new(), a, b, corner, visible: true, color: ruler_color(id), group: None };
+        let mut r = Ruler { id, name: String::new(), a, b, corner, visible: true, color: ruler_color(id), group: None, place: Place::End };
         r.name = format!("{} {id}", r.kind());
         self.status = format!("Added {}", r.name);
         self.rulers.push(r);
@@ -108,19 +128,80 @@ impl Session {
         }
     }
 
-    /// Put a ruler or protractor right before or after another one, in the group of that one.
+    /// Where a ruler really is listed: below the dataset it follows only while that is still in its group.
+    pub fn ruler_place(&self, r: &Ruler) -> Place {
+        effective_place(&self.datasets, r)
+    }
+
+    /// Put a ruler or protractor right before or after another one, in the same group and place.
     pub fn move_ruler(&mut self, id: u64, next_to: u64, after: bool) {
         if id == next_to {
             return;
         }
-        let (Some(from), Some(group)) = (self.rulers.iter().position(|r| r.id == id), self.rulers.iter().find(|r| r.id == next_to).map(|r| r.group)) else {
-            return;
-        };
+        let Some(target) = self.rulers.iter().find(|r| r.id == next_to).map(|r| (r.group, self.ruler_place(r))) else { return };
+        let Some(from) = self.rulers.iter().position(|r| r.id == id) else { return };
         let mut r = self.rulers.remove(from);
-        r.group = group;
+        (r.group, r.place) = target;
         let at = self.rulers.iter().position(|x| x.id == next_to).map_or(self.rulers.len(), |i| i + usize::from(after));
         self.status = format!("Moved {}", r.name);
         self.rulers.insert(at, r);
+    }
+
+    /// Put a ruler or protractor right above or below a dataset (below: under its modifiers too), in its group.
+    pub fn place_ruler_by_dataset(&mut self, id: u64, ds: u64, after: bool) {
+        let Some(group) = self.datasets.iter().find(|d| d.id == ds).map(|d| d.group) else { return };
+        let Some(from) = self.rulers.iter().position(|r| r.id == id) else { return };
+        let mut r = self.rulers.remove(from);
+        r.group = group;
+        r.place = if after {
+            Place::After(ds)
+        } else {
+            // Above it: below the dataset that comes before it in the group, if there is one.
+            let before = self.datasets.iter().take_while(|d| d.id != ds).filter(|d| d.group == group).last();
+            before.map_or(Place::Top, |d| Place::After(d.id))
+        };
+        self.status = format!("Moved {}", r.name);
+        let place = self.ruler_place(&r);
+        let sharing: Vec<usize> = (0..self.rulers.len()).filter(|&i| self.rulers[i].group == group && self.ruler_place(&self.rulers[i]) == place).collect();
+        // Right below the dataset it follows; above a dataset, last of those that are above it.
+        let at = if after { sharing.first().copied() } else { sharing.last().map(|i| i + 1) }.unwrap_or(self.rulers.len());
+        self.rulers.insert(at, r);
+    }
+
+    /// Put a dataset right above or below a ruler or protractor, in its group.
+    pub fn place_dataset_by_ruler(&mut self, ds: u64, ruler: u64, after: bool) {
+        let Some((group, place)) = self.rulers.iter().find(|r| r.id == ruler).map(|r| (r.group, self.ruler_place(r))) else { return };
+        if place == Place::After(ds) || !self.datasets.iter().any(|d| d.id == ds) {
+            return;
+        }
+        let sharing: Vec<u64> = self.rulers.iter().filter(|r| r.group == group && self.ruler_place(r) == place).map(|r| r.id).collect();
+        let at = sharing.iter().position(|r| *r == ruler).unwrap_or(0) + usize::from(after);
+        let (head, tail) = sharing.split_at(at.min(sharing.len()));
+        let in_group = |s: &Self| s.datasets.iter().filter(|d| d.group == group && d.id != ds).map(|d| d.id).collect::<Vec<u64>>();
+        let others = in_group(self);
+        let mut head_place = None;
+        match place {
+            Place::After(a) => self.move_dataset(ds, a, true),
+            Place::Top => match others.first() {
+                Some(&f) => self.move_dataset(ds, f, false),
+                None => self.assign_group(ds, group),
+            },
+            Place::End => {
+                // The rulers above stay above it: they follow the dataset that was last.
+                head_place = Some(others.last().map_or(Place::Top, |l| Place::After(*l)));
+                match others.last() {
+                    Some(&l) => self.move_dataset(ds, l, true),
+                    None => self.assign_group(ds, group),
+                }
+            }
+        }
+        for r in self.rulers.iter_mut() {
+            if tail.contains(&r.id) {
+                r.place = Place::After(ds);
+            } else if let Some(p) = head_place.filter(|_| head.contains(&r.id)) {
+                r.place = p;
+            }
+        }
     }
 
     /// Whether the views draw it: it is visible and so are the groups it is in.
