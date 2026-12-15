@@ -322,7 +322,7 @@ fn a_bottom_panel_inside_the_side_panel_sits_at_its_bottom() {
     let _ = ctx.run_ui_clean(input, |ui| {
         egui::Panel::left("side").show(ui, |ui| {
             egui::Panel::bottom("info").resizable(false).show(ui, |ui| {
-                bottom = ui.heading("Info").rect.top();
+                bottom = ui.heading("Information").rect.top();
             });
             top = ui.label("list").rect.top();
         });

@@ -10,7 +10,7 @@ impl App {
         if let Some(d) = self.selected.and_then(|id| self.session.datasets.iter().find(|d| d.id == id)) {
             let gpu = d.object.and_then(|o| self.session.renderer.object(o)).map(|o| o.gpu_bytes());
             egui::Panel::bottom("dataset_info").resizable(false).show(ui, |ui| {
-                ui.heading("Info");
+                ui.heading("Information");
                 if d.is_animated() && d.object.is_some() {
                     ui.label(format!("{} {} in current frame", d.shown_count, if d.is_points() { "points" } else { "vertices" }));
                 } else {

@@ -647,9 +647,9 @@ pub struct Streamlines {
 }
 
 impl Streamlines {
-    /// A box of a quarter of the size of `bounds` in its middle.
+    /// A box that fits `bounds`, so that the seeds are spread over the whole dataset.
     pub fn around(bounds: Option<Bounds>, vector: Option<String>) -> Self {
-        let (center, size) = bounds.map_or((Vec3::ZERO, Vec3::ONE), |b| (b.center(), (b.max - b.min) * 0.25));
+        let (center, size) = bounds.map_or((Vec3::ZERO, Vec3::ONE), |b| (b.center(), (b.max - b.min)));
         Self {
             vector,
             region: ClipPlane { shape: ClipShape::Box { center, size }, ..ClipPlane::plane(center, Vec3::X) },
@@ -779,4 +779,17 @@ pub fn active_modifiers(groups: &[Group], d: &Dataset) -> Vec<Modifier> {
     }
     let from = |mods: &[Modifier]| -> Vec<Modifier> { mods.iter().filter(|m| modifiers_active(mods, m.id)).cloned().collect() };
     chain.iter().rev().flat_map(|g| from(&g.modifiers)).chain(from(&d.modifiers)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_streamlines_are_seeded_over_the_whole_dataset() {
+        let b = Bounds { min: Vec3::new(-1.0, 0.0, 2.0), max: Vec3::new(3.0, 2.0, 3.0) };
+        let s = Streamlines::around(Some(b), None);
+        let ClipShape::Box { center, size } = s.region.shape else { panic!("a box") };
+        assert_eq!((center, size), (b.center(), b.max - b.min));
+    }
 }
