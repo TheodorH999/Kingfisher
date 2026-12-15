@@ -19,7 +19,7 @@ pub(crate) fn ruler_rows(ui: &mut egui::Ui, rulers: &mut [Ruler], selected: Opti
             left_column(ui, |ui| {
                 eye_toggle(ui, &mut r.visible, false);
             });
-            gutter(ui);
+            // (Like the datasets that are in no group: close to the eye.)
             icon(ui, if r.corner.is_some() { Icon::Protractor } else { Icon::Ruler }).on_hover_text(r.kind());
             let name = ui.add(egui::Button::selectable(selected == Some(r.id), if r.name.trim().is_empty() { r.kind() } else { r.name.as_str() }));
             if name.clicked() {
@@ -631,7 +631,10 @@ pub(crate) fn dataset_row(
                     ui.spinner();
                 }
             });
-            gutter(ui);
+            // In a group the tree column leaves room for the group's fold button; out of one there is none.
+            if depth > 0 {
+                gutter(ui);
+            }
             member_indent(ui, depth);
             let kind = dataset_icon(d);
             icon(ui, kind).on_hover_text(match kind {
@@ -921,7 +924,9 @@ pub(crate) fn modifier_row(
         let (x0, push) = match anchor_x {
             Some(ax) => (ax, (ax - ICON * 0.5 - ui.cursor().left()).max(0.0)),
             None => {
-                gutter(ui);
+                if group_depth > 0 {
+                    gutter(ui);
+                }
                 member_indent(ui, group_depth);
                 (ui.cursor().left() + ICON * 0.5, 0.0)
             }
