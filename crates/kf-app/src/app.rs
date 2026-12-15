@@ -509,10 +509,10 @@ impl App {
                 if render_button(ui, self.shot_open).on_hover_text("Save pictures and videos, with text on them if you like").clicked() {
                     self.shot_open = !self.shot_open;
                 }
-                if ui.selectable_label(self.settings_open, "Settings").on_hover_text("Settings of Kingfisher itself").clicked() {
+                if ui.add(egui::Button::new("Settings").selected(self.settings_open)).on_hover_text("Settings of Kingfisher itself").clicked() {
                     self.settings_open = !self.settings_open;
                 }
-                if ui.selectable_label(self.keys_open, "?").on_hover_text("Mouse and keyboard shortcuts (? or F1)").clicked() {
+                if ui.add(egui::Button::new("?").selected(self.keys_open)).on_hover_text("Mouse and keyboard shortcuts (? or F1)").clicked() {
                     self.keys_open = !self.keys_open;
                 }
             });
