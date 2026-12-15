@@ -168,13 +168,15 @@ fn the_m_window_puts_a_modifier_on_the_selected_dataset_and_only_a_slice_goes_un
 #[test]
 fn typing_narrows_the_modifiers_down() {
     let found = |q: &str| MODIFIERS.iter().copied().filter(|w| modifier_matches(q, *w)).map(|w| modifier_text(w).0).collect::<Vec<_>>();
-    assert_eq!(found("").len(), 18, "everything before anything is typed");
+    assert_eq!(found("").len(), 19, "everything before anything is typed");
     assert_eq!(found("cl"), vec!["Clip"]);
     assert_eq!(found("SLI"), vec!["Slice"], "no matter the case");
     assert_eq!(found("tran"), vec!["Transform"]);
     assert_eq!(found("rotate"), vec!["Transform"], "the description counts too");
     assert!(found("plane").contains(&"Clip") && found("plane").contains(&"Slice"));
     assert_eq!(found("clip plane"), vec!["Clip"], "every word has to be there");
+    assert_eq!(found("gradient"), vec!["Gradient"]);
+    assert!(found("vorticity").contains(&"Gradient"), "the description counts: a vortex is found by it");
     assert!(found("zzz").is_empty());
 }
 

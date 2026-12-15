@@ -173,6 +173,9 @@ pub(in crate::session) fn compute_calc(c: &mut Calc, attrs: &[Attribute], positi
     Some(Attribute::new(c.name.clone(), expr.eval_with_tensors(&refs, &tensors, n)))
 }
 
+/// What the cells with the sizes, the quality and the gradients were made for.
+pub(in crate::session) type SizedKey = (bool, bool, Vec<(u64, Gradient)>);
+
 /// A static dataset's points as loaded, and its cells if it has them.
 pub(in crate::session) type Rest = (Arc<Vec<Vec3>>, Option<Arc<Volume>>);
 
@@ -258,6 +261,10 @@ pub struct Dataset {
     pub(in crate::session) sized_volume: Option<Arc<Volume>>,
     /// The transform the sizes of `sized_volume` were measured with.
     pub(in crate::session) sized_model: glam::Mat4,
+    /// What `sized_volume` was made for: sizes, quality, and the gradients (by modifier).
+    pub(in crate::session) sized_key: Option<SizedKey>,
+    /// The data each gradient modifier made on the cells: its id and the names.
+    pub(in crate::session) made: Vec<(u64, Vec<String>)>,
     /// The grid of the cells while the dataset is shown as a volume.
     pub(in crate::session) volume_view: Option<VolumeView>,
     /// What a size modifier found out, and for which frame.
@@ -348,6 +355,8 @@ impl Dataset {
             hist_cache: None,
             sized_volume: None,
             sized_model: glam::Mat4::IDENTITY,
+            sized_key: None,
+            made: vec![],
             volume_view: None,
             size_report: None,
             quality_report: None,
@@ -413,12 +422,19 @@ impl Dataset {
         self.quality_report.as_ref().map(|(_, r)| r.clone())
     }
 
-    /// The per-cell values a size modifier adds (empty when there is none).
+    /// The per-cell values that modifiers add to what the files hold: sizes, quality, gradients (empty when there are none).
     pub fn size_attr_names(&self) -> Vec<String> {
-        self.sized_volume
-            .as_ref()
-            .map(|v| v.cell_attrs.iter().map(|a| a.name.clone()).filter(|n| SIZE_NAMES.contains(&n.as_str())).collect())
-            .unwrap_or_default()
+        self.sized_volume.as_ref().map(|v| v.cell_attrs.iter().map(|a| a.name.clone()).filter(|n| !self.in_files(n)).collect()).unwrap_or_default()
+    }
+
+    /// Whether the cells of the volume mesh as loaded have data of this name.
+    fn in_files(&self, name: &str) -> bool {
+        self.volume.as_ref().is_some_and(|v| v.cell_attrs.iter().any(|a| a.name == name))
+    }
+
+    /// The names of the data the gradient modifier `id` made.
+    pub fn made_by(&self, id: u64) -> Vec<String> {
+        self.made.iter().find(|m| m.0 == id).map(|m| m.1.clone()).unwrap_or_default()
     }
 
     /// The positions of the frame of a sequence on screen, as drawn.
@@ -544,7 +560,7 @@ impl Dataset {
             .filter_map(|n| self.attr_ranges.get(n).copied().or_else(|| self.shown_attr(n).map(|a| a.range)).map(|r| (n.clone(), r)))
             .collect();
         if let Some(v) = &self.sized_volume {
-            out.extend(v.cell_attrs.iter().filter(|a| SIZE_NAMES.contains(&a.name.as_str())).map(|a| (a.name.clone(), a.range)));
+            out.extend(v.cell_attrs.iter().filter(|a| !self.in_files(&a.name)).map(|a| (a.name.clone(), a.range)));
         }
         // The coordinates of the vertices can be filtered by too (a threshold on "x" works like a clip plane),
         // unless the file has an attribute of that name.
@@ -662,7 +678,7 @@ impl Dataset {
     /// coordinate that [`Session::threshold_histogram`] last made values of.
     pub fn any_attr(&self, name: &str) -> Option<&Attribute> {
         self.shown_attr(name)
-            .or_else(|| self.sized_volume.as_ref()?.cell_attrs.iter().find(|a| a.name == name && SIZE_NAMES.contains(&name)))
+            .or_else(|| self.sized_volume.as_ref()?.cell_attrs.iter().find(|a| a.name == name && !self.in_files(name)))
             .or_else(|| self.coordinate.as_ref().map(|c| &*c.1).filter(|a| a.name == name))
     }
 
@@ -702,15 +718,3 @@ impl Dataset {
 pub(in crate::session) fn has_extent(b: &Bounds) -> bool {
     !b.is_empty() && b.radius() > 1e-9
 }
-
-/// The per-cell values of a size modifier.
-/// The per-cell values a size or an element quality modifier gives a volume mesh.
-pub(in crate::session) const SIZE_NAMES: [&str; 7] = [
-    kf_core::CELL_VOLUME,
-    kf_core::CELL_MIN_EDGE,
-    kf_core::CELL_MAX_EDGE,
-    kf_core::EDGE_RATIO,
-    kf_core::SCALED_JACOBIAN,
-    kf_core::MIN_ANGLE,
-    kf_core::MAX_ANGLE,
-];

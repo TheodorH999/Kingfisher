@@ -179,6 +179,8 @@ pub enum ModifierKind {
     /// Moves the points by a vector among their attributes.
     Displace(Displace),
     Outliers(Outliers),
+    /// The gradient of a field, and the vorticity, Q-criterion and λ₂ of a velocity, as data on the cells.
+    Gradient(Gradient),
     /// An attribute compared with the one of another sequence.
     Compare(Compare),
 }
@@ -205,6 +207,7 @@ impl ModifierKind {
             ModifierKind::Outliers(_) => NewModifier::Outliers,
             ModifierKind::Displace(_) => NewModifier::Displace,
             ModifierKind::Compare(_) => NewModifier::Compare,
+            ModifierKind::Gradient(_) => NewModifier::Gradient,
         }
     }
 
@@ -228,6 +231,7 @@ impl ModifierKind {
             ModifierKind::Outliers(_) => "Outliers",
             ModifierKind::Displace(_) => "Displace",
             ModifierKind::Compare(_) => "Compare",
+            ModifierKind::Gradient(_) => "Gradient",
         }
     }
 }
@@ -253,6 +257,7 @@ pub enum NewModifier {
     Outliers,
     Displace,
     Compare,
+    Gradient,
 }
 
 /// One step of a dataset's pipeline: the dataset's data goes through its modifiers, top to bottom,
@@ -281,6 +286,8 @@ pub fn dataset_fits(d: &Dataset, which: NewModifier) -> bool {
         NewModifier::Streamlines => d.active_volume().is_some() && !kf_core::vector_groups(&d.attr_names).is_empty(),
         // Compares two sequences, or two single files, of particles or of surfaces.
         NewModifier::Compare => true,
+        // Differentiates data on the cells of a volume mesh.
+        NewModifier::Gradient => d.active_volume().is_some() && !d.attr_names.is_empty(),
         // These follow particles from frame to frame.
         NewModifier::Pathlines | NewModifier::Streaklines => d.is_points() && d.is_animated(),
         // Arrows stand on the normals of a mesh, or show a vector among the attributes.
@@ -309,6 +316,9 @@ pub fn applies(d: &Dataset, kind: &ModifierKind) -> bool {
         ModifierKind::Glyphs(g) => g.vector.as_ref().is_none_or(|v| if v == SURFACE_NORMAL { !d.is_points() } else { has_vector(v) }),
         ModifierKind::Pathlines(_) | ModifierKind::Streaklines(_) | ModifierKind::Compare(_) | ModifierKind::Isosurface(_) | ModifierKind::Streamlines(_) => {
             dataset_fits(d, kind.sort())
+        }
+        ModifierKind::Gradient(g) => {
+            dataset_fits(d, NewModifier::Gradient) && g.attribute.as_deref().is_none_or(|a| d.attr_names.iter().any(|n| n == a) || has_vector(a))
         }
         // These work on anything, or see to it themselves: a slice and outliers only cut meshes and mark points,
         // faces are shaded on meshes only, and a displacement skips vectors that are not there.
@@ -710,6 +720,30 @@ pub struct Displace {
 impl Displace {
     pub fn sanitised(vector: Option<String>, factor: f32) -> Self {
         Self { vector, factor: if factor.is_finite() { factor.clamp(-1e12, 1e12) } else { 1.0 } }
+    }
+}
+
+/// What a gradient modifier works out: the gradient of `attribute` (a vector group, or a scalar) in every cell.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gradient {
+    /// A vector group or a scalar attribute, `None` until one is chosen.
+    pub attribute: Option<String>,
+    pub method: kf_core::gradient::Method,
+    /// What is made of the gradient of a vector (a scalar's gradient is always one vector).
+    pub outputs: kf_core::gradient::Outputs,
+}
+
+impl Gradient {
+    /// For data with these attributes: the velocity if there is one, else the first vector, else the first scalar.
+    pub fn for_names(names: &[String]) -> Self {
+        let groups = kf_core::vector_groups(names);
+        let attribute = groups
+            .iter()
+            .find(|g| ["u", "v", "vel", "velocity"].contains(&g.0.to_ascii_lowercase().as_str()) || g.0.to_ascii_lowercase().contains("velocity"))
+            .or(groups.first())
+            .map(|g| g.0.clone())
+            .or_else(|| names.iter().find(|n| !n.ends_with("magnitude")).cloned());
+        Self { attribute, method: Default::default(), outputs: Default::default() }
     }
 }
 

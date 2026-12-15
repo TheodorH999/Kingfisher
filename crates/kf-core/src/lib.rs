@@ -1,6 +1,7 @@
 //! GPU-independent data model.
 pub mod compare;
 pub mod expr;
+pub mod gradient;
 pub mod inside;
 mod iso;
 pub mod quality;

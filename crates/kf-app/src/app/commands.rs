@@ -168,6 +168,14 @@ pub(crate) enum Command {
     CompareUncovered(u8),
     /// The window for the reach and the name of a comparison.
     CompareSettings,
+    /// The field the selected gradient works on (a vector or a scalar, by its place among the choices).
+    GradientField(u16),
+    GradientMethod,
+    GradientQ,
+    GradientVorticity,
+    GradientLambda2,
+    GradientDivergence,
+    GradientTensor,
 }
 
 /// What the small window of a modifier's number is about.
@@ -473,6 +481,13 @@ impl Command {
                 | Command::CompareKeepOther
                 | Command::CompareUncovered(_)
                 | Command::CompareSettings
+                | Command::GradientField(_)
+                | Command::GradientMethod
+                | Command::GradientQ
+                | Command::GradientVorticity
+                | Command::GradientLambda2
+                | Command::GradientDivergence
+                | Command::GradientTensor
         )
     }
 
@@ -1415,6 +1430,13 @@ mod tests {
             Command::CompareKeepOther,
             Command::CompareUncovered(0),
             Command::CompareSettings,
+            Command::GradientField(0),
+            Command::GradientMethod,
+            Command::GradientQ,
+            Command::GradientVorticity,
+            Command::GradientLambda2,
+            Command::GradientDivergence,
+            Command::GradientTensor,
         ];
         all.extend((0..3).map(Command::LookAlong));
         all.extend((0..3).map(Command::ClipNormal));

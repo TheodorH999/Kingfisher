@@ -627,3 +627,123 @@ fn resetting_the_display_brings_every_choice_back_to_its_default() {
     assert_eq!((d.notation, d.manual_range, d.symmetric, d.color_by.clone()), (Notation::Auto, None, false, ColorBy::Solid));
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
+
+/// A box of 5³ hexahedra whose point data is the velocity of a solid rotation about the z axis, `u = (−y, x, 0)`,
+/// and a pressure `p = x²`.
+fn swirl_file(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("kf-swirl-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (n, p) = (5usize, 6usize);
+    let mut out = format!("# vtk DataFile Version 3.0\nswirl\nASCII\nDATASET UNSTRUCTURED_GRID\nPOINTS {} float\n", p * p * p);
+    let (mut velocity, mut pressure) = (String::new(), String::new());
+    for k in 0..p {
+        for j in 0..p {
+            for i in 0..p {
+                let (x, y, z) = (i as f32 / n as f32, j as f32 / n as f32, k as f32 / n as f32);
+                out += &format!("{x} {y} {z}\n");
+                velocity += &format!("{} {x} 0\n", -y);
+                pressure += &format!("{}\n", x * x);
+            }
+        }
+    }
+    out += &format!("CELLS {} {}\n", n * n * n, n * n * n * 9);
+    let id = |i: usize, j: usize, k: usize| i + p * (j + p * k);
+    for k in 0..n {
+        for j in 0..n {
+            for i in 0..n {
+                let c = [
+                    id(i, j, k),
+                    id(i + 1, j, k),
+                    id(i + 1, j + 1, k),
+                    id(i, j + 1, k),
+                    id(i, j, k + 1),
+                    id(i + 1, j, k + 1),
+                    id(i + 1, j + 1, k + 1),
+                    id(i, j + 1, k + 1),
+                ];
+                out += &format!("8 {}\n", c.map(|v| v.to_string()).join(" "));
+            }
+        }
+    }
+    out += &format!("CELL_TYPES {}\n{}", n * n * n, "12\n".repeat(n * n * n));
+    out += &format!("POINT_DATA {}\nVECTORS u float\n{velocity}SCALARS p float 1\nLOOKUP_TABLE default\n{pressure}", p * p * p);
+    let path = dir.join("swirl.vtk");
+    std::fs::write(&path, out).unwrap();
+    path
+}
+
+#[test]
+fn a_gradient_modifier_gives_the_cells_the_vorticity_q_and_lambda2_of_a_velocity() {
+    let Some((dev, q)) = gpu() else { return };
+    let path = swirl_file("vortex");
+    let ctx = egui::Context::default();
+    let mut s = Session::new(&dev, &q);
+    s.open(&ctx, vec![path.clone()]);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].object.is_some());
+    let ds = s.datasets[0].id;
+    let update = |s: &mut Session| {
+        for _ in 0..3 {
+            s.update(&ctx, &dev, &q, 0.0)
+        }
+    };
+    update(&mut s);
+    assert!(s.datasets[0].size_attr_names().is_empty(), "nothing is made until asked for");
+    // The modifier starts on the velocity, the vector there is.
+    let m = s.add_modifier(ds, None, NewModifier::Gradient).unwrap();
+    let ModifierKind::Gradient(g) = &s.datasets[0].modifiers[0].kind else { panic!("a gradient") };
+    assert_eq!(g.attribute.as_deref(), Some("u"));
+    update(&mut s);
+    let names = s.datasets[0].size_attr_names();
+    for wanted in ["Q criterion", "vorticity_x", "vorticity_y", "vorticity_z", "vorticity magnitude", "lambda2"] {
+        assert!(names.iter().any(|n| n == wanted), "{wanted} in {names:?}");
+    }
+    assert_eq!(s.datasets[0].made_by(m), names);
+    let every = |s: &Session, name: &str, want: f32| {
+        let v = s.datasets[0].active_volume().unwrap();
+        let a = v.cell_attrs.iter().find(|a| a.name == name).unwrap_or_else(|| panic!("{name}"));
+        assert_eq!(a.values.len(), 125);
+        assert!(a.values.iter().all(|x| (x - want).abs() < 1e-3), "{name}: {:?}", &a.values[..3]);
+    };
+    // A solid rotation at 1 radian per second: the vorticity is 2 along z, Q is 1 and lambda2 is -1.
+    every(&s, "Q criterion", 1.0);
+    every(&s, "vorticity_z", 2.0);
+    every(&s, "vorticity_x", 0.0);
+    every(&s, "lambda2", -1.0);
+    // They can be colored by and thresholded on, and a threshold on them finds them.
+    assert!(s.datasets[0].attribute_ranges().iter().any(|(n, r)| n == "Q criterion" && (r.0 - 1.0).abs() < 1e-3));
+    s.datasets[0].color_by = ColorBy::Attribute("Q criterion".into());
+    update(&mut s);
+    // The other things asked for.
+    let ModifierKind::Gradient(g) = &mut s.datasets[0].modifiers[0].kind else { panic!() };
+    g.outputs = kf_core::gradient::Outputs { tensor: true, divergence: true, q: false, vorticity: false, lambda2: false };
+    g.method = kf_core::gradient::Method::LeastSquares;
+    update(&mut s);
+    let names = s.datasets[0].size_attr_names();
+    assert!(names.contains(&"divergence".to_string()) && names.contains(&"grad_u_yx".to_string()) && !names.contains(&"Q criterion".to_string()));
+    assert_eq!(s.datasets[0].color_by, ColorBy::Solid, "what it was colored by is gone");
+    every(&s, "grad_u_yx", 1.0);
+    every(&s, "grad_u_xy", -1.0);
+    every(&s, "divergence", 0.0);
+    // A scalar's gradient is a vector: p = x² has d/dx = 2x, which is 0.2 .. 1.8 over the cells.
+    let ModifierKind::Gradient(g) = &mut s.datasets[0].modifiers[0].kind else { panic!() };
+    g.attribute = Some("p".into());
+    update(&mut s);
+    let v = s.datasets[0].active_volume().unwrap();
+    let gx = v.cell_attrs.iter().find(|a| a.name == "grad_p_x").expect("the gradient of p");
+    assert!((gx.range.0 - 0.2).abs() < 1e-3 && (gx.range.1 - 1.8).abs() < 1e-3, "{:?}", gx.range);
+    assert!(v.cell_attrs.iter().any(|a| a.name == "grad_p magnitude"));
+    // An iso-surface can be cut through what a gradient made: x-derivative of p is 1 at x = 0.5.
+    let iso = s.add_modifier(ds, None, NewModifier::Isosurface).unwrap();
+    let ModifierKind::Isosurface(x) = &mut s.datasets[0].modifiers.iter_mut().find(|m| m.id == iso).unwrap().kind else { panic!() };
+    x.attribute = Some("grad_p_x".into());
+    x.levels = vec![IsoLevel { value: 1.0, opacity: 1.0 }];
+    update(&mut s);
+    assert!(s.datasets[0].iso.first().and_then(|c| c.object).is_some(), "the surface where the gradient is 1");
+    s.remove_modifier(ds, iso);
+    update(&mut s);
+    // Removing the modifier takes what it made away again.
+    s.remove_modifier(ds, m);
+    update(&mut s);
+    assert!(s.datasets[0].size_attr_names().is_empty() && s.datasets[0].made_by(m).is_empty());
+    std::fs::remove_dir_all(path.parent().unwrap()).ok();
+}

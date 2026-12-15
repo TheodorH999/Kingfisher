@@ -321,6 +321,7 @@ impl Session {
                         | ModifierKind::Streaklines(_)
                         | ModifierKind::Outliers(_)
                         | ModifierKind::Compare(_)
+                        | ModifierKind::Gradient(_)
                         | ModifierKind::Displace(_) => vec![],
                     })
                     .take(kf_render::MAX_CLIP_PLANES)

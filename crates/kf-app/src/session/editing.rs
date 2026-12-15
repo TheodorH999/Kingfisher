@@ -238,6 +238,7 @@ impl Session {
                 c.other = other.or_else(|| others.clone().next()).map(|d| d.id);
                 ModifierKind::Compare(c)
             }
+            NewModifier::Gradient => ModifierKind::Gradient(Gradient::for_names(&attrs.iter().map(|a| a.0.clone()).collect::<Vec<_>>())),
             NewModifier::Calculator => {
                 // A free name, and an expression that works at once: the first attribute (or a coordinate).
                 let taken = |n: &str| {

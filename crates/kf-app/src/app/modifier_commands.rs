@@ -86,6 +86,31 @@ impl App {
         }
     }
 
+    fn selected_gradient(&self) -> Option<&session::Gradient> {
+        match &self.selected_modifier()?.kind {
+            ModifierKind::Gradient(x) => Some(x),
+            _ => None,
+        }
+    }
+
+    /// The fields the selected gradient could work on instead of its own, vectors first.
+    pub(crate) fn gradient_choices(&self) -> Vec<String> {
+        let Some((owner, _)) = self.selected_mod else { return vec![] };
+        let current = self.selected_gradient().and_then(|g| g.attribute.clone());
+        let made: Vec<String> = match owner {
+            ModOwner::Dataset(d) => self.session.datasets.iter().filter(|x| x.id == d).flat_map(|x| x.size_attr_names()).collect(),
+            ModOwner::Group(_) => vec![],
+        };
+        crate::ui::gradient_fields(&self.session.owner_attributes(owner), &made).into_iter().map(|f| f.0).filter(|n| Some(n) != current.as_ref()).collect()
+    }
+
+    /// Whether the field of the selected gradient is a vector (then it makes the vorticity, Q and so on).
+    fn gradient_of_vector(&self) -> bool {
+        let (Some((owner, _)), Some(g)) = (self.selected_mod, self.selected_gradient()) else { return false };
+        let names: Vec<String> = self.session.owner_attributes(owner).into_iter().map(|a| a.0).collect();
+        g.attribute.as_ref().is_some_and(|a| kf_core::vector_groups(&names).iter().any(|v| v.0 == *a))
+    }
+
     fn selected_compare(&self) -> Option<&Compare> {
         match &self.selected_modifier()?.kind {
             ModifierKind::Compare(x) => Some(x),
@@ -270,6 +295,28 @@ impl Command {
             }
             .into(),
             Command::CompareSettings => "Compare: reach and name".into(),
+            Command::GradientField(i) => format!("Gradient of: {}", app.gradient_choices().get(i as usize).map_or("", |c| c.as_str())),
+            Command::GradientMethod => if app.selected_gradient().is_some_and(|g| g.method == kf_core::gradient::Method::LeastSquares) {
+                "Gradient: by Green–Gauss"
+            } else {
+                "Gradient: by least squares"
+            }
+            .into(),
+            Command::GradientQ => {
+                on(app.selected_gradient().is_some_and(|g| g.outputs.q), "the Q criterion").replace("Hide", "Stop making").replace("Show", "Make")
+            }
+            Command::GradientVorticity => {
+                on(app.selected_gradient().is_some_and(|g| g.outputs.vorticity), "the vorticity").replace("Hide", "Stop making").replace("Show", "Make")
+            }
+            Command::GradientLambda2 => {
+                on(app.selected_gradient().is_some_and(|g| g.outputs.lambda2), "lambda2").replace("Hide", "Stop making").replace("Show", "Make")
+            }
+            Command::GradientDivergence => {
+                on(app.selected_gradient().is_some_and(|g| g.outputs.divergence), "the divergence").replace("Hide", "Stop making").replace("Show", "Make")
+            }
+            Command::GradientTensor => {
+                on(app.selected_gradient().is_some_and(|g| g.outputs.tensor), "the gradient tensor").replace("Hide", "Stop making").replace("Show", "Make")
+            }
             _ => return None,
         })
     }
@@ -332,6 +379,13 @@ impl Command {
             }
             Command::CompareKeepOther => "Also make an attribute with the values of the other at these places",
             Command::CompareUncovered(_) => "What is done with the places that have none of the other within reach",
+            Command::GradientField(_) => "The vector (a velocity) or scalar (a pressure) the selected gradient differentiates",
+            Command::GradientMethod => "Green–Gauss sums the face values times the face areas; least squares fits the differences to the neighbouring cells",
+            Command::GradientQ => "Q criterion as data on the cells: positive where the flow turns more than it is stretched, for iso-surfaces of vortices",
+            Command::GradientVorticity => "The curl of the vector as vorticity_x, _y, _z and its magnitude",
+            Command::GradientLambda2 => "lambda2 as data on the cells: negative in the core of a vortex",
+            Command::GradientDivergence => "How much the vector spreads out, as data on the cells",
+            Command::GradientTensor => "All nine derivatives as grad_<name>_xx ... zz, which the calculator's tensor functions read",
             Command::CompareSettings => "Type how far the other's points reach, in times their spacing, and what the difference is called",
             _ => return None,
         })
@@ -421,6 +475,13 @@ impl Command {
             };
             list.extend((0..3).filter(|k| *k != now).map(Command::CompareUncovered));
             list.push(Command::CompareSettings);
+        }
+        if app.selected_gradient().is_some() {
+            list.extend((0..app.gradient_choices().len() as u16).map(Command::GradientField));
+            list.push(Command::GradientMethod);
+            if app.gradient_of_vector() {
+                list.extend([Command::GradientQ, Command::GradientVorticity, Command::GradientLambda2, Command::GradientDivergence, Command::GradientTensor]);
+            }
         }
         list
     }
@@ -658,6 +719,36 @@ impl Command {
                         if c.attribute.as_ref().is_none_or(|a| !common.contains(&a)) {
                             c.attribute = common.iter().find(|n| n.as_str() != "id").or(common.first()).map(|n| (*n).clone());
                         }
+                    }
+                }
+            }
+            Command::GradientField(i) => {
+                if let Some(a) = app.gradient_choices().into_iter().nth(i as usize)
+                    && let Some(ModifierKind::Gradient(g)) = app.selected_modifier_kind_mut()
+                {
+                    g.attribute = Some(a);
+                }
+            }
+            Command::GradientMethod
+            | Command::GradientQ
+            | Command::GradientVorticity
+            | Command::GradientLambda2
+            | Command::GradientDivergence
+            | Command::GradientTensor => {
+                if let Some(ModifierKind::Gradient(g)) = app.selected_modifier_kind_mut() {
+                    match self {
+                        Command::GradientMethod => {
+                            g.method = if g.method == kf_core::gradient::Method::LeastSquares {
+                                kf_core::gradient::Method::GreenGauss
+                            } else {
+                                kf_core::gradient::Method::LeastSquares
+                            }
+                        }
+                        Command::GradientQ => g.outputs.q = !g.outputs.q,
+                        Command::GradientVorticity => g.outputs.vorticity = !g.outputs.vorticity,
+                        Command::GradientLambda2 => g.outputs.lambda2 = !g.outputs.lambda2,
+                        Command::GradientDivergence => g.outputs.divergence = !g.outputs.divergence,
+                        _ => g.outputs.tensor = !g.outputs.tensor,
                     }
                 }
             }

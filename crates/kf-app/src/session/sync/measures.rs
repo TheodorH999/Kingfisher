@@ -7,40 +7,57 @@ use super::*;
 pub(in crate::session) fn sync_size(renderer: &Renderer, device: &wgpu::Device, queue: &wgpu::Queue, d: &mut Dataset, active: &[Modifier]) {
     let Some(parent) = d.object else { return };
     let (sizes, quality) = (active.iter().any(|m| m.kind == ModifierKind::Size), active.iter().any(|m| m.kind == ModifierKind::Quality));
+    let gradients: Vec<(u64, Gradient)> = active
+        .iter()
+        .filter_map(|m| match &m.kind {
+            ModifierKind::Gradient(g) if g.attribute.is_some() => Some((m.id, g.clone())),
+            _ => None,
+        })
+        .collect();
     if !sizes {
         d.size_report = None;
     }
-    if !sizes && !quality {
+    if !sizes && !quality && gradients.is_empty() {
         d.quality_report = None;
+        d.made.clear();
+        d.sized_key = None;
         if d.sized_volume.take().is_some()
             && let ColorBy::Attribute(n) = &d.color_by
-            && SIZE_NAMES.contains(&n.as_str())
+            && !d.attr_names.contains(n)
         {
             d.color_by = ColorBy::Solid;
             d.applied = None;
         }
         return;
     }
-    // The cells hold what is asked for: the sizes, the quality, or both.
-    let holds = |d: &Dataset, name: &str| d.sized_volume.as_ref().is_some_and(|v| v.cell_attrs.iter().any(|a| a.name == name));
+    // The cells hold what is asked for: the sizes, the quality, the gradients, or some of them.
+    let key = (sizes, quality, gradients.clone());
     if let Some(v) = d.volume.clone()
-        && (d.sized_volume.is_none()
-            || holds(d, kf_core::CELL_VOLUME) != sizes
-            || holds(d, kf_core::EDGE_RATIO) != quality
-            || (sizes && d.sized_model != d.model))
+        && (d.sized_volume.is_none() || d.sized_key.as_ref() != Some(&key) || (sizes && d.sized_model != d.model))
     {
         // (The sizes are those of the cells as they are shown, so with the transform.)
         let mut measured = if sizes { with_sizes_shown(&v, &d.model) } else { (*v).clone() };
         d.sized_model = d.model;
         d.quality_report = quality.then(|| (0, Arc::new(measured.add_quality())));
+        // What the gradients make is data of the cells too; a name that is taken is not used twice.
+        let mut taken: Vec<String> =
+            measured.point_attrs.iter().chain(&measured.cell_attrs).map(|a| a.name.clone()).chain(d.attr_names.iter().cloned()).collect();
+        d.made.clear();
+        for (id, g) in &gradients {
+            if let Some(attrs) = gradient_attributes(&measured, g, &mut taken) {
+                d.made.push((*id, attrs.iter().map(|a| a.name.clone()).collect()));
+                measured.cell_attrs.extend(attrs);
+            }
+        }
         // (Colored by what is gone, it is not any more.)
         if let ColorBy::Attribute(n) = &d.color_by
-            && SIZE_NAMES.contains(&n.as_str())
+            && !d.attr_names.contains(n)
             && !measured.cell_attrs.iter().any(|a| a.name == *n)
         {
             d.color_by = ColorBy::Solid;
             d.applied = None;
         }
+        d.sized_key = Some(key);
         d.sized_volume = Some(Arc::new(measured));
     }
     if !sizes {
@@ -66,6 +83,44 @@ pub(in crate::session) fn sync_size(renderer: &Renderer, device: &wgpu::Device, 
         _ => kf_core::points_report(&positions),
     };
     d.size_report = Some((key, Arc::new(report)));
+}
+
+/// The data the gradient `g` makes on the cells of `v`, with names that are not in `taken` (and now are). `None` if the
+/// field is not in the data.
+fn gradient_attributes(v: &Volume, g: &Gradient, taken: &mut Vec<String>) -> Option<Vec<Attribute>> {
+    use kf_core::gradient::{Field, gradients, scalar_attributes, vector_attributes};
+    let name = g.attribute.as_deref()?;
+    let find = |attrs: &'_ [Attribute], n: &str| attrs.iter().position(|a| a.name == n);
+    // Data at the points first (as everywhere), else the cells'.
+    let (attrs, at_points) = if v.point_attrs.iter().any(|a| a.name == name)
+        || kf_core::vector_groups(&v.point_attrs.iter().map(|a| a.name.clone()).collect::<Vec<_>>()).iter().any(|g| g.0 == name)
+    {
+        (&v.point_attrs, true)
+    } else {
+        (&v.cell_attrs, false)
+    };
+    let names: Vec<String> = attrs.iter().map(|a| a.name.clone()).collect();
+    let group = kf_core::vector_groups(&names).into_iter().find(|g| g.0 == name);
+    let columns: Vec<&[f32]> = match &group {
+        Some((_, parts)) => parts.iter().map(|&i| &attrs[i].values[..]).collect(),
+        None => vec![&attrs[find(attrs, name)?].values[..]],
+    };
+    let want = if at_points { v.positions.len() } else { v.cell_count() };
+    if columns.iter().any(|c| c.len() != want) {
+        return None;
+    }
+    let grads = gradients(v, &Field { columns, at_points }, g.method);
+    let mut made = if group.is_some() { vector_attributes(name, &grads, &g.outputs) } else { scalar_attributes(name, &grads) };
+    for a in &mut made {
+        let base = a.name.clone();
+        let mut n = 1;
+        while taken.contains(&a.name) {
+            n += 1;
+            a.name = format!("{base} ({n})");
+        }
+        taken.push(a.name.clone());
+    }
+    Some(made)
 }
 
 fn shown_positions(mut positions: Vec<Vec3>, model: &glam::Mat4) -> Vec<Vec3> {

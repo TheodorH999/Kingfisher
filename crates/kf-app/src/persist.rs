@@ -1,8 +1,8 @@
 //! The saved session: what is open and how it is set up, written as JSON so that the next run can
 //! pick up where this one left off. Files are referenced by path, never copied.
 use crate::session::{
-    Axes, Calculator, ClipPlane, ClipShape, ColorBy, Compare, Displace, Glyphs, IsoLevel, Isosurface, Modifier, ModifierKind, Outliers, Pathlines, Streaklines,
-    Streamlines, Threshold, Transform, Uncovered,
+    Axes, Calculator, ClipPlane, ClipShape, ColorBy, Compare, Displace, Glyphs, Gradient, IsoLevel, Isosurface, Modifier, ModifierKind, Outliers, Pathlines,
+    Streaklines, Streamlines, Threshold, Transform, Uncovered,
 };
 use glam::Vec3;
 use kf_render::{Axis, Camera, Colormap, ObjectStyle, Representation};
@@ -344,6 +344,21 @@ pub enum SavedKind {
         vector: Option<String>,
         factor: f32,
     },
+    Gradient {
+        attribute: Option<String>,
+        #[serde(default)]
+        least_squares: bool,
+        #[serde(default = "yes")]
+        q: bool,
+        #[serde(default = "yes")]
+        vorticity: bool,
+        #[serde(default = "yes")]
+        lambda2: bool,
+        #[serde(default)]
+        divergence: bool,
+        #[serde(default)]
+        tensor: bool,
+    },
     Streamlines {
         vector: Option<String>,
         center: [f32; 3],
@@ -642,6 +657,15 @@ impl SavedModifier {
                 }
             }
             ModifierKind::Displace(x) => SavedKind::Displace { vector: x.vector.clone(), factor: x.factor },
+            ModifierKind::Gradient(g) => SavedKind::Gradient {
+                attribute: g.attribute.clone(),
+                least_squares: g.method == kf_core::gradient::Method::LeastSquares,
+                q: g.outputs.q,
+                vorticity: g.outputs.vorticity,
+                lambda2: g.outputs.lambda2,
+                divergence: g.outputs.divergence,
+                tensor: g.outputs.tensor,
+            },
             ModifierKind::Compare(c) => SavedKind::Compare {
                 file: c.file.clone(),
                 attribute: c.attribute.clone(),
@@ -684,6 +708,11 @@ impl SavedModifier {
                 },
             }),
             SavedKind::Displace { vector, factor } => ModifierKind::Displace(Displace::sanitised(vector.clone(), *factor)),
+            SavedKind::Gradient { attribute, least_squares, q, vorticity, lambda2, divergence, tensor } => ModifierKind::Gradient(Gradient {
+                attribute: attribute.clone(),
+                method: if *least_squares { kf_core::gradient::Method::LeastSquares } else { kf_core::gradient::Method::GreenGauss },
+                outputs: kf_core::gradient::Outputs { tensor: *tensor, vorticity: *vorticity, q: *q, lambda2: *lambda2, divergence: *divergence },
+            }),
             SavedKind::Transform { pivot, translate, rotation, scale, scale_xyz, uniform, show_widget } => {
                 let q = glam::Quat::from_array(*rotation);
                 ModifierKind::Transform(Transform {
@@ -1113,6 +1142,20 @@ mod tests {
                         },
                     },
                     SavedModifier { id: 12, parent: None, enabled: true, kind: SavedKind::Displace { vector: Some("u".into()), factor: 250.0 } },
+                    SavedModifier {
+                        id: 13,
+                        parent: None,
+                        enabled: true,
+                        kind: SavedKind::Gradient {
+                            attribute: Some("U".into()),
+                            least_squares: true,
+                            q: false,
+                            vorticity: true,
+                            lambda2: true,
+                            divergence: true,
+                            tensor: true,
+                        },
+                    },
                     SavedModifier {
                         id: 9,
                         parent: None,

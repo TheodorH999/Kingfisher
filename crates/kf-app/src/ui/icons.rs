@@ -445,6 +445,8 @@ pub(crate) enum Icon {
     /// A streaklines modifier (a placeholder drawing).
     Streak,
     Outlier,
+    /// A gradient modifier (the nabla).
+    Gradient,
     /// The curves over time (a plot with a clock).
     Plot,
     /// A command of the command palette (a prompt).
@@ -498,6 +500,7 @@ pub(crate) fn modifier_icon(which: NewModifier) -> Icon {
         NewModifier::Streamlines => Icon::Streamlines,
         NewModifier::Outliers => Icon::Outlier,
         NewModifier::Compare => Icon::Compare,
+        NewModifier::Gradient => Icon::Gradient,
     }
 }
 
@@ -1056,6 +1059,14 @@ pub(crate) fn paint_icon(ui: &egui::Ui, rect: egui::Rect, kind: Icon) {
             }
             for (x, y) in [(9.0, 5.5), (12.5, 7.0), (9.5, 9.5), (12.0, 11.0), (8.0, 12.5)] {
                 dot(painter, at(x, y), 1.4, blue);
+            }
+        }
+        Icon::Gradient => {
+            // The nabla, a triangle on its tip, filled with bars that grow fainter downwards.
+            let violet = Color32::from_rgb(170, 140, 245);
+            painter.add(Shape::closed_line(vec![at(2.0, 3.0), at(14.0, 3.0), at(8.0, 14.0)], Stroke::new(1.4, violet)));
+            for (y, x, fade) in [(5.5, 4.6, 0.9), (7.8, 5.9, 0.6), (10.1, 7.0, 0.35)] {
+                painter.line_segment([at(x, y), at(16.0 - x, y)], Stroke::new(1.2, violet.gamma_multiply(fade)));
             }
         }
         Icon::Outlier => {

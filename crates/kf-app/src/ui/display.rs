@@ -48,7 +48,12 @@ impl App {
             && let Some(d) = self.session.datasets.iter_mut().find(|d| d.id == ds)
         {
             let made = match d.modifiers.iter().find(|m| m.id == mid).map(|m| &m.kind) {
-                Some(ModifierKind::Size) => d.size_attr_names().into_iter().filter(|n| !kf_core::QUALITY_NAMES.contains(&n.as_str())).collect(),
+                Some(ModifierKind::Size) => d
+                    .size_attr_names()
+                    .into_iter()
+                    .filter(|n| [kf_core::CELL_VOLUME, kf_core::CELL_MIN_EDGE, kf_core::CELL_MAX_EDGE].contains(&n.as_str()))
+                    .collect(),
+                Some(ModifierKind::Gradient(_)) => d.made_by(mid),
                 Some(ModifierKind::Quality) => {
                     kf_core::QUALITY_NAMES.iter().map(|n| n.to_string()).filter(|n| d.size_attr_names().contains(n) || d.attr_names.contains(n)).collect()
                 }
@@ -176,6 +181,8 @@ impl App {
                 .filter(|d| Some(d.id) != own && d.object.is_some() && (d.is_animated() || !animated))
                 .map(|d| (d.id, shown_name(d).to_string(), d.frames.first().map(|f| f.path.clone()), d.attr_names.clone()))
                 .collect();
+            // The data the modifiers make on the cells (a gradient works on what the files hold).
+            let made: Vec<String> = self.session.datasets.iter().filter(|d| owner == ModOwner::Dataset(d.id)).flat_map(|d| d.size_attr_names()).collect();
             let size = match owner {
                 ModOwner::Dataset(ds) => self.session.datasets.iter().find(|d| d.id == ds).and_then(|d| d.size_report()),
                 ModOwner::Group(_) => None,
@@ -220,7 +227,7 @@ impl App {
                 }
             });
             if let Some(m) = self.session.modifiers_of_mut(owner).and_then(|ms| ms.iter_mut().find(|m| m.id == mid)) {
-                modifier_panel(ui, m, PanelEnv { bounds, view_dir, attrs, hist, calc_errors, has_mesh, size, quality, meshes, animated, others });
+                modifier_panel(ui, m, PanelEnv { bounds, view_dir, attrs, hist, calc_errors, has_mesh, size, quality, meshes, animated, others, made });
                 modifier_shown = true;
             }
             if self.session.modifiers_of(owner).is_some_and(|ms| ms.iter().any(|m| m.id == mid && matches!(m.kind, ModifierKind::Outliers(_)))) {

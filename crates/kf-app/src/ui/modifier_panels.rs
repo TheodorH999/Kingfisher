@@ -804,6 +804,65 @@ pub(crate) fn compare_panel(
     ui.weak("Difference: this minus the other. Needs the same frame numbers; a frame waits until the other's is read.");
 }
 
+/// The fields a gradient can be taken of: the vectors by their group name, then the scalars that are no part of one.
+pub(crate) fn gradient_fields(attrs: &[(String, (f32, f32))], made: &[String]) -> Vec<(String, bool)> {
+    let names: Vec<String> = attrs.iter().map(|a| a.0.clone()).filter(|n| !made.contains(n)).collect();
+    let groups = kf_core::vector_groups(&names);
+    let vectors: Vec<String> = groups.iter().map(|g| g.0.clone()).collect();
+    let scalars = names
+        .iter()
+        .enumerate()
+        .filter(|(i, n)| !groups.iter().any(|g| g.1.contains(i)) && !vectors.iter().any(|v| **n == kf_core::magnitude_name(v)))
+        .map(|(_, n)| (n.clone(), false));
+    vectors.iter().map(|v| (v.clone(), true)).chain(scalars).collect()
+}
+
+pub(crate) fn gradient_panel(ui: &mut egui::Ui, enabled: &mut bool, g: &mut session::Gradient, attrs: &[(String, (f32, f32))], made: &[String]) {
+    use kf_core::gradient::Method;
+    enabled_row(
+        ui,
+        "Gradient",
+        enabled,
+        "Works out how a field changes from cell to cell of a volume mesh. For a vector (a velocity) it makes the vorticity, the Q-criterion and lambda2 that show vortices, and the divergence and the whole gradient tensor if asked; for a scalar (a pressure) its gradient as a vector. The results are data on the cells: color by them, cut iso-surfaces through them (Q-criterion above 0, lambda2 below 0), threshold on them. Works on the data in the files, not on what other modifiers made.",
+    );
+    let fields = gradient_fields(attrs, made);
+    if fields.is_empty() {
+        ui.label("There is no data to differentiate.");
+        return;
+    }
+    let is_vector = g.attribute.as_ref().is_some_and(|a| fields.iter().any(|f| f.0 == *a && f.1));
+    ui.horizontal(|ui| {
+        ui.label("of");
+        egui::ComboBox::from_id_salt("gradient field").selected_text(g.attribute.clone().unwrap_or_else(|| "(choose)".into())).show_ui(ui, |ui| {
+            for (name, vector) in &fields {
+                ui.selectable_value(&mut g.attribute, Some(name.clone()), if *vector { format!("{name} (vector)") } else { name.clone() });
+            }
+        });
+    });
+    ui.horizontal(|ui| {
+        ui.label("by");
+        ui.selectable_value(&mut g.method, Method::GreenGauss, "Green–Gauss")
+            .on_hover_text("The field's value on each face times the face's area, summed over the faces: the same as OpenFOAM's Gauss linear");
+        ui.selectable_value(&mut g.method, Method::LeastSquares, "Least squares")
+            .on_hover_text("The gradient that best fits the differences to the neighbouring cells (to the points of the cell for data at the points). More accurate on stretched or skewed cells");
+    });
+    if is_vector {
+        ui.checkbox(&mut g.outputs.q, "Q criterion")
+            .on_hover_text("Where it is positive the flow turns more than it is stretched: vortices (iso-surfaces at a small positive value)");
+        ui.checkbox(&mut g.outputs.vorticity, "Vorticity").on_hover_text("The curl of the vector, as vorticity_x, _y, _z and its magnitude");
+        ui.checkbox(&mut g.outputs.lambda2, "lambda2")
+            .on_hover_text("The middle eigenvalue of S² + Ω²: where it is negative, there is a vortex core (iso-surfaces at a small negative value)");
+        ui.checkbox(&mut g.outputs.divergence, "Divergence").on_hover_text("How much the vector spreads out: about 0 for an incompressible flow");
+        ui.checkbox(&mut g.outputs.tensor, "Gradient tensor")
+            .on_hover_text("All nine derivatives as grad_<name>_xx ... zz, which the calculator's tensor functions read");
+    } else if g.attribute.is_some() {
+        ui.weak("The gradient of a scalar is a vector: grad_<name>_x, _y, _z and its magnitude.");
+    }
+    ui.weak(
+        "Worked out on the cells as they are in the file (the transform is not applied). Data on the outer faces is taken to have zero gradient across them.",
+    );
+}
+
 pub(crate) fn pathlines_panel(ui: &mut egui::Ui, enabled: &mut bool, p: &mut Pathlines, animated: bool) {
     enabled_row(
         ui,
@@ -879,7 +938,7 @@ pub(crate) fn add_to_selection(session: &mut Session, target: impl Into<ModOwner
 }
 
 /// The modifiers in the order they are offered.
-pub(crate) const MODIFIERS: [NewModifier; 18] = [
+pub(crate) const MODIFIERS: [NewModifier; 19] = [
     NewModifier::ClipPlane,
     NewModifier::Mirror,
     NewModifier::Isosurface,
@@ -898,6 +957,7 @@ pub(crate) const MODIFIERS: [NewModifier; 18] = [
     NewModifier::Streamlines,
     NewModifier::Outliers,
     NewModifier::Compare,
+    NewModifier::Gradient,
 ];
 
 /// Whether what was typed narrows down to this modifier.
@@ -927,6 +987,7 @@ pub(crate) fn modifier_text(which: NewModifier) -> (&'static str, &'static str) 
         NewModifier::Streaklines => ("Streaklines", "Lines for the points that pass through a box"),
         NewModifier::Streamlines => ("Streamlines", "Lines that follow a vector, such as a velocity, through a volume mesh"),
         NewModifier::Outliers => ("Outliers", "Mark the points with broken values, far from the rest or with a value too high or too low"),
+        NewModifier::Gradient => ("Gradient", "The gradient of a field on the cells, and the vorticity, Q-criterion and lambda2 of a velocity"),
         NewModifier::Compare => ("Compare", "Set an attribute against the same one of another sequence of points or of a surface"),
     }
 }
@@ -956,10 +1017,12 @@ pub(crate) struct PanelEnv {
     pub(crate) animated: bool,
     /// The other sequences a compare can use: id, name, first file and attribute names.
     pub(crate) others: Vec<(u64, String, Option<std::path::PathBuf>, Vec<String>)>,
+    /// The data modifiers make on the cells (not among what a gradient can work on).
+    pub(crate) made: Vec<String>,
 }
 
 pub(crate) fn modifier_panel(ui: &mut egui::Ui, m: &mut Modifier, env: PanelEnv) {
-    let PanelEnv { bounds, view_dir, attrs, hist, calc_errors, has_mesh, size, quality, meshes, animated, others } = env;
+    let PanelEnv { bounds, view_dir, attrs, hist, calc_errors, has_mesh, size, quality, meshes, animated, others, made } = env;
     let meshes = &meshes[..];
     let (attrs, calc_errors) = (&attrs[..], &calc_errors[..]);
     let (slice, mirror) = (matches!(m.kind, ModifierKind::Slice(_)), matches!(m.kind, ModifierKind::Mirror(_)));
@@ -986,6 +1049,7 @@ pub(crate) fn modifier_panel(ui: &mut egui::Ui, m: &mut Modifier, env: PanelEnv)
             );
         }
         ModifierKind::Outliers(o) => return outliers_panel(ui, &mut m.enabled, o, bounds, attrs),
+        ModifierKind::Gradient(g) => return gradient_panel(ui, &mut m.enabled, g, attrs, &made),
         ModifierKind::Isosurface(x) => return isosurface_panel(ui, &mut m.enabled, x, attrs),
         ModifierKind::Compare(c) => return compare_panel(ui, m.id, &mut m.enabled, c, attrs, &others, calc_errors, animated),
     };

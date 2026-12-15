@@ -148,6 +148,7 @@ pub(crate) fn kind_icon(kind: &ModifierKind) -> Icon {
         ModifierKind::Outliers(_) => Icon::Outlier,
         ModifierKind::Displace(_) => Icon::Displace,
         ModifierKind::Compare(_) => Icon::Compare,
+        ModifierKind::Gradient(_) => Icon::Gradient,
     }
 }
 
@@ -793,6 +794,7 @@ pub(crate) fn dataset_row(
                 | Icon::Streamlines
                 | Icon::Streak
                 | Icon::Outlier
+                | Icon::Gradient
                 | Icon::Plot
                 | Icon::Command
                 | Icon::RecentFile
@@ -878,6 +880,14 @@ pub(crate) fn dataset_row(
                     }
                     if fits(NewModifier::Glyphs) && menu_item(ui, Icon::Arrow, "Glyphs").on_hover_text("Arrows for a vector attribute").clicked() {
                         act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Glyphs));
+                        ui.close();
+                    }
+                    if fits(NewModifier::Gradient)
+                        && menu_item(ui, Icon::Gradient, "Gradient")
+                            .on_hover_text("The gradient of a field on the cells, and the vorticity, Q-criterion and lambda2 of a velocity")
+                            .clicked()
+                    {
+                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Gradient));
                         ui.close();
                     }
                     if fits(NewModifier::Isosurface)
@@ -1269,6 +1279,7 @@ pub(crate) fn group_header(
                 ("Element quality", "Measure how good the elements of every dataset in the group are", NewModifier::Quality),
                 ("Face orientation", "Triangles seen from the front green, from behind red", NewModifier::FaceOrientation),
                 ("Glyphs", "Arrows for a vector attribute", NewModifier::Glyphs),
+                ("Gradient", "The gradient of a field, and the vorticity and Q-criterion of a velocity, in every volume mesh of the group", NewModifier::Gradient),
                 ("Iso-surface", "The surface where an attribute has one value, in every volume mesh of the group", NewModifier::Isosurface),
                 ("Mirror", "A mirror image of every dataset of the group in a plane", NewModifier::Mirror),
                 ("Outliers", "Mark the points that look wrong, in every point cloud of the group", NewModifier::Outliers),
