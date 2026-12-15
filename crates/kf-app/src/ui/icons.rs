@@ -447,6 +447,8 @@ pub(crate) enum Icon {
     Outlier,
     /// The curves over time (a plot with a clock).
     Plot,
+    /// A command of the command palette (a prompt).
+    Command,
     /// A file from the list of those opened before (a page with a clock).
     RecentFile,
     /// Not loaded yet, so the kind isn't known.
@@ -1074,6 +1076,12 @@ pub(crate) fn paint_icon(ui: &egui::Ui, rect: egui::Rect, kind: Icon) {
             let pts: Vec<_> = [(3.5, 11.0), (6.0, 6.0), (8.5, 9.5), (11.0, 3.5), (13.5, 7.0)].iter().map(|&(x, y)| at(x, y)).collect();
             painter.add(egui::Shape::line(pts, Stroke::new(1.5, blue)));
             clock_badge(painter, ui, at(4.2, 12.2), at(8.0, 12.2).x - at(4.2, 12.2).x);
+        }
+        Icon::Command => {
+            // A prompt: an angle bracket and the line it types on.
+            let grey = Color32::from_rgb(190, 205, 225);
+            painter.add(Shape::line(vec![at(3.5, 4.5), at(8.0, 8.0), at(3.5, 11.5)], Stroke::new(1.6, grey)));
+            painter.line_segment([at(9.5, 12.0), at(13.0, 12.0)], Stroke::new(1.6, grey));
         }
         Icon::Pending => {
             painter.rect_stroke(

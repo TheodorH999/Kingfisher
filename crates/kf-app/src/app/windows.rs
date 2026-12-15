@@ -145,6 +145,7 @@ pub(crate) fn shortcut_table() -> Vec<(&'static str, Vec<(String, &'static str)>
             "Editing",
             vec![
                 row("Up, Down", "Select the previous or next row of the list"),
+                (command_key("Shift+P"), "Command palette: search every action and run it"),
                 row("A", "Add data, a plot over time, a 3D view, a ruler or a protractor"),
                 row("R", "Reload: changed files, new frames and new files in opened folders"),
                 row("M", "Add a modifier"),
@@ -446,6 +447,9 @@ impl App {
         if clicked_away(ctx, self.add_pick.title, None) {
             self.add_pick.open = false;
         }
+        if clicked_away(ctx, self.command_pick.title, None) {
+            self.command_pick.open = false;
+        }
     }
 
     /// Show the undo history and go where a row of it says.
@@ -596,9 +600,7 @@ impl App {
             return;
         }
         // What the new modifier would go to. (A selected group comes before a modifier left over from elsewhere.)
-        let group = self.session.selected_group;
-        let selected_mod = self.selected_mod.filter(|(owner, _)| group.is_none_or(|g| *owner == ModOwner::Group(g)));
-        let owner = selected_mod.map(|m| m.0).or(group.map(ModOwner::Group)).or(self.selected.map(ModOwner::Dataset));
+        let (owner, selected_mod) = self.modifier_target();
         let name = owner.and_then(|o| match o {
             ModOwner::Dataset(ds) => self.session.datasets.iter().find(|d| d.id == ds).map(|d| shown_name(d).to_string()),
             ModOwner::Group(g) => self.session.groups.iter().find(|x| x.id == g).map(|x| x.name.clone()),
@@ -752,13 +754,7 @@ impl App {
         self.add_pick.open = false;
         match choice {
             AddChoice::Open => {
-                if let Some(paths) = rfd::FileDialog::new()
-                    .add_filter(
-                        "Geometry",
-                        &["stl", "ply", "vtk", "vtu", "vtp", "vti", "vts", "vtr", "pvtu", "pvtp", "pvti", "pvts", "pvtr", "pvd", "obj", "msh", "case", "foam"],
-                    )
-                    .pick_files()
-                {
+                if let Some(paths) = rfd::FileDialog::new().add_filter("Geometry", GEOMETRY_FILES).pick_files() {
                     self.open_paths(ctx, paths);
                 }
             }

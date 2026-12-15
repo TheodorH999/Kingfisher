@@ -26,6 +26,14 @@ impl App {
                 self.undo();
             }
         }
+        // Cmd+Shift+P: the command palette, in the upper middle of the window (also while typing somewhere).
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::P)) {
+            self.command_pick.toggle(ctx);
+            if self.command_pick.open {
+                let screen = ctx.content_rect();
+                self.command_pick.opened_at = Some(egui::pos2(screen.center().x - 170.0, screen.top() + 90.0));
+            }
+        }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) {
             self.save_session_as(true);
         }
@@ -34,14 +42,23 @@ impl App {
         }
         // Esc undoes what was opened last: a window, or a menu (which closes itself).
         let popup = egui::Popup::is_any_open(ctx);
-        let searches = [self.modifier_pick.search, self.add_pick.search];
-        let mut windows = [self.bg_open, self.shot_open, self.modifier_pick.open, self.add_pick.open, self.welcome, self.history_open, self.keys_open];
+        let searches = [self.modifier_pick.search, self.add_pick.search, self.command_pick.search];
+        let mut windows = [
+            self.bg_open,
+            self.shot_open,
+            self.modifier_pick.open,
+            self.add_pick.open,
+            self.welcome,
+            self.history_open,
+            self.keys_open,
+            self.command_pick.open,
+        ];
         close_last_window(&mut self.window_stack, &mut windows, popup, || {
             (!ctx.text_edit_focused() || searches.iter().any(|s| ctx.memory(|m| m.focused()) == Some(*s)))
                 && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         });
-        (self.bg_open, self.shot_open, self.modifier_pick.open, self.add_pick.open, self.welcome, self.history_open, self.keys_open) =
-            (windows[0], windows[1], windows[2], windows[3], windows[4], windows[5], windows[6]);
+        (self.bg_open, self.shot_open, self.modifier_pick.open, self.add_pick.open, self.welcome, self.history_open, self.keys_open, self.command_pick.open) =
+            (windows[0], windows[1], windows[2], windows[3], windows[4], windows[5], windows[6], windows[7]);
         // With no window or menu left to close, Esc lets go of the probed particle.
         if self.session.probe.is_some() && !popup && !ctx.text_edit_focused() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             self.session.probe = None;
@@ -110,7 +127,7 @@ impl App {
             self.focus_selection(rs);
         }
         // Up and down walk through the list. (Not while a menu or a window that is steered by keys is open.)
-        if !ctx.text_edit_focused() && !popup && !self.modifier_pick.open && !self.add_pick.open {
+        if !ctx.text_edit_focused() && !popup && !self.modifier_pick.open && !self.add_pick.open && !self.command_pick.open {
             let (up, down) =
                 ctx.input_mut(|i| (i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp), i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)));
             if up || down {

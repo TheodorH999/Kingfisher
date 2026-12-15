@@ -1,6 +1,7 @@
 //! The application: its state, the camera and what happens every frame.
 use super::*;
 
+mod commands;
 mod extra_views;
 mod files;
 mod input;
@@ -9,6 +10,7 @@ mod view;
 #[cfg(test)]
 pub(crate) use view::picks_inside;
 mod windows;
+pub(crate) use commands::GEOMETRY_FILES;
 pub(crate) use layout::{Pane, default_tree};
 pub(crate) use windows::*;
 
@@ -57,6 +59,8 @@ pub(crate) struct App {
     pub(crate) welcome_icon: Option<egui::TextureHandle>,
     /// The window that adds a modifier to the selection (key M), and the one that adds other things (key A).
     pub(crate) modifier_pick: PickWindow,
+    /// The command palette (Cmd+Shift+P).
+    pub(crate) command_pick: PickWindow,
     pub(crate) add_pick: PickWindow,
     /// The A window lists the recent files (after "Open recent" was chosen).
     pub(crate) add_recent: bool,
@@ -160,6 +164,7 @@ impl eframe::App for App {
         shortcuts_window(&ctx, &mut self.keys_open);
         self.add_modifier_window(&ctx);
         self.add_window(&ctx);
+        self.command_window(&ctx, &rs);
         self.welcome_window(&ctx);
         self.colormap_maker_window(&ctx, &rs);
         self.delete_asked_colormap(&ctx);
@@ -243,6 +248,7 @@ impl App {
             show_ruler: true,
             window_stack: vec![],
             modifier_pick: PickWindow::new("Add modifier"),
+            command_pick: PickWindow::new("Commands"),
             add_pick: PickWindow::new("Add"),
             add_recent: false,
             selected_ruler: None,
@@ -484,15 +490,7 @@ impl App {
         egui::Panel::top("menu").show(ui, |ui| {
             ui.horizontal(|ui| {
                 if ui.button("Open").clicked()
-                    && let Some(paths) = rfd::FileDialog::new()
-                        .add_filter(
-                            "Geometry",
-                            &[
-                                "stl", "ply", "vtk", "vtu", "vtp", "vti", "vts", "vtr", "pvtu", "pvtp", "pvti", "pvts", "pvtr", "pvd", "obj", "msh", "case",
-                                "foam",
-                            ],
-                        )
-                        .pick_files()
+                    && let Some(paths) = rfd::FileDialog::new().add_filter("Geometry", GEOMETRY_FILES).pick_files()
                 {
                     self.open_paths(ctx, paths);
                 }

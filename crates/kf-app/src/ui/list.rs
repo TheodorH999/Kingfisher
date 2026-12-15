@@ -664,6 +664,7 @@ pub(crate) fn dataset_row(
                 | Icon::Streak
                 | Icon::Outlier
                 | Icon::Plot
+                | Icon::Command
                 | Icon::RecentFile
                 | Icon::Compare
                 | Icon::Displace => "Loading...",
