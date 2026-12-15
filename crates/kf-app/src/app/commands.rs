@@ -73,6 +73,18 @@ pub(crate) enum Command {
     RangeStart,
     RangeEnd,
     RangeClear,
+    /// How the points of the selected cloud are drawn.
+    PointLook(kf_render::PointLook),
+    /// The selected dataset's colormap: the n-th of its choices (see [`App::colormap_choices`]).
+    Colormap(u16),
+    ReverseColormap,
+    LogScale,
+    SymmetricRange,
+    LockRange,
+    /// The window to type the minimum and maximum of the color range into.
+    ColorRange,
+    /// Back to the range of what is shown.
+    AutoRange,
 }
 
 fn representation_name(r: Representation) -> &'static str {
@@ -159,6 +171,16 @@ impl Command {
             Command::RangeStart => "Start the playback at this frame".into(),
             Command::RangeEnd => "End the playback at this frame".into(),
             Command::RangeClear => "Play all frames".into(),
+            Command::PointLook(l) => format!("Points: {}", l.name()),
+            Command::Colormap(i) => format!("Colormap: {}", app.colormap_choices().get(i as usize).map_or("", |c| c.1.as_str())),
+            Command::ReverseColormap => "Reverse the colormap".into(),
+            Command::LogScale => {
+                on(app.selected_object().is_some_and(|o| o.style.log_scale), "logarithmic colors").replace("Hide", "Stop").replace("Show", "Use")
+            }
+            Command::SymmetricRange => "Color range symmetric about zero".into(),
+            Command::LockRange => "Color range of the whole sequence".into(),
+            Command::ColorRange => "Color range: set minimum and maximum".into(),
+            Command::AutoRange => "Color range: automatic".into(),
         }
     }
 
@@ -219,6 +241,14 @@ impl Command {
             Command::RangeStart => ("The first frame that plays, like Start in the timeline", ""),
             Command::RangeEnd => ("The last frame that plays, like End in the timeline", ""),
             Command::RangeClear => ("Play from the first to the last frame again", ""),
+            Command::PointLook(_) => ("How the points of the selected cloud are drawn: disc, outlined disc or sphere", ""),
+            Command::Colormap(_) => ("The colormap of the selected dataset", ""),
+            Command::ReverseColormap => ("Run the colormap backwards", ""),
+            Command::LogScale => ("Map values onto the colormap logarithmically (needs a range above zero)", ""),
+            Command::SymmetricRange => ("Automatic color range centred on zero, from minus the largest value to plus it", ""),
+            Command::LockRange => ("Keep one color range and bounds for all frames of the sequence", ""),
+            Command::ColorRange => ("Type the lowest and highest value of the colormap", ""),
+            Command::AutoRange => ("Back to the color range of what is shown", ""),
         };
         let key = match self {
             Command::LookAlong(0) => "3",
@@ -308,6 +338,21 @@ impl Command {
             list.push(Command::OpenRecent);
         }
         list.extend((0..app.color_choices().len() as u16).map(Command::ColorBy));
+        if let Some(o) = app.selected_object() {
+            if o.is_points {
+                list.extend(kf_render::PointLook::ALL.into_iter().filter(|l| *l != o.style.point_look).map(Command::PointLook));
+            }
+            list.extend((0..app.colormap_choices().len() as u16).map(Command::Colormap));
+            if dataset.is_some_and(|d| matches!(d.color_by, ColorBy::Attribute(_) | ColorBy::Coordinate(_))) {
+                list.extend([Command::ReverseColormap, Command::LogScale, Command::SymmetricRange, Command::ColorRange]);
+                if dataset.is_some_and(|d| d.manual_range.is_some()) {
+                    list.push(Command::AutoRange);
+                }
+                if dataset.is_some_and(|d| d.is_animated()) {
+                    list.push(Command::LockRange);
+                }
+            }
+        }
         if let Some((owner, m)) = app.selected_mod
             && session.modifiers_of(owner).is_some_and(|ms| ms.iter().any(|x| x.id == m))
         {
@@ -483,6 +528,38 @@ impl Command {
                 }
             }
             Command::RangeClear => (app.session.timeline.start, app.session.timeline.end) = (None, None),
+            Command::PointLook(l) => {
+                if let Some(o) = app.selected_object_mut() {
+                    o.style.point_look = l;
+                }
+            }
+            Command::Colormap(i) => {
+                if let Some((cm, _)) = app.colormap_choices().into_iter().nth(i as usize)
+                    && let Some(o) = app.selected_object_mut()
+                {
+                    o.style.colormap = cm;
+                }
+            }
+            Command::ReverseColormap => {
+                if let Some(o) = app.selected_object_mut() {
+                    o.style.reverse_map = !o.style.reverse_map;
+                }
+            }
+            Command::LogScale => {
+                if let Some(o) = app.selected_object_mut() {
+                    o.style.log_scale = !o.style.log_scale;
+                }
+            }
+            Command::SymmetricRange | Command::LockRange | Command::AutoRange => {
+                if let Some(d) = app.selected.and_then(|id| app.session.datasets.iter_mut().find(|d| d.id == id)) {
+                    match self {
+                        Command::SymmetricRange => d.symmetric = !d.symmetric,
+                        Command::LockRange => d.lock_range = !d.lock_range,
+                        _ => d.manual_range = None,
+                    }
+                }
+            }
+            Command::ColorRange => app.range_open = true,
         }
     }
 }
@@ -523,6 +600,63 @@ impl App {
         all
     }
 
+    /// The colormaps the selected dataset can be given other than the one it has: the built-in ones that were not
+    /// deleted, and those loaded from files.
+    pub(crate) fn colormap_choices(&self) -> Vec<(kf_render::Colormap, String)> {
+        let Some(o) = self.selected_object() else { return vec![] };
+        let hidden = &self.session.hidden_colormaps;
+        kf_render::Colormap::ALL
+            .iter()
+            .map(|c| (*c, c.name().to_string()))
+            .chain(self.session.renderer.custom_colormaps().into_iter().map(|(c, n, _)| (c, n.to_string())))
+            .filter(|(c, n)| *c != o.style.colormap && !hidden.contains(n))
+            .collect()
+    }
+
+    fn selected_object_mut(&mut self) -> Option<&mut kf_render::SceneObject> {
+        let o = self.selected.and_then(|id| self.session.datasets.iter().find(|d| d.id == id))?.object?;
+        self.session.renderer.object_mut(o)
+    }
+
+    /// The window to type the color range into.
+    pub(crate) fn range_window(&mut self, ctx: &egui::Context) {
+        if !self.range_open {
+            return;
+        }
+        let Some(id) = self.selected else {
+            self.range_open = false;
+            return;
+        };
+        let Session { datasets, renderer, .. } = &mut self.session;
+        let Some((d, range)) = datasets.iter_mut().find(|d| d.id == id).and_then(|d| {
+            let r = d.object.and_then(|o| renderer.object(o))?.style.scalar_range;
+            Some((d, r))
+        }) else {
+            self.range_open = false;
+            return;
+        };
+        let mut open = true;
+        let shown = egui::Window::new("Color range").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+            let mut r = range;
+            let speed = ((r[1] - r[0]) * 0.01).max(1e-6);
+            ui.horizontal(|ui| {
+                let a = committed_number(ui, &mut r[0], speed, "min ", d.notation);
+                let b = committed_number(ui, &mut r[1], speed, "max ", d.notation);
+                if a || b {
+                    d.manual_range = Some(r);
+                }
+            });
+            if d.manual_range.is_some() && ui.button("Automatic").on_hover_text("Back to the range of what is shown").clicked() {
+                d.manual_range = None;
+            }
+            ui.weak(if d.manual_range.is_some() { "range: manual" } else { "range: from the data" });
+        });
+        if let Some(w) = shown {
+            note_window(ctx, "color range", w.response.rect);
+        }
+        self.range_open = open;
+    }
+
     /// The renderer's object of the selected dataset.
     fn selected_object(&self) -> Option<&kf_render::SceneObject> {
         let o = self.selected.and_then(|id| self.session.datasets.iter().find(|d| d.id == id))?.object?;
@@ -555,7 +689,7 @@ impl App {
         if let Some(i) = self.command_pick.show(ctx, header, None, &items) {
             self.command_pick.open = false;
             // (What a color choice means depends on the dataset, so it is not remembered.)
-            if !matches!(commands[i], Command::ColorBy(_)) {
+            if !matches!(commands[i], Command::ColorBy(_) | Command::Colormap(_)) {
                 self.recent_commands.retain(|c| *c != commands[i]);
                 self.recent_commands.insert(0, commands[i]);
                 self.recent_commands.truncate(12);
@@ -623,6 +757,14 @@ mod tests {
             Command::RangeStart,
             Command::RangeEnd,
             Command::RangeClear,
+            Command::PointLook(kf_render::PointLook::Sphere),
+            Command::Colormap(0),
+            Command::ReverseColormap,
+            Command::LogScale,
+            Command::SymmetricRange,
+            Command::LockRange,
+            Command::ColorRange,
+            Command::AutoRange,
         ];
         all.extend((0..3).map(Command::LookAlong));
         all.extend((0..3).map(Command::Panel));

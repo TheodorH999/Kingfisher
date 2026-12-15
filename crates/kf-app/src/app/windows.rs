@@ -438,6 +438,9 @@ impl App {
         if clicked_away(ctx, "keys", None) {
             self.keys_open = false;
         }
+        if clicked_away(ctx, "color range", None) {
+            self.range_open = false;
+        }
         if clicked_away(ctx, "settings", Some(self.settings_button)) {
             self.settings_open = false;
         }
