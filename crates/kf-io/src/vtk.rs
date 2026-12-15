@@ -180,7 +180,7 @@ fn read_cells(r: &mut Reader, ty: u8) -> Result<Cells, LoadError> {
 }
 
 /// Faces (as local node indices) of the volume cell types.
-fn volume_faces(ty: u8) -> Option<&'static [&'static [usize]]> {
+pub(crate) fn volume_faces(ty: u8) -> Option<&'static [&'static [usize]]> {
     Some(match ty {
         10 => &[&[0, 1, 3], &[1, 2, 3], &[2, 0, 3], &[0, 2, 1]],
         12 | 11 => &[&[0, 4, 7, 3], &[1, 2, 6, 5], &[0, 1, 5, 4], &[3, 7, 6, 2], &[0, 3, 2, 1], &[4, 5, 6, 7]],

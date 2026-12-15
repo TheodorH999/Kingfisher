@@ -2,12 +2,15 @@
 //! (and `NMARK=` blocks for the boundaries).
 //!
 //! The elements use the VTK numbers (line 3, triangle 5, quadrilateral 9, tetrahedron 10, hexahedron 12, prism 13,
-//! pyramid 14). The boundary markers are not shown: they would lie on the surface of the cells, or (in 2D) on their
-//! edges. A mesh of several zones shows the first one.
+//! pyramid 14). The boundary markers are not drawn (they would lie on the surface of the cells, or in 2D on their
+//! edges); they become cell data instead: `marker <name>` is 1 for the cells with a face (an edge in 2D) on that
+//! marker, and `marker` numbers the first marker of a cell by its place in the file (1, 2, ...; 0 for the cells that
+//! touch none). A mesh of several zones shows the first one.
 use crate::LoadError;
-use crate::vtk::{Cells, Section, build};
+use crate::vtk::{Cells, Section, build, volume_faces};
 use glam::Vec3;
 use kf_core::Geometry;
+use rustc_hash::FxHashMap;
 use std::path::Path;
 
 fn err<T>(s: impl Into<String>) -> Result<T, LoadError> {
@@ -25,6 +28,63 @@ fn nodes_of(ty: u8) -> Option<usize> {
         14 => 5,
         _ => return None,
     })
+}
+
+/// A boundary marker: its name and its elements, as lists of nodes.
+struct Marker {
+    name: String,
+    elements: Vec<Vec<u32>>,
+}
+
+/// What identifies a face or an edge, whatever its corners are numbered from.
+fn face_key(nodes: &[u32]) -> [u32; 4] {
+    let mut key = [u32::MAX; 4];
+    key[..nodes.len().min(4)].copy_from_slice(&nodes[..nodes.len().min(4)]);
+    key.sort_unstable();
+    key
+}
+
+/// The cell data the markers make: one 0/1 attribute for each marker that touches a cell, and the number of the first.
+fn marker_data(cells: &Cells, markers: &[Marker]) -> Vec<(String, Vec<f32>)> {
+    let mut at: FxHashMap<[u32; 4], Vec<usize>> = FxHashMap::default();
+    for (m, marker) in markers.iter().enumerate() {
+        for e in &marker.elements {
+            at.entry(face_key(e)).or_default().push(m);
+        }
+    }
+    let n = cells.len();
+    let mut columns = vec![vec![0.0f32; n]; markers.len()];
+    let mut first = vec![0.0f32; n];
+    for c in 0..n {
+        let conn = cells.cell(c);
+        let faces: Vec<Vec<u32>> = match volume_faces(cells.types[c]) {
+            Some(f) => f.iter().map(|f| f.iter().map(|&i| conn[i]).collect()).collect(),
+            // A flat cell has the edges between its corners.
+            None => (0..conn.len()).map(|i| vec![conn[i], conn[(i + 1) % conn.len()]]).collect(),
+        };
+        for f in faces {
+            for &m in at.get(&face_key(&f)).into_iter().flatten() {
+                columns[m][c] = 1.0;
+                if first[c] == 0.0 {
+                    first[c] = m as f32 + 1.0;
+                }
+            }
+        }
+    }
+    let mut out = vec![];
+    for (marker, column) in markers.iter().zip(columns) {
+        if column.contains(&1.0) {
+            let mut name = format!("marker {}", marker.name);
+            if out.iter().any(|(n, _)| n == &name) {
+                name += " (2)";
+            }
+            out.push((name, column));
+        }
+    }
+    if !out.is_empty() {
+        out.push(("marker".to_string(), first));
+    }
+    out
 }
 
 /// A line without its comment (from a `%`) and the blanks around it.
@@ -46,6 +106,7 @@ pub fn load(path: &Path) -> Result<Geometry, LoadError> {
     let mut points: Vec<Vec3> = vec![];
     let mut cells = Cells { offsets: vec![0], ..Default::default() };
     let (mut seen_elements, mut seen_points) = (false, false);
+    let mut markers: Vec<Marker> = vec![];
     while let Some(line) = lines.next() {
         if let Some(v) = keyword(line, "NDIME") {
             dims = match v.parse::<usize>() {
@@ -87,8 +148,24 @@ pub fn load(path: &Path) -> Result<Geometry, LoadError> {
                 points.push(Vec3::new(x, y, z));
             }
             seen_points = true;
+        } else if let Some(name) = keyword(line, "MARKER_TAG") {
+            markers.push(Marker { name: name.to_string(), elements: vec![] });
+        } else if let Some(v) = keyword(line, "MARKER_ELEMS") {
+            let n = v.parse::<usize>().map_err(|_| LoadError::Format("SU2: MARKER_ELEMS= needs a number".into()))?;
+            let Some(marker) = markers.last_mut() else { return err("MARKER_ELEMS= comes before a MARKER_TAG=") };
+            for i in 0..n {
+                let Some(l) = lines.next() else { return err(format!("marker {}: the file ends after {i} of {n} elements", marker.name)) };
+                let mut w = l.split_whitespace();
+                let Some(nodes) = w.next().and_then(|t| t.parse::<u8>().ok()).and_then(nodes_of) else {
+                    return err(format!("marker {}: '{l}' is not an element type SU2 uses", marker.name));
+                };
+                let ids: Vec<u32> = w.take(nodes).filter_map(|t| t.parse().ok()).collect();
+                if ids.len() != nodes {
+                    return err(format!("marker {}: element {i} has too few node numbers", marker.name));
+                }
+                marker.elements.push(ids);
+            }
         }
-        // (The markers, and anything else, are passed over: their element lines are not keywords.)
     }
     if points.is_empty() {
         return err("the file has no points (NPOIN=)");
@@ -99,7 +176,8 @@ pub fn load(path: &Path) -> Result<Geometry, LoadError> {
     if let Some(p) = cells.conn.iter().find(|&&p| p as usize >= points.len()) {
         return err(format!("an element uses point {p}, but there are {} points", points.len()));
     }
-    Ok(build(points, &cells, Section::default()))
+    let data = Section { cell: marker_data(&cells, &markers), ..Default::default() };
+    Ok(build(points, &cells, data))
 }
 
 #[cfg(test)]
@@ -120,13 +198,42 @@ mod tests {
         NMARK= 1\nMARKER_TAG= wall\nMARKER_ELEMS= 1\n5 0 1 2\n";
 
     #[test]
-    fn a_3d_mesh_shows_its_cells_and_not_the_boundary_markers() {
+    fn a_3d_mesh_shows_its_cells_and_does_not_draw_the_boundary_markers() {
         let g = crate::load(&write("a.su2", TETS)).unwrap();
         let Geometry::Mesh(m) = &g else { panic!("a mesh") };
         assert_eq!(*m.volume.as_ref().expect("cells").types, vec![TET, TET]);
         // Six outer faces: the shared one is inside. The marker adds none.
         assert_eq!(m.indices.len() / 3, 6);
-        assert_eq!(m.positions.len(), 5);
+    }
+
+    #[test]
+    fn the_markers_become_cell_data() {
+        // The triangle of the marker is the face 0 1 2 of the first tetrahedron; the second touches it only at an edge.
+        let text = TETS.to_string() + "MARKER_TAG= inlet\nMARKER_ELEMS= 1\n5 1 2 4\n";
+        let Geometry::Mesh(m) = crate::load(&write("e.su2", &text)).unwrap() else { panic!() };
+        let v = m.volume.as_ref().unwrap();
+        let cell = |n: &str| v.cell_attrs.iter().find(|a| a.name == n).map(|a| a.values.clone());
+        assert_eq!(cell("marker wall"), Some(vec![1.0, 0.0]));
+        assert_eq!(cell("marker inlet"), Some(vec![0.0, 1.0]));
+        assert_eq!(cell("marker"), Some(vec![1.0, 2.0]));
+        // Without markers there is no such data.
+        let Geometry::Mesh(m) = crate::load(&write("f.su2", "NDIME= 3\nNELEM= 1\n10 0 1 2 3\nNPOIN= 4\n0 0 0\n1 0 0\n0 1 0\n0 0 1\n")).unwrap() else {
+            panic!()
+        };
+        assert!(m.volume.as_ref().unwrap().cell_attrs.is_empty());
+    }
+
+    #[test]
+    fn the_edges_of_a_2d_mesh_carry_the_markers() {
+        let flat = "NDIME= 2\nNELEM= 2\n5 0 1 2\n5 1 3 2\nNPOIN= 4\n0 0\n1 0\n0 1\n1 1\nNMARK= 2\nMARKER_TAG= bottom\nMARKER_ELEMS= 1\n3 0 1\nMARKER_TAG= far\nMARKER_ELEMS= 1\n3 1 3\n";
+        let Geometry::Mesh(m) = crate::load(&write("g.su2", flat)).unwrap() else { panic!() };
+        // (A flat mesh has its cell data at its vertices, which a cell has to itself when its data differs.)
+        let names: Vec<_> = m.attrs.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, vec!["marker bottom", "marker far", "marker"], "{names:?}");
+        let mut seen: Vec<f32> = m.attrs[2].values.clone();
+        seen.sort_by(f32::total_cmp);
+        seen.dedup();
+        assert_eq!(seen, vec![1.0, 2.0]);
     }
 
     #[test]
