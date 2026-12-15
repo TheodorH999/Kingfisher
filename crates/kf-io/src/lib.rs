@@ -11,6 +11,7 @@ mod ply;
 mod sequence;
 mod stl;
 mod su2;
+mod su2_solution;
 mod vtk;
 mod vtu;
 
@@ -59,6 +60,8 @@ pub fn load_lite(path: &Path) -> Result<Geometry, LoadError> {
         foam::load(path)
     } else if ensight::case_of(path).is_some() {
         ensight::load(path)
+    } else if su2_solution::is_solution(path) {
+        su2_solution::load(path)
     } else {
         match ext.as_str() {
             "stl" => stl::load(path),

@@ -5,7 +5,7 @@ use kf_render::{Representation, ViewMode};
 
 /// Where the files that can be opened are looked for by their ending.
 pub(crate) const GEOMETRY_FILES: &[&str] =
-    &["stl", "ply", "vtk", "vtu", "vtp", "vti", "vts", "vtr", "pvtu", "pvtp", "pvti", "pvts", "pvtr", "pvd", "obj", "msh", "su2", "case", "foam"];
+    &["stl", "ply", "vtk", "vtu", "vtp", "vti", "vts", "vtr", "pvtu", "pvtp", "pvti", "pvts", "pvtr", "pvd", "obj", "msh", "su2", "csv", "dat", "case", "foam"];
 
 /// One thing the palette can do.
 #[derive(Clone, Copy, PartialEq, Debug)]

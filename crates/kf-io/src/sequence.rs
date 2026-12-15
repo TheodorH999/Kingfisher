@@ -19,6 +19,7 @@ pub struct Group {
 pub fn is_supported(p: &Path) -> bool {
     crate::foam::case_of(p).is_some()
         || crate::ensight::case_of(p).is_some()
+        || crate::su2_solution::is_solution(p)
         || matches!(
             p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(),
             Some("stl" | "ply" | "vtk" | "vtu" | "vtp" | "vti" | "vts" | "vtr" | "pvtu" | "pvtp" | "pvti" | "pvts" | "pvtr" | "pvd" | "obj" | "msh" | "su2")

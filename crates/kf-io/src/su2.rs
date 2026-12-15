@@ -98,7 +98,42 @@ fn keyword<'a>(line: &'a str, name: &str) -> Option<&'a str> {
     Some(rest.trim_start().strip_prefix('=')?.trim())
 }
 
+/// A mesh as the file has it: the points, the cells and the data the markers make of them.
+pub(crate) struct Mesh {
+    pub points: Vec<Vec3>,
+    pub cells: Cells,
+    marker_cells: Vec<(String, Vec<f32>)>,
+}
+
+impl Mesh {
+    /// The mesh to show, with data at its points (the values of a solution, one for each point).
+    pub fn build(&self, point: Vec<(String, Vec<f32>)>) -> Geometry {
+        build(self.points.clone(), &self.cells, Section { cell: self.marker_cells.clone(), point })
+    }
+}
+
 pub fn load(path: &Path) -> Result<Geometry, LoadError> {
+    Ok(read(path)?.build(vec![]))
+}
+
+/// The mesh of a file, which is read again only when it changed: the frames of a solution sequence share one.
+pub(crate) fn read_cached(path: &Path) -> Result<std::sync::Arc<Mesh>, LoadError> {
+    use std::sync::{Arc, Mutex};
+    type Last = Option<(std::path::PathBuf, Option<std::time::SystemTime>, Arc<Mesh>)>;
+    static LAST: Mutex<Last> = Mutex::new(None);
+    let stamp = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    if let Some((p, t, m)) = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        && p == path
+        && *t == stamp
+    {
+        return Ok(m.clone());
+    }
+    let mesh = Arc::new(read(path)?);
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((path.to_path_buf(), stamp, mesh.clone()));
+    Ok(mesh)
+}
+
+fn read(path: &Path) -> Result<Mesh, LoadError> {
     let text = String::from_utf8_lossy(&std::fs::read(path)?).into_owned();
     let mut lines = text.lines().map(clean).filter(|l| !l.is_empty());
 
@@ -176,8 +211,8 @@ pub fn load(path: &Path) -> Result<Geometry, LoadError> {
     if let Some(p) = cells.conn.iter().find(|&&p| p as usize >= points.len()) {
         return err(format!("an element uses point {p}, but there are {} points", points.len()));
     }
-    let data = Section { cell: marker_data(&cells, &markers), ..Default::default() };
-    Ok(build(points, &cells, data))
+    let marker_cells = marker_data(&cells, &markers);
+    Ok(Mesh { points, cells, marker_cells })
 }
 
 #[cfg(test)]
