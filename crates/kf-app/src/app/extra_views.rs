@@ -3,6 +3,7 @@
 //! A view is the main view's own code run on another set of view state (its camera, picture and
 //! gesture in progress), so it has all the overlays and can pick, probe and drag handles. What is shown (the datasets,
 //! the selection, the color bar, axes and rulers) is the same in all of them.
+use super::layout::{add_pane, fits};
 use super::*;
 
 /// What belongs to one view, as against the scene it shows.
@@ -22,57 +23,14 @@ pub(crate) struct ExtraView {
     state: ViewState,
 }
 
-/// A tile of the area of the views: the view with this number (1 is the main one).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ViewPane(pub u32);
-
-/// Put the view `number` beside the others: in the row of the views, or, if what holds them is a stack of tabs, in a
-/// row with that.
-fn add_pane(tree: &mut egui_tiles::Tree<ViewPane>, number: u32) {
-    let pane = tree.tiles.insert_pane(ViewPane(number));
-    match tree.root() {
-        Some(root) => {
-            if let Some(egui_tiles::Tile::Container(egui_tiles::Container::Linear(l))) = tree.tiles.get_mut(root) {
-                l.add_child(pane);
-            } else {
-                tree.root = Some(tree.tiles.insert_horizontal_tile(vec![root, pane]));
-            }
-        }
-        None => tree.root = Some(pane),
-    }
-}
-
-/// What `egui_tiles` asks of the program: how to draw a view, and what closing one means.
-struct Views<'a> {
-    app: &'a mut App,
-    rs: &'a eframe::egui_wgpu::RenderState,
-}
-
-impl egui_tiles::Behavior<ViewPane> for Views<'_> {
-    fn pane_ui(&mut self, ui: &mut egui::Ui, _tile: egui_tiles::TileId, pane: &mut ViewPane) -> egui_tiles::UiResponse {
-        self.app.view_in_tile(ui, self.rs, pane.0);
-        egui_tiles::UiResponse::None
+impl ExtraView {
+    pub(crate) fn number(&self) -> u32 {
+        self.number
     }
 
-    fn tab_title_for_pane(&mut self, pane: &ViewPane) -> egui::WidgetText {
-        format!("View {}", pane.0).into()
-    }
-
-    fn is_tab_closable(&self, tiles: &egui_tiles::Tiles<ViewPane>, tile: egui_tiles::TileId) -> bool {
-        // (The main view stays.)
-        matches!(tiles.get(tile), Some(egui_tiles::Tile::Pane(p)) if p.0 != 1)
-    }
-
-    fn on_tab_close(&mut self, tiles: &mut egui_tiles::Tiles<ViewPane>, tile: egui_tiles::TileId) -> bool {
-        if let Some(egui_tiles::Tile::Pane(p)) = tiles.get(tile) {
-            self.app.forget_view(self.rs, p.0);
-        }
-        true
-    }
-
-    fn simplification_options(&self) -> egui_tiles::SimplificationOptions {
-        // A lone view has no tab bar; with more, each has one to take it by.
-        egui_tiles::SimplificationOptions { all_panes_must_have_tabs: !self.app.extra_views.is_empty(), ..Default::default() }
+    /// Where the view looks from (while it is not the one being drawn).
+    pub(crate) fn camera(&self) -> &Camera {
+        &self.state.camera
     }
 }
 
@@ -90,35 +48,52 @@ impl App {
         std::mem::swap(&mut self.bar_rect, &mut state.bar_rect);
     }
 
-    /// Open another view, looking from where the main one does, beside the others.
-    pub(crate) fn add_view(&mut self, rs: &eframe::egui_wgpu::RenderState) {
+    /// A view with the number `number`, looking through `camera`.
+    fn new_view(rs: &eframe::egui_wgpu::RenderState, number: u32, camera: Camera) -> ExtraView {
         let viewport = Viewport::new(&rs.device, [400, 300]);
         let texture_id = rs.renderer.write().register_native_texture(&rs.device, viewport.color_view(), eframe::wgpu::FilterMode::Linear);
+        let state = ViewState { viewport, texture_id, camera, anim: None, turn: None, gizmo_drag: None, view_height: 300.0, bar_rect: None };
+        ExtraView { number, state }
+    }
+
+    /// Open another view, looking from where the main one does, beside the main one.
+    pub(crate) fn add_view(&mut self, rs: &eframe::egui_wgpu::RenderState) {
         self.view_count += 1;
         let number = self.view_count + 1;
-        let state =
-            ViewState { viewport, texture_id, camera: self.camera.clone(), anim: None, turn: None, gizmo_drag: None, view_height: 300.0, bar_rect: None };
-        self.extra_views.push(ExtraView { number, state });
+        self.extra_views.push(Self::new_view(rs, number, self.camera.clone()));
         add_pane(&mut self.views, number);
     }
 
+    /// Take the layout and the views of the settings, if they are of use (the tiles hold what they should).
+    pub(crate) fn restore_layout(&mut self, rs: &eframe::egui_wgpu::RenderState, saved: persist::Layout) {
+        let numbers: Vec<u32> = saved.views.iter().map(|v| v.number).collect();
+        let Some(tree) = saved.tiles.filter(|t| fits(t, &numbers) && numbers.iter().all(|&n| n >= 2)) else { return };
+        for v in &saved.views {
+            let Some(c) = persist::camera_from_saved(v.camera) else { continue };
+            let camera = Camera { ortho: v.ortho, up_axis: (v.up_axis as usize).min(2), ..c };
+            self.extra_views.push(Self::new_view(rs, v.number, camera));
+        }
+        // (A view whose camera was no use is gone from the list: the tiles are then of no use either.)
+        if self.extra_views.len() != saved.views.len() {
+            for v in std::mem::take(&mut self.extra_views) {
+                rs.renderer.write().free_texture(&v.state.texture_id);
+            }
+            return;
+        }
+        self.view_count = numbers.iter().copied().max().unwrap_or(1) - 1;
+        self.views = tree;
+    }
+
     /// Let go of a view that was closed.
-    fn forget_view(&mut self, rs: &eframe::egui_wgpu::RenderState, number: u32) {
+    pub(crate) fn forget_view(&mut self, rs: &eframe::egui_wgpu::RenderState, number: u32) {
         if let Some(i) = self.extra_views.iter().position(|v| v.number == number) {
             let gone = self.extra_views.remove(i);
             rs.renderer.write().free_texture(&gone.state.texture_id);
         }
     }
 
-    /// The area of the views: the tiles, in the middle of the window.
-    pub(crate) fn views_ui(&mut self, ui: &mut egui::Ui, rs: &eframe::egui_wgpu::RenderState) {
-        let mut tree = std::mem::replace(&mut self.views, egui_tiles::Tree::empty(egui::Id::NULL.with("views")));
-        tree.ui(&mut Views { app: self, rs }, ui);
-        self.views = tree;
-    }
-
     /// One tile: the main view as it is, or an extra one put in its place for the while.
-    fn view_in_tile(&mut self, ui: &mut egui::Ui, rs: &eframe::egui_wgpu::RenderState, number: u32) {
+    pub(crate) fn view_in_tile(&mut self, ui: &mut egui::Ui, rs: &eframe::egui_wgpu::RenderState, number: u32) {
         let Some(i) = self.extra_views.iter().position(|v| v.number == number) else {
             self.view(ui, rs);
             return;
@@ -130,44 +105,5 @@ impl App {
         self.view(ui, rs);
         self.swap_view(&mut v.state);
         self.extra_views.insert(i, v);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn panes(tree: &egui_tiles::Tree<ViewPane>) -> Vec<u32> {
-        let mut found: Vec<u32> = tree.tiles.iter().filter_map(|(_, t)| if let egui_tiles::Tile::Pane(p) = t { Some(p.0) } else { None }).collect();
-        found.sort();
-        found
-    }
-
-    /// Whether the tile `id` is reached from the root.
-    fn reached(tree: &egui_tiles::Tree<ViewPane>, id: egui_tiles::TileId) -> bool {
-        fn walk(tree: &egui_tiles::Tree<ViewPane>, at: egui_tiles::TileId, id: egui_tiles::TileId) -> bool {
-            at == id
-                || match tree.tiles.get(at) {
-                    Some(egui_tiles::Tile::Container(c)) => c.children().any(|&child| walk(tree, child, id)),
-                    _ => false,
-                }
-        }
-        tree.root().is_some_and(|r| walk(tree, r, id))
-    }
-
-    #[test]
-    fn a_new_view_goes_beside_the_others_whatever_holds_them() {
-        for mut tree in [
-            egui_tiles::Tree::new_horizontal(egui::Id::NULL.with("t"), vec![ViewPane(1)]),
-            egui_tiles::Tree::new_tabs(egui::Id::NULL.with("t"), vec![ViewPane(1)]),
-        ] {
-            add_pane(&mut tree, 2);
-            add_pane(&mut tree, 3);
-            assert_eq!(panes(&tree), vec![1, 2, 3]);
-            assert!(
-                tree.tiles.iter().filter(|(_, t)| matches!(t, egui_tiles::Tile::Pane(_))).all(|(id, _)| reached(&tree, *id)),
-                "every view is in the layout"
-            );
-        }
     }
 }

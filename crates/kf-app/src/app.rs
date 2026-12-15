@@ -5,11 +5,11 @@ mod extra_views;
 mod files;
 mod input;
 mod layout;
-pub(crate) use layout::*;
 mod view;
 #[cfg(test)]
 pub(crate) use view::picks_inside;
 mod windows;
+pub(crate) use layout::{Pane, default_tree};
 pub(crate) use windows::*;
 
 pub(crate) struct App {
@@ -17,13 +17,12 @@ pub(crate) struct App {
     pub(crate) add_view: bool,
     pub(crate) extra_views: Vec<extra_views::ExtraView>,
     /// How the views are laid out in the middle of the window.
-    pub(crate) views: egui_tiles::Tree<extra_views::ViewPane>,
+    pub(crate) views: egui_tiles::Tree<Pane>,
     pub(crate) view_count: u32,
-    /// Where the panels sit, and the one being dragged to another place.
+    /// What the Layout menu changes besides the tiles: the panels that are hidden.
     pub(crate) layout: persist::Layout,
-    pub(crate) panel_drag: Option<persist::PanelId>,
-    /// A panel just dropped as a floating window, and where.
-    pub(crate) panel_drop: Option<(persist::PanelId, egui::Pos2)>,
+    /// The settings as last written, to write them again only when they change.
+    pub(crate) last_settings: Option<persist::Settings>,
     pub(crate) viewport: Viewport,
     pub(crate) texture_id: egui::TextureId,
     pub(crate) session: Session,
@@ -137,6 +136,7 @@ impl eframe::App for App {
         self.fit_new_data();
 
         if self.last_save.elapsed() >= AUTOSAVE {
+            self.save_settings();
             self.save_session();
         }
         ctx.request_repaint_after(AUTOSAVE);
@@ -158,21 +158,11 @@ impl eframe::App for App {
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.label(&self.session.status);
         });
-        // The panels sit where the layout says (the timeline only when there is a sequence to play, the plot when there is one).
-        if self.session.timeline.times.len() > 1 {
-            self.panel(ui, PanelId::Timeline, &rs);
-        }
-        self.panel(ui, PanelId::Datasets, &rs);
-        if self.session.plot.is_some() {
-            self.panel(ui, PanelId::Plot, &rs);
-        }
-
-        egui::CentralPanel::default().show(ui, |ui| self.views_ui(ui, &rs));
+        egui::CentralPanel::default().show(ui, |ui| self.tiles_ui(ui, &rs));
         if std::mem::take(&mut self.add_view) {
             self.add_view(&rs);
         }
         self.dismiss_windows(&ctx);
-        self.panel_drag_overlay(&ctx);
         let ms = frame_start.elapsed().as_secs_f32() * 1000.0;
         self.frame_ms = if self.frame_ms == 0.0 { ms } else { self.frame_ms * 0.9 + ms * 0.1 };
     }
@@ -185,14 +175,14 @@ impl App {
         let texture_id = rs.renderer.write().register_native_texture(&rs.device, viewport.color_view(), eframe::wgpu::FilterMode::Linear);
         let saved = persist::load_settings();
         let hidden_colormaps = saved.hidden_colormaps;
+        let saved_layout = saved.layout;
         let mut app = Self {
             add_view: false,
             extra_views: vec![],
-            views: egui_tiles::Tree::new_horizontal(egui::Id::NULL.with("views"), vec![extra_views::ViewPane(1)]),
+            views: default_tree(),
             view_count: 0,
-            layout: saved.layout,
-            panel_drag: None,
-            panel_drop: None,
+            layout: persist::Layout { hidden: saved_layout.hidden, ..Default::default() },
+            last_settings: None,
             viewport,
             texture_id,
             session: Session::new(&rs.device, &rs.queue),
@@ -245,6 +235,7 @@ impl App {
             app.welcome = true;
         }
         app.session.hidden_colormaps = hidden_colormaps;
+        app.restore_layout(rs, saved_layout);
         Some(app)
     }
 
@@ -480,12 +471,12 @@ impl App {
                     self.shot_open = !self.shot_open;
                 }
                 ui.menu_button("Layout", |ui| {
-                    ui.label("Drag a panel by its grip (::) to an edge of the window, or right-click the grip.");
-                    for id in [PanelId::Datasets, PanelId::Timeline] {
-                        let mut shown = !self.layout.hidden[id.index()];
-                        if ui.checkbox(&mut shown, id.title()).changed() {
-                            self.layout.hidden[id.index()] = !shown;
-                            self.save_settings();
+                    ui.label("Drag a tab to an edge of a tile to split there, or onto a tile to stack with it.");
+                    for (pane, name) in [(Pane::Datasets, "Datasets"), (Pane::Plot, "Over time"), (Pane::Timeline, "Timeline")] {
+                        let Some(i) = pane.hide_index() else { continue };
+                        let mut shown = !self.layout.hidden[i];
+                        if ui.checkbox(&mut shown, name).changed() {
+                            self.layout.hidden[i] = !shown;
                         }
                     }
                     ui.separator();
@@ -497,9 +488,8 @@ impl App {
                         self.add_view = true;
                         ui.close();
                     }
-                    if ui.button("Reset the panels").clicked() {
-                        self.layout = Default::default();
-                        self.save_settings();
+                    if ui.button("Reset the layout").clicked() {
+                        self.reset_layout();
                         ui.close();
                     }
                 });
@@ -593,8 +583,24 @@ impl App {
         self.session.status = "Every setting is back to its default".into();
     }
 
-    fn save_settings(&self) {
-        persist::save_settings(&persist::Settings { hidden_colormaps: self.session.hidden_colormaps.clone(), layout: self.layout });
+    /// Write the settings, if they are not what was written last.
+    pub(crate) fn save_settings(&mut self) {
+        let views = self
+            .extra_views
+            .iter()
+            .map(|v| persist::SavedExtraView {
+                number: v.number(),
+                camera: persist::camera_to_saved(v.camera()),
+                ortho: v.camera().ortho,
+                up_axis: v.camera().up_axis as u8,
+            })
+            .collect();
+        let layout = persist::Layout { hidden: self.layout.hidden, tiles: Some(self.views.clone()), views };
+        let settings = persist::Settings { hidden_colormaps: self.session.hidden_colormaps.clone(), layout };
+        if self.last_settings.as_ref() != Some(&settings) {
+            persist::save_settings(&settings);
+            self.last_settings = Some(settings);
+        }
     }
 
     /// Forget a made or loaded colormap, and remove its file when it is one the program keeps.

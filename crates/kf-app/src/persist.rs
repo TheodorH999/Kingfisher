@@ -780,86 +780,41 @@ pub fn session_path() -> Option<PathBuf> {
 }
 
 /// What the user has changed about the program itself (not about a session).
-#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq)]
 pub struct Settings {
     /// Names of the built-in colormaps the user deleted from the menu.
     #[serde(default)]
     pub hidden_colormaps: Vec<String>,
-    /// Where the panels sit.
+    /// How the window is laid out.
     #[serde(default)]
     pub layout: Layout,
 }
 
-/// Where a panel sits: against an edge of the window, or floating above the view.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum PanelSide {
-    Left,
-    Right,
-    Bottom,
-    Floating,
+/// A value that is `None` when it cannot be read, so that one thing that changed does not lose the rest of the settings.
+fn lenient<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) -> Result<Option<T>, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).ok())
 }
 
-/// The panels that can be moved.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum PanelId {
-    Datasets,
-    Plot,
-    Timeline,
+/// A view besides the main one: its number and its camera.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct SavedExtraView {
+    pub number: u32,
+    pub camera: [f32; 6],
+    pub ortho: bool,
+    pub up_axis: u8,
 }
 
-impl PanelId {
-    pub fn index(self) -> usize {
-        match self {
-            PanelId::Datasets => 0,
-            PanelId::Plot => 1,
-            PanelId::Timeline => 2,
-        }
-    }
-
-    pub fn title(self) -> &'static str {
-        match self {
-            PanelId::Datasets => "Datasets",
-            PanelId::Plot => "Over time",
-            PanelId::Timeline => "Timeline",
-        }
-    }
-}
-
-/// The side of each panel.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+/// How the window is laid out: the tiles of the views and the panels, and what is in them.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Default)]
 #[serde(default)]
 pub struct Layout {
-    pub datasets: PanelSide,
-    pub plot: PanelSide,
-    pub timeline: PanelSide,
-    /// Where each panel's window was last, for when it floats (in the order of [`PanelId::index`]).
-    pub float_at: [Option<[f32; 2]>; 3],
-    /// The panels the user hid from the Layout menu.
+    /// The panels the user hid from the Layout menu (the datasets, the plot, the timeline).
     pub hidden: [bool; 3],
-}
-
-impl Default for Layout {
-    fn default() -> Self {
-        Layout { datasets: PanelSide::Left, plot: PanelSide::Bottom, timeline: PanelSide::Bottom, float_at: [None; 3], hidden: [false; 3] }
-    }
-}
-
-impl Layout {
-    pub fn side(&self, id: PanelId) -> PanelSide {
-        match id {
-            PanelId::Datasets => self.datasets,
-            PanelId::Plot => self.plot,
-            PanelId::Timeline => self.timeline,
-        }
-    }
-
-    pub fn set(&mut self, id: PanelId, side: PanelSide) {
-        match id {
-            PanelId::Datasets => self.datasets = side,
-            PanelId::Plot => self.plot = side,
-            PanelId::Timeline => self.timeline = side,
-        }
-    }
+    /// The tiles, as the user arranged them (a layout that cannot be read is left out, not an error).
+    #[serde(deserialize_with = "lenient")]
+    pub tiles: Option<egui_tiles::Tree<crate::app::Pane>>,
+    /// The views besides the main one that the tiles hold.
+    pub views: Vec<SavedExtraView>,
 }
 
 fn settings_path() -> Option<PathBuf> {
