@@ -21,6 +21,13 @@ impl App {
         }
     }
 
+    fn selected_glyphs(&self) -> Option<&Glyphs> {
+        match &self.selected_modifier()?.kind {
+            ModifierKind::Glyphs(x) => Some(x),
+            _ => None,
+        }
+    }
+
     fn selected_displace(&self) -> Option<&Displace> {
         match &self.selected_modifier()?.kind {
             ModifierKind::Displace(x) => Some(x),
@@ -43,7 +50,11 @@ impl App {
     /// The vectors the selected streamlines or displace could follow instead of the one they have.
     pub(crate) fn vector_choices(&self) -> Vec<String> {
         let Some((owner, _)) = self.selected_mod else { return vec![] };
-        let current = self.selected_streams().and_then(|x| x.vector.clone()).or_else(|| self.selected_displace().and_then(|x| x.vector.clone()));
+        let current = self
+            .selected_streams()
+            .and_then(|x| x.vector.clone())
+            .or_else(|| self.selected_displace().and_then(|x| x.vector.clone()))
+            .or_else(|| self.selected_glyphs().and_then(|x| x.vector.clone()));
         let names: Vec<String> = self.session.owner_attributes(owner).into_iter().map(|a| a.0).collect();
         kf_core::vector_groups(&names).into_iter().map(|g| g.0).filter(|g| Some(g) != current.as_ref()).collect()
     }
@@ -104,6 +115,12 @@ impl Command {
             Command::DisplaceExaggerate => "Displace: exaggerate".into(),
             Command::DisplaceReverse => "Displace: reverse the direction".into(),
             Command::DisplaceFactor => "Displace: set the factor".into(),
+            Command::GlyphVector(i) => format!("Arrows show: {}", app.vector_choices().get(i as usize).map_or("", |c| c.as_str())),
+            Command::GlyphNormalize => {
+                if app.selected_glyphs().is_some_and(|g| g.normalize) { "Arrows: length by the vector" } else { "Arrows: all the same length" }.into()
+            }
+            Command::GlyphShowData => on(app.selected_glyphs().is_some_and(|g| g.show_data), "the data under the arrows"),
+            Command::GlyphSize => "Arrows: length and number".into(),
             _ => return None,
         })
     }
@@ -130,6 +147,10 @@ impl Command {
             Command::DisplaceExaggerate => "A factor that makes the largest movement about a tenth of the size of the data",
             Command::DisplaceReverse => "Move the points the other way: the factor changes its sign",
             Command::DisplaceFactor => "Type the factor the displacement is multiplied by",
+            Command::GlyphVector(_) => "The vector the selected glyphs draw arrows for",
+            Command::GlyphNormalize => "Draw all arrows the same length, or scale each by the length of its vector",
+            Command::GlyphShowData => "Draw the mesh or the particles the arrows sit on, or only the arrows",
+            Command::GlyphSize => "Type the arrow length (a fraction of the size of the data) and the most arrows drawn",
             _ => return None,
         })
     }
@@ -161,6 +182,10 @@ impl Command {
                 Command::StreamShowBox,
                 Command::StreamSeeds,
             ]);
+        }
+        if app.selected_glyphs().is_some() {
+            list.extend((0..app.vector_choices().len() as u16).map(Command::GlyphVector));
+            list.extend([Command::GlyphNormalize, Command::GlyphShowData, Command::GlyphSize]);
         }
         if app.selected_displace().is_some() {
             list.extend((0..app.vector_choices().len() as u16).map(Command::DisplaceVector));
@@ -242,10 +267,27 @@ impl Command {
                     }
                 }
             }
-            Command::StreamSeeds | Command::IsoLevels | Command::DisplaceFactor => {
+            Command::GlyphVector(i) => {
+                if let Some(v) = app.vector_choices().into_iter().nth(i as usize)
+                    && let Some(ModifierKind::Glyphs(g)) = app.selected_modifier_kind_mut()
+                {
+                    g.vector = Some(v);
+                }
+            }
+            Command::GlyphNormalize | Command::GlyphShowData => {
+                if let Some(ModifierKind::Glyphs(g)) = app.selected_modifier_kind_mut() {
+                    if self == Command::GlyphNormalize {
+                        g.normalize = !g.normalize;
+                    } else {
+                        g.show_data = !g.show_data;
+                    }
+                }
+            }
+            Command::StreamSeeds | Command::IsoLevels | Command::DisplaceFactor | Command::GlyphSize => {
                 app.mod_edit = match self {
                     Command::StreamSeeds => ModEdit::StreamSeeds,
                     Command::IsoLevels => ModEdit::IsoLevels,
+                    Command::GlyphSize => ModEdit::GlyphSize,
                     _ => ModEdit::DisplaceFactor,
                 };
                 app.mod_edit_open = true;

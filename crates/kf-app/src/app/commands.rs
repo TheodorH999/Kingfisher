@@ -125,6 +125,11 @@ pub(crate) enum Command {
     DisplaceExaggerate,
     DisplaceReverse,
     DisplaceFactor,
+    GlyphVector(u16),
+    GlyphNormalize,
+    GlyphShowData,
+    /// The window for the arrow length and the most arrows drawn.
+    GlyphSize,
 }
 
 /// What the small window of a modifier's number is about.
@@ -136,6 +141,7 @@ pub(crate) enum ModEdit {
     IsoLevels,
     StreamSeeds,
     DisplaceFactor,
+    GlyphSize,
 }
 
 fn representation_name(r: Representation) -> &'static str {
@@ -902,6 +908,7 @@ impl App {
             ModEdit::IsoLevels => "Iso-surface levels",
             ModEdit::StreamSeeds => "Streamline seeds",
             ModEdit::DisplaceFactor => "Displace factor",
+            ModEdit::GlyphSize => "Arrow size",
         };
         let shown = egui::Window::new(title).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| match &mut m.kind {
             ModifierKind::ClipPlane(c) | ModifierKind::Slice(c) | ModifierKind::Mirror(c) => {
@@ -969,6 +976,12 @@ impl App {
                 } else {
                     ui.weak("No cutoff length (set one with the palette)");
                 }
+            }
+            ModifierKind::Glyphs(g) => {
+                ui.add(egui::DragValue::new(&mut g.scale).range(0.001..=1.0).speed(0.001).fixed_decimals(3).prefix("length "))
+                    .on_hover_text("Arrow length, as a fraction of the size of the data");
+                ui.add(egui::DragValue::new(&mut g.max_count).range(1..=1_000_000).speed(10.0).prefix("at most "))
+                    .on_hover_text("The most arrows drawn; the data is thinned evenly");
             }
             ModifierKind::Displace(x) => {
                 let speed = (x.factor.abs() * 0.01).max(0.01);
@@ -1162,6 +1175,10 @@ mod tests {
             Command::DisplaceExaggerate,
             Command::DisplaceReverse,
             Command::DisplaceFactor,
+            Command::GlyphVector(0),
+            Command::GlyphNormalize,
+            Command::GlyphShowData,
+            Command::GlyphSize,
         ];
         all.extend((0..3).map(Command::LookAlong));
         all.extend((0..3).map(Command::ClipNormal));
