@@ -67,8 +67,7 @@ pub struct Axes {
     pub box_lines: bool,
     /// Numbered ticks and the names of the axes.
     pub ticks: bool,
-    pub scale_bar: bool,
-    /// Unit of the coordinates, written with the names and the scale bar.
+    /// Unit of the coordinates, written with the names.
     pub unit: String,
     pub color: [u8; 3],
     /// How large the lines and numbers are, 1 being normal.
@@ -77,7 +76,7 @@ pub struct Axes {
 
 impl Default for Axes {
     fn default() -> Self {
-        Self { box_lines: true, ticks: true, scale_bar: true, unit: "m".into(), color: [200; 3], size: 1.0 }
+        Self { box_lines: true, ticks: true, unit: "m".into(), color: [200; 3], size: 1.0 }
     }
 }
 

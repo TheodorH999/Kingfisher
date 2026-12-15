@@ -365,17 +365,9 @@ pub(crate) fn quality_panel(ui: &mut egui::Ui, enabled: &mut bool, report: Optio
 }
 
 pub(crate) fn axes_panel(ui: &mut egui::Ui, enabled: &mut bool, a: &mut session::Axes, bounds: Option<Bounds>) {
-    enabled_row(
-        ui,
-        "Axes",
-        enabled,
-        "A box around the data with numbered ticks, and a scale bar in the lower left corner. They are part of pictures and videos too.",
-    );
+    enabled_row(ui, "Axes", enabled, "A box around the data with numbered ticks. It is part of pictures and videos too.");
     ui.checkbox(&mut a.box_lines, "Box").on_hover_text("The edges of the box around the data (those behind it are left out)");
     ui.checkbox(&mut a.ticks, "Ticks and numbers");
-    ui.checkbox(&mut a.scale_bar, "Scale bar").on_hover_text(
-        "A round length. In a perspective view it holds at the middle of the data; press 5 for an orthographic view, where it holds everywhere.",
-    );
     ui.horizontal(|ui| {
         ui.label("Unit");
         ui.add(egui::TextEdit::singleline(&mut a.unit).desired_width(48.0).hint_text("none"))

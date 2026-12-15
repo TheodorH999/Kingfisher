@@ -1,4 +1,4 @@
-//! The box with ticks around data, and the scale bar: worked out here as lines and texts on a picture of a
+//! The box with ticks around data: worked out here as lines and texts on a picture of a
 //! given size, which the view and the renders then draw the same way.
 use crate::plot;
 use crate::session::Axes;
@@ -45,12 +45,6 @@ pub fn tick_text(value: f64, step: f64) -> String {
         })
         .unwrap_or(4) as usize;
     format!("{value:.decimals$}")
-}
-
-/// The largest of 1, 2 or 5 times a power of ten that is no more than `x`.
-pub fn round_length(x: f64) -> f64 {
-    let unit = 10f64.powf(x.log10().floor());
-    unit * [5.0, 2.0, 1.0].into_iter().find(|m| m * unit <= x * (1.0 + 1e-9)).unwrap_or(1.0)
 }
 
 /// Where world points land on a `size` picture.
@@ -153,41 +147,11 @@ pub fn bounds_box(out: &mut Drawing, camera: &Camera, size: [f32; 2], b: &Bounds
     }
 }
 
-/// Add the scale bar in the lower left corner: a round length as it appears at the distance of `center`.
-pub fn scale_bar(out: &mut Drawing, camera: &Camera, size: [f32; 2], center: Vec3, axes: &Axes, s: f32) {
-    let view = View { camera, size: Vec2::from(size) };
-    let s = s * axes.size;
-    let probe = (camera.distance * 0.05).max(1e-9);
-    let (Some(a), Some(b)) = (view.at(center), view.at(center + camera.right() * probe)) else { return };
-    let per_unit = (a.distance(b) / probe) as f64;
-    if !(per_unit.is_finite() && per_unit > 0.0) {
-        return;
-    }
-    let world = round_length((size[0] * 0.2) as f64 / per_unit);
-    let long = (world * per_unit) as f32;
-    let from = Vec2::new(20.0 * s, size[1] - 20.0 * s);
-    let to = from + Vec2::new(long, 0.0);
-    out.lines.push(Line { a: from, b: to, width: 3.0 * s, color: axes.color });
-    for end in [from, to] {
-        out.lines.push(Line { a: end + Vec2::new(0.0, -6.0 * s), b: end + Vec2::new(0.0, 6.0 * s), width: 2.0 * s, color: axes.color });
-    }
-    let unit = if axes.unit.is_empty() { String::new() } else { format!(" {}", axes.unit) };
-    out.texts.push(Text {
-        at: (from + to) * 0.5 + Vec2::new(0.0, -13.0 * s),
-        text: format!("{}{unit}", tick_text(world, world)),
-        size: 13.0 * s,
-        color: [255; 3],
-    });
-}
-
-/// Everything the active axes modifiers draw. (Only one scale bar: they would lie on each other.)
+/// Everything the active axes modifiers draw.
 pub fn drawing(camera: &Camera, size: [f32; 2], widgets: &[(Axes, Bounds)], s: f32) -> Drawing {
     let mut out = Drawing::default();
     for (axes, bounds) in widgets {
         bounds_box(&mut out, camera, size, bounds, axes, s);
-    }
-    if let Some((axes, bounds)) = widgets.iter().find(|w| w.0.scale_bar && !w.1.is_empty()) {
-        scale_bar(&mut out, camera, size, bounds.center(), axes, s);
     }
     out
 }
@@ -212,7 +176,7 @@ mod tests {
 
     #[test]
     fn a_box_seen_at_an_angle_shows_nine_edges_and_numbers_on_all_three_axes() {
-        let axes = Axes { scale_bar: false, ..Axes::default() };
+        let axes = Axes::default();
         let d = drawing(&camera(), [900.0, 600.0], &[(axes.clone(), cube())], 1.0);
         let edges = d.lines.iter().filter(|l| l.a.distance(l.b) > 20.0).count();
         assert_eq!(edges, 9, "the three behind are left out");
@@ -235,7 +199,7 @@ mod tests {
         let mut c = camera();
         c.ortho = true;
         c.set_direction(Vec3::Z);
-        let d = drawing(&c, [900.0, 600.0], &[(Axes { scale_bar: false, unit: "m".into(), ..Axes::default() }, cube())], 1.0);
+        let d = drawing(&c, [900.0, 600.0], &[(Axes { unit: "m".into(), ..Axes::default() }, cube())], 1.0);
         let t = texts(&d);
         assert!(t.contains(&"X [m]") && t.contains(&"Y [m]") && !t.contains(&"Z [m]"), "{t:?}");
         // Nothing to draw around no data.
@@ -243,31 +207,11 @@ mod tests {
     }
 
     #[test]
-    fn the_scale_bar_has_a_round_length_that_is_true_to_the_view() {
-        assert_eq!([round_length(0.7), round_length(3.0), round_length(100.0), round_length(0.024)], [0.5, 2.0, 100.0, 0.02]);
-        let mut c = camera();
-        c.ortho = true;
-        c.set_direction(Vec3::Z);
-        let axes = Axes { box_lines: false, ticks: false, unit: "mm".into(), ..Axes::default() };
-        let d = drawing(&c, [900.0, 600.0], &[(axes.clone(), cube())], 1.0);
-        let bar = d.lines[0];
-        let said: f32 = d.texts[0].text.trim_end_matches(" mm").parse().unwrap();
-        // One unit of x in this view:
-        let view = View { camera: &c, size: Vec2::new(900.0, 600.0) };
-        let unit = view.at(Vec3::new(1.0, 0.5, 0.5)).unwrap().distance(view.at(Vec3::new(0.0, 0.5, 0.5)).unwrap());
-        assert!((bar.a.distance(bar.b) - said * unit).abs() < 1.0, "{said} is {} long", bar.a.distance(bar.b));
-        // A picture twice as large with things twice as large shows the same.
-        let twice = drawing(&c, [1800.0, 1200.0], &[(axes, cube())], 2.0);
-        assert_eq!(twice.texts[0].text, d.texts[0].text);
-        assert!((twice.lines[0].a - d.lines[0].a * 2.0).length() < 1.0 && (twice.lines[0].b - d.lines[0].b * 2.0).length() < 1.0);
-    }
-
-    #[test]
     fn every_labelled_axis_has_at_least_two_numbers_however_short_it_looks() {
         let flat = Bounds { min: Vec3::new(-0.5, 0.0, 0.0), max: Vec3::new(1.61, 0.6, 0.11) };
         let mut c = Camera::default();
         c.fit_aspect(&flat, 1.5);
-        let d = drawing(&c, [900.0, 600.0], &[(Axes { box_lines: false, scale_bar: false, ..Axes::default() }, flat)], 1.0);
+        let d = drawing(&c, [900.0, 600.0], &[(Axes { box_lines: false, ..Axes::default() }, flat)], 1.0);
         // (Each tick is a short line with its number; each axis adds a name.)
         let names = d.texts.iter().filter(|t| ["X [m]", "Y [m]", "Z [m]"].contains(&t.text.as_str())).count();
         assert!(names >= 2 && d.lines.len() >= 2 * names && d.texts.len() == d.lines.len() + names, "{:?}", d.texts);

@@ -739,7 +739,7 @@ pub(crate) fn dataset_row(
                         act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::FaceOrientation));
                         ui.close();
                     }
-                    if menu_item(ui, Icon::Axes, "Axes").on_hover_text("A box with numbered ticks around the data, and a scale bar").clicked() {
+                    if menu_item(ui, Icon::Axes, "Axes").on_hover_text("A box with numbered ticks around the data").clicked() {
                         act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Axes));
                         ui.close();
                     }
@@ -1141,7 +1141,7 @@ pub(crate) fn group_header(
                 ("Glyphs", "Arrows for a vector attribute", NewModifier::Glyphs),
                 ("Calculator", "A new attribute computed from the others, for every dataset in the group", NewModifier::Calculator),
                 ("Face orientation", "Triangles seen from the front green, from behind red", NewModifier::FaceOrientation),
-                ("Axes", "A box with numbered ticks around all of the group, and a scale bar", NewModifier::Axes),
+                ("Axes", "A box with numbered ticks around all of the group", NewModifier::Axes),
                 ("Size", "Measure every dataset of the group", NewModifier::Size),
                 ("Displace", "Move the points of every dataset in the group by a vector", NewModifier::Displace),
                 ("Pathlines", "The paths of some particles of every sequence in the group", NewModifier::Pathlines),

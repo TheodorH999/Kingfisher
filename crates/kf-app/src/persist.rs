@@ -250,7 +250,6 @@ pub enum SavedKind {
     Axes {
         box_lines: bool,
         ticks: bool,
-        scale_bar: bool,
         unit: String,
         color: [u8; 3],
         size: f32,
@@ -519,9 +518,7 @@ impl SavedColor {
 impl SavedModifier {
     pub fn of(m: &Modifier) -> Self {
         let kind = match &m.kind {
-            ModifierKind::Axes(a) => {
-                SavedKind::Axes { box_lines: a.box_lines, ticks: a.ticks, scale_bar: a.scale_bar, unit: a.unit.clone(), color: a.color, size: a.size }
-            }
+            ModifierKind::Axes(a) => SavedKind::Axes { box_lines: a.box_lines, ticks: a.ticks, unit: a.unit.clone(), color: a.color, size: a.size },
             ModifierKind::ClipPlane(c) => SavedKind::ClipPlane {
                 origin: c.origin.to_array(),
                 normal: c.normal.to_array(),
@@ -635,10 +632,9 @@ impl SavedModifier {
     }
     pub fn to_kind(&self) -> ModifierKind {
         match &self.kind {
-            SavedKind::Axes { box_lines, ticks, scale_bar, unit, color, size } => ModifierKind::Axes(Axes {
+            SavedKind::Axes { box_lines, ticks, unit, color, size } => ModifierKind::Axes(Axes {
                 box_lines: *box_lines,
                 ticks: *ticks,
-                scale_bar: *scale_bar,
                 unit: unit.clone(),
                 color: *color,
                 size: if size.is_finite() { size.clamp(0.5, 4.0) } else { 1.0 },
@@ -988,7 +984,7 @@ mod tests {
                         id: 13,
                         parent: None,
                         enabled: true,
-                        kind: SavedKind::Axes { box_lines: false, ticks: true, scale_bar: false, unit: "m".into(), color: [10, 20, 30], size: 1.5 },
+                        kind: SavedKind::Axes { box_lines: false, ticks: true, unit: "m".into(), color: [10, 20, 30], size: 1.5 },
                     },
                     SavedModifier { id: 7, parent: None, enabled: false, kind: SavedKind::Size },
                     SavedModifier {
@@ -1276,5 +1272,13 @@ mod tests {
         assert_eq!(camera_to_saved(&cam), s.camera.unwrap());
         assert!(camera_from_saved([f32::NAN, 0.0, 0.0, 1.0, 0.0, 0.0]).is_none());
         assert!(camera_from_saved([0.0, 0.0, 0.0, -1.0, 0.0, 0.0]).is_none());
+    }
+
+    #[test]
+    fn axes_saved_with_a_scale_bar_still_load() {
+        let old: SavedKind =
+            serde_json::from_str(r#"{"Axes":{"box_lines":true,"ticks":false,"scale_bar":true,"unit":"mm","color":[1,2,3],"size":2.0}}"#).unwrap();
+        let ModifierKind::Axes(a) = (SavedModifier { id: 1, parent: None, enabled: true, kind: old }).to_kind() else { panic!("axes") };
+        assert_eq!((a.box_lines, a.ticks, a.unit.as_str(), a.size), (true, false, "mm", 2.0));
     }
 }

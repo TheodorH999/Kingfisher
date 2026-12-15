@@ -60,7 +60,7 @@ Use release builds: debug builds are much slower with large data.
 
 | Modifier | What it does |
 | --- | --- |
-| Axes | A box with numbered ticks around the data and a scale bar, also in renders |
+| Axes | A box with numbered ticks around the data, also in renders |
 | Clip | Cuts away one side of a plane, what is outside a box, or what is outside a closed mesh |
 | Mirror | A mirror image of the data in a plane, for models that were cut in half by their symmetry. The image shows what the data shows (clips, thresholds, colors); it cannot be clicked, and one mirror is used per dataset |
 | Slice | The line where a plane cuts a surface, or the cut face of a volume mesh |
