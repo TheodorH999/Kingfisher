@@ -388,6 +388,8 @@ pub(crate) enum AddChoice {
     Recent,
     Ruler,
     Protractor,
+    /// The curves over time of the selected sequence.
+    Plot,
 }
 
 impl AddChoice {
@@ -397,17 +399,21 @@ impl AddChoice {
             AddChoice::Folder => (Icon::Folder, "Open folder", "Open a folder of numbered files as a sequence"),
             AddChoice::Recent => (Icon::File, "Open recent", "Pick one of the files and folders opened before"),
             AddChoice::Ruler => (Icon::Ruler, "Ruler", "A line between two points you can drag, with its length"),
+            AddChoice::Plot => {
+                (Icon::Plot, "Plot over time", "Curves of an attribute over all frames of the selected sequence: min, mean, max or sum, or the probed particle")
+            }
             AddChoice::Protractor => (Icon::Protractor, "Protractor", "Two lines from a corner you can drag, with the angle between them"),
         };
         PickItem { icon, label: label.into(), hint: hint.into() }
     }
 }
 
-/// The choices in the order they are listed; "Open recent" only if something was opened before.
-pub(crate) fn add_choices(has_recent: bool) -> Vec<AddChoice> {
-    [AddChoice::Open, AddChoice::Folder, AddChoice::Recent, AddChoice::Ruler, AddChoice::Protractor]
+/// The choices in the order they are listed; "Open recent" only if something was opened before, "Plot over time" only
+/// when a sequence is selected.
+pub(crate) fn add_choices(has_recent: bool, can_plot: bool) -> Vec<AddChoice> {
+    [AddChoice::Open, AddChoice::Folder, AddChoice::Recent, AddChoice::Plot, AddChoice::Ruler, AddChoice::Protractor]
         .into_iter()
-        .filter(|c| has_recent || *c != AddChoice::Recent)
+        .filter(|c| (has_recent || *c != AddChoice::Recent) && (can_plot || *c != AddChoice::Plot))
         .collect()
 }
 
@@ -710,7 +716,8 @@ impl App {
         }
         let recent: Vec<PathBuf> = self.recent.iter().filter(|p| p.exists()).take(8).cloned().collect();
         // "Open recent" is one choice; taking it lists the files and folders opened before in the same window.
-        let choices = add_choices(!recent.is_empty());
+        let plottable = self.selected.filter(|id| self.session.datasets.iter().any(|d| d.id == *id && d.is_animated() && d.object.is_some()));
+        let choices = add_choices(!recent.is_empty(), plottable.is_some());
         let items: Vec<PickItem> = if self.add_recent {
             recent
                 .iter()
@@ -754,6 +761,13 @@ impl App {
                 }
             }
             AddChoice::Recent => {}
+            AddChoice::Plot => {
+                if let Some(id) = plottable {
+                    self.session.open_plot(id, self.session.probes_particle(id));
+                    // (A panel the user hid is wanted back now.)
+                    self.layout.hidden[1] = false;
+                }
+            }
             AddChoice::Ruler | AddChoice::Protractor => {
                 let right = self.camera.right().try_normalize().unwrap_or(Vec3::X);
                 let up = right.cross(self.camera.target - self.camera.eye()).try_normalize().unwrap_or(Vec3::Z);

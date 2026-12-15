@@ -445,6 +445,8 @@ pub(crate) enum Icon {
     /// A streaklines modifier (a placeholder drawing).
     Streak,
     Outlier,
+    /// The curves over time.
+    Plot,
     /// Not loaded yet, so the kind isn't known.
     Pending,
 }
@@ -1057,6 +1059,15 @@ pub(crate) fn paint_icon(ui: &egui::Ui, rect: egui::Rect, kind: Icon) {
             let red = Color32::from_rgb(240, 95, 85);
             dot(painter, at(11.5, 4.5), 1.7, red);
             painter.circle_stroke(at(11.5, 4.5), at(15.2, 4.5).x - at(11.5, 4.5).x, Stroke::new(1.0, red));
+        }
+        Icon::Plot => {
+            // Two axes and a curve that rises and falls.
+            let grey = ui.visuals().text_color().gamma_multiply(0.6);
+            painter.line_segment([at(2.5, 2.5), at(2.5, 13.5)], Stroke::new(1.0, grey));
+            painter.line_segment([at(2.5, 13.5), at(14.0, 13.5)], Stroke::new(1.0, grey));
+            let blue = Color32::from_rgb(110, 170, 240);
+            let pts: Vec<_> = [(3.5, 11.0), (6.0, 6.0), (8.5, 9.5), (11.0, 3.5), (13.5, 7.0)].iter().map(|&(x, y)| at(x, y)).collect();
+            painter.add(egui::Shape::line(pts, Stroke::new(1.5, blue)));
         }
         Icon::Pending => {
             painter.rect_stroke(

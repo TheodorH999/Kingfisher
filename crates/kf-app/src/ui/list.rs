@@ -660,6 +660,7 @@ pub(crate) fn dataset_row(
                 | Icon::Streamlines
                 | Icon::Streak
                 | Icon::Outlier
+                | Icon::Plot
                 | Icon::Compare
                 | Icon::Displace => "Loading...",
             });
