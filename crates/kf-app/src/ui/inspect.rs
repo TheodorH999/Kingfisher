@@ -271,16 +271,19 @@ pub(crate) fn plot_panel(ui: &mut egui::Ui, session: &mut Session) {
         if unreadable > 0 {
             ui.colored_label(egui::Color32::LIGHT_RED, format!("{unreadable} unreadable"));
         }
-        if ui
-            .add_enabled(drawn && any_rows, egui::Button::new("Save CSV"))
-            .on_hover_text("The curves shown, a row per frame. Frames that are not in the plot yet are left empty: \"Calculate all\" reads them.")
-            .clicked()
-        {
-            save = true;
-        }
-        if ui.small_button("x").on_hover_text("Close the plot").clicked() {
-            open = false;
-        }
+        // At the right end: the close button last, so it is the outermost.
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.small_button("x").on_hover_text("Close the plot").clicked() {
+                open = false;
+            }
+            if ui
+                .add_enabled(drawn && any_rows, egui::Button::new("Save CSV"))
+                .on_hover_text("The curves shown, a row per frame. Frames that are not in the plot yet are left empty: \"Calculate all\" reads them.")
+                .clicked()
+            {
+                save = true;
+            }
+        });
     });
     if plot.traces.iter().any(|t| !t.particle) {
         ui.horizontal(|ui| {
