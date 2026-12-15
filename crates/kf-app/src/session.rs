@@ -31,6 +31,7 @@ mod steps;
 mod sync;
 pub use appearance::*;
 pub use clipboard::*;
+pub use editing::preferred_attribute_order;
 pub use files::*;
 pub use frames::*;
 pub use groups::*;

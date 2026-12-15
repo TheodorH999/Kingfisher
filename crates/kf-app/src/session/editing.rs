@@ -197,7 +197,9 @@ impl Session {
                 ))
             }
             NewModifier::Threshold => {
-                let first = attrs.first();
+                // A vector's magnitude (or a scalar) before one of its components, and those before a coordinate.
+                let ordered = preferred_attribute_order(&attrs);
+                let first = ordered.first();
                 ModifierKind::Threshold(Threshold {
                     attribute: first.map(|a| a.0.clone()),
                     lo: first.map_or(0.0, |a| a.1.0),
@@ -392,5 +394,37 @@ impl Session {
                 modifier_tree(mods).iter().map(|&(i, _)| mods[i].id).filter(|&id| id == modifier || modifiers_below(mods, id, modifier)).collect();
             mods.retain(|m| !gone.contains(&m.id));
         }
+    }
+}
+
+/// The attributes with those that are a whole in front: scalars and the magnitudes of vectors, then the components
+/// of vectors, then the coordinates (each in the order they came in).
+pub fn preferred_attribute_order(attrs: &[(String, (f32, f32))]) -> Vec<(String, (f32, f32))> {
+    let names: Vec<String> = attrs.iter().map(|a| a.0.clone()).collect();
+    let components: Vec<usize> = kf_core::vector_groups(&names).into_iter().flat_map(|(_, idx)| idx).collect();
+    let class = |i: usize, n: &str| {
+        if COORDINATES.contains(&n) {
+            2
+        } else if components.contains(&i) {
+            1
+        } else {
+            0
+        }
+    };
+    let mut out: Vec<(usize, usize)> = attrs.iter().enumerate().map(|(i, a)| (class(i, &a.0), i)).collect();
+    out.sort_unstable();
+    out.into_iter().map(|(_, i)| attrs[i].clone()).collect()
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::*;
+
+    #[test]
+    fn a_vectors_magnitude_and_scalars_come_before_components_and_coordinates() {
+        let r = (0.0, 1.0);
+        let attrs: Vec<(String, (f32, f32))> = ["v x", "v y", "v z", "pressure", "v magnitude", "x", "y", "z"].iter().map(|n| (n.to_string(), r)).collect();
+        let names: Vec<String> = preferred_attribute_order(&attrs).into_iter().map(|a| a.0).collect();
+        assert_eq!(names, ["pressure", "v magnitude", "v x", "v y", "v z", "x", "y", "z"]);
     }
 }

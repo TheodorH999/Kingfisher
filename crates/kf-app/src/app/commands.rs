@@ -834,7 +834,7 @@ impl App {
     pub(crate) fn threshold_choices(&self) -> Vec<(String, (f32, f32))> {
         let Some((owner, _)) = self.selected_mod else { return vec![] };
         let current = self.selected_threshold().and_then(|t| t.attribute.clone());
-        self.session.owner_attributes(owner).into_iter().filter(|(n, _)| Some(n) != current.as_ref()).collect()
+        session::preferred_attribute_order(&self.session.owner_attributes(owner)).into_iter().filter(|(n, _)| Some(n) != current.as_ref()).collect()
     }
 
     /// The small window of a clip's offset or a threshold's range.
