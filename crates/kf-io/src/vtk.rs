@@ -122,6 +122,16 @@ impl Cells {
     pub fn cell(&self, i: usize) -> &[u32] {
         &self.conn[self.offsets[i]..self.offsets[i + 1]]
     }
+    /// Keep the cells `keep` says to keep.
+    pub fn retain(&mut self, keep: &[bool]) {
+        let mut kept = Cells { offsets: vec![0], ..Default::default() };
+        for i in (0..self.len()).filter(|&i| keep[i]) {
+            kept.types.push(self.types[i]);
+            kept.conn.extend_from_slice(self.cell(i));
+            kept.offsets.push(kept.conn.len());
+        }
+        *self = kept;
+    }
     pub fn append(&mut self, other: Cells) {
         if self.offsets.is_empty() {
             self.offsets.push(0);

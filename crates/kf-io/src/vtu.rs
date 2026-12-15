@@ -393,10 +393,31 @@ fn piece(fmt: &Format, grid: &Node, piece: &Node, kind: Kind) -> Result<(Vec<Vec
     if cells.len() != ncells && !matches!(kind, Kind::Unstructured | Kind::Poly) {
         data.cell.clear();
     }
+    drop_ghosts(&mut cells, &mut data);
     if cells.offsets.is_empty() {
         cells.offsets.push(0);
     }
     Ok((points, cells, data))
+}
+
+/// The array in which the pieces of a parallel run mark the cells (and points) that are copies of a neighbour's.
+const GHOST: &str = "vtkGhostType";
+
+/// Take out the ghost cells: the cells a piece holds only because they border it, which another piece shows. (VTK
+/// marks them with bit 1, a duplicate, and bit 32, a hidden cell; the other bits say where a cell is, not that it is
+/// not to be shown.) The array itself is of no use as data.
+fn drop_ghosts(cells: &mut Cells, data: &mut Section) {
+    data.point.retain(|(name, _)| name != GHOST);
+    let Some(at) = data.cell.iter().position(|(name, _)| name == GHOST) else { return };
+    let (_, flags) = data.cell.remove(at);
+    let keep: Vec<bool> = flags.iter().map(|&f| (f as u32) & (1 | 32) == 0).collect();
+    if keep.len() != cells.len() || keep.iter().all(|&k| k) {
+        return;
+    }
+    cells.retain(&keep);
+    for (_, values) in &mut data.cell {
+        *values = values.iter().zip(&keep).filter(|(_, k)| **k).map(|(v, _)| *v).collect();
+    }
 }
 
 type Parts = (Vec<Vec3>, Cells, Section);
@@ -831,6 +852,22 @@ mod tests {
         // The extent may start anywhere: the points follow it.
         let xml = xml.replace("Extent=\"0 2 0 1 0 1\" Origin", "Extent=\"2 4 0 1 0 1\" Origin").replace("<Piece Extent=\"0 2", "<Piece Extent=\"2 4");
         assert_eq!(volume(&crate::load(&file("b.vti", &xml)).unwrap()).positions[0], Vec3::new(2.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn ghost_cells_are_left_out_and_so_is_their_array() {
+        let xml = format!(
+            "<VTKFile type=\"ImageData\"><ImageData WholeExtent=\"0 3 0 1 0 1\"><Piece Extent=\"0 3 0 1 0 1\"><PointData>{}</PointData><CellData>{}{}</CellData></Piece></ImageData></VTKFile>",
+            array("UInt8", "vtkGhostType", 1, &"0 ".repeat(16)),
+            array("UInt8", "vtkGhostType", 1, "0 1 2"),
+            array("Float32", "c", 1, "10 20 30")
+        );
+        let v = volume(&crate::load(&file("ghost.vti", &xml)).unwrap());
+        // The second cell is a duplicate; the third only says it is on a border (bit 2), and stays.
+        assert_eq!(v.cell_count(), 2);
+        assert_eq!(v.cell_attrs.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["c"]);
+        assert_eq!(v.cell_attrs[0].values, vec![10.0, 30.0]);
+        assert!(v.point_attrs.iter().all(|a| a.name != "vtkGhostType"));
     }
 
     #[test]
