@@ -204,7 +204,7 @@ pub(crate) fn plot_panel(ui: &mut egui::Ui, session: &mut Session) {
     let drawn = plot.traces.iter().any(|t| t.particle) || plot.quantiles || plot.parts.contains(&true);
     let any_rows = series.iter().any(|s| s.rows.iter().any(Option::is_some));
     ui.horizontal_wrapped(|ui| {
-        ui.strong("Over time");
+        ui.strong("Plot over time");
         for (i, t) in plot.traces.iter().enumerate() {
             let text = egui::RichText::new(&names[i]);
             ui.label(if many { text.color(TRACE_COLORS[t.slot % TRACE_COLORS.len()]) } else { text });

@@ -18,7 +18,7 @@ impl Pane {
         match self {
             Pane::View(n) => format!("View {n}"),
             Pane::Datasets => "Datasets".into(),
-            Pane::Plot => "Over time".into(),
+            Pane::Plot => "Plot over time".into(),
             Pane::Timeline => "Timeline".into(),
         }
     }

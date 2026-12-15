@@ -564,7 +564,7 @@ impl App {
             });
             ui.separator();
             ui.label("Layout");
-            for (pane, name) in [(Pane::Datasets, "Datasets"), (Pane::Plot, "Over time"), (Pane::Timeline, "Timeline")] {
+            for (pane, name) in [(Pane::Datasets, "Datasets"), (Pane::Plot, "Plot over time"), (Pane::Timeline, "Timeline")] {
                 let Some(i) = pane.hide_index() else { continue };
                 let mut shown = !self.layout.hidden[i];
                 if ui.checkbox(&mut shown, name).changed() {
