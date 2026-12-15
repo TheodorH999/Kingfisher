@@ -1,6 +1,7 @@
 //! The application: its state, the camera and what happens every frame.
 use super::*;
 
+mod extra_views;
 mod files;
 mod input;
 mod layout;
@@ -12,6 +13,10 @@ mod windows;
 pub(crate) use windows::*;
 
 pub(crate) struct App {
+    /// The Layout menu asked for another view (made when the render state is at hand).
+    pub(crate) add_view: bool,
+    pub(crate) extra_views: Vec<extra_views::ExtraView>,
+    pub(crate) view_count: u32,
     /// Where the panels sit, and the one being dragged to another place.
     pub(crate) layout: persist::Layout,
     pub(crate) panel_drag: Option<persist::PanelId>,
@@ -161,6 +166,10 @@ impl eframe::App for App {
         }
 
         egui::CentralPanel::default().show(ui, |ui| self.view(ui, &rs));
+        if std::mem::take(&mut self.add_view) {
+            self.add_view(&rs);
+        }
+        self.extra_view_windows(&ctx, &rs);
         self.dismiss_windows(&ctx);
         self.panel_drag_overlay(&ctx);
         let ms = frame_start.elapsed().as_secs_f32() * 1000.0;
@@ -176,6 +185,9 @@ impl App {
         let saved = persist::load_settings();
         let hidden_colormaps = saved.hidden_colormaps;
         let mut app = Self {
+            add_view: false,
+            extra_views: vec![],
+            view_count: 0,
             layout: saved.layout,
             panel_drag: None,
             panel_drop: None,
@@ -475,6 +487,10 @@ impl App {
                         }
                     }
                     ui.separator();
+                    if ui.button("Add a 3D view").on_hover_text("Another view of the scene in a window of its own, to look from a second side").clicked() {
+                        self.add_view = true;
+                        ui.close();
+                    }
                     if ui.button("Reset the panels").clicked() {
                         self.layout = Default::default();
                         self.save_settings();
