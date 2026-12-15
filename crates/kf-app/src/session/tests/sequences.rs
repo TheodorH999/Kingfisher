@@ -99,7 +99,7 @@ fn memory_pressure_stops_loading_drops_the_cache_and_pauses_playback() {
 
 #[test]
 fn a_long_step_does_not_make_the_playback_jump_over_frames() {
-    let Some((dir, dev, q)) = setup() else { return };
+    let Some((_, dev, q)) = setup() else { return };
     let mut s = Session::new(&dev, &q);
     s.timeline.times = (0..20).collect();
     s.timeline.playing = true;
@@ -111,7 +111,6 @@ fn a_long_step_does_not_make_the_playback_jump_over_frames() {
     assert_eq!(s.timeline.cur, 2, "what is left over is played at the next step");
     s.advance_time(0.0);
     assert_eq!(s.timeline.cur, 2, "and no more than one frame of it");
-    std::fs::remove_dir_all(dir).ok();
 }
 
 #[test]
