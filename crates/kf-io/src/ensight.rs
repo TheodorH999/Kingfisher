@@ -799,7 +799,7 @@ mod tests {
                 let g = crate::load(&frame.path).unwrap();
                 let v = volume(&g);
                 // The triangle part is not shown: only the cells of the highest dimension are.
-                assert_eq!((v.types.clone(), v.positions.len()), (vec![HEX, HEX], 15), "binary {binary}");
+                assert_eq!((v.types.to_vec(), v.positions.len()), (vec![HEX, HEX], 15), "binary {binary}");
                 let Geometry::Mesh(m) = &g else { panic!() };
                 assert_eq!(m.indices.len() / 3, 20);
                 let point = |n: &str| v.point_attrs.iter().find(|a| a.name == n).unwrap_or_else(|| panic!("{n}")).values.clone();
@@ -844,7 +844,7 @@ mod tests {
         let vol = volume(&g);
         assert_eq!((vol.types.iter().filter(|&&t| t == TET).count(), vol.types.iter().filter(|&&t| t == PYRAMID).count()), (10, 5));
         let (mut at, mut total) = (0, 0.0);
-        for &ty in &vol.types {
+        for &ty in vol.types.iter() {
             let p = |i: usize| vol.positions[vol.conn[at + i] as usize];
             let one: f32 = tets_of(ty).iter().map(|t| (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0])).dot(p(t[3]) - p(t[0])) / 6.0).sum();
             assert!(one > 0.0);

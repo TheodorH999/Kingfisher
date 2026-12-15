@@ -62,7 +62,7 @@ impl Locator {
     pub fn new(vol: &Arc<Volume>, keep: Option<&[bool]>) -> Option<Self> {
         let mut offsets = Vec::with_capacity(vol.types.len() + 1);
         let mut at = 0u32;
-        for &t in &vol.types {
+        for &t in vol.types.iter() {
             offsets.push(at);
             at += nodes_of(t)? as u32;
         }
@@ -411,7 +411,7 @@ mod tests {
         for k in 0..p {
             for j in 0..p {
                 for i in 0..p {
-                    v.positions.push(lo + (hi - lo) * Vec3::new(i as f32, j as f32, k as f32) / n as f32);
+                    Arc::make_mut(&mut v.positions).push(lo + (hi - lo) * Vec3::new(i as f32, j as f32, k as f32) / n as f32);
                 }
             }
         }
@@ -419,8 +419,8 @@ mod tests {
         for k in 0..n {
             for j in 0..n {
                 for i in 0..n {
-                    v.types.push(HEX);
-                    v.conn.extend([
+                    Arc::make_mut(&mut v.types).push(HEX);
+                    Arc::make_mut(&mut v.conn).extend([
                         at(i, j, k),
                         at(i + 1, j, k),
                         at(i + 1, j + 1, k),
@@ -449,7 +449,7 @@ mod tests {
         copy.point_attrs.push(Attribute::new("x".to_string(), vec![0.0; copy.positions.len()]));
         assert!(loc.fits(&v, None) && loc.fits(&Arc::new(copy.clone()), None));
         // Moved points, other cells, or other cells kept: not the same.
-        copy.positions[5] += Vec3::splat(0.01);
+        Arc::make_mut(&mut copy.positions)[5] += Vec3::splat(0.01);
         assert!(!loc.fits(&Arc::new(copy), None));
         let bigger = grid(4, Vec3::ZERO, Vec3::ONE);
         assert!(!loc.fits(&bigger, None));

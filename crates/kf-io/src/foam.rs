@@ -789,7 +789,7 @@ mod tests {
     /// The volume of the cells, each from the tetrahedra it is made of (positive if every cell is the right way round).
     fn cell_volumes(v: &kf_core::Volume) -> Vec<f32> {
         let (mut at, mut out) = (0, vec![]);
-        for &ty in &v.types {
+        for &ty in v.types.iter() {
             let n = kf_core::volume::nodes_of(ty).unwrap();
             let p = |i: usize| v.positions[v.conn[at + i] as usize];
             out.push(tets_of(ty).iter().map(|t| (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0])).dot(p(t[3]) - p(t[0])) / 6.0).sum());
@@ -800,7 +800,7 @@ mod tests {
 
     fn check_two_cells(g: &Geometry, p: [f32; 2]) {
         let v = volume_of(g);
-        assert_eq!(v.types, vec![HEX, HEX]);
+        assert_eq!(*v.types, vec![HEX, HEX]);
         assert!(cell_volumes(&v).iter().all(|&x| (x - 1.0).abs() < 1e-5), "{:?}", cell_volumes(&v));
         let cell = |n: &str| {
             v.cell_attrs

@@ -257,8 +257,13 @@ mod tests {
 
     /// Two unit cubes along x.
     fn cubes() -> Volume {
-        let positions = (0..3).flat_map(|x| [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(y, z)| Vec3::new(x as f32, y, z))).collect();
-        Volume { positions, types: vec![12, 12], conn: vec![0, 1, 2, 3, 4, 5, 6, 7, 4, 5, 6, 7, 8, 9, 10, 11], ..Default::default() }
+        let positions = (0..3).flat_map(|x| [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(y, z)| Vec3::new(x as f32, y, z))).collect::<Vec<_>>();
+        Volume {
+            positions: positions.into(),
+            types: vec![12, 12].into(),
+            conn: vec![0, 1, 2, 3, 4, 5, 6, 7, 4, 5, 6, 7, 8, 9, 10, 11].into(),
+            ..Default::default()
+        }
     }
 
     #[test]

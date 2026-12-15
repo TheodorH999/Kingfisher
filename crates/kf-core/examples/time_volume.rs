@@ -3,6 +3,7 @@
 use glam::Vec3;
 use kf_core::volume::HEX;
 use kf_core::{Attribute, Volume};
+use std::sync::Arc;
 use std::time::Instant;
 
 fn main() {
@@ -12,7 +13,7 @@ fn main() {
     for k in 0..p {
         for j in 0..p {
             for i in 0..p {
-                v.positions.push(Vec3::new(i as f32, j as f32, k as f32) / n as f32);
+                Arc::make_mut(&mut v.positions).push(Vec3::new(i as f32, j as f32, k as f32) / n as f32);
             }
         }
     }
@@ -20,8 +21,8 @@ fn main() {
     for k in 0..n {
         for j in 0..n {
             for i in 0..n {
-                v.types.push(HEX);
-                v.conn.extend([
+                Arc::make_mut(&mut v.types).push(HEX);
+                Arc::make_mut(&mut v.conn).extend([
                     at(i, j, k),
                     at(i + 1, j, k),
                     at(i + 1, j + 1, k),

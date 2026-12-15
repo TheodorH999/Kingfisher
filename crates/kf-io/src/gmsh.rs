@@ -464,7 +464,7 @@ mod tests {
     fn a_version_2_mesh_shows_its_cells_with_their_tags_and_data() {
         let g = crate::load(&write("a.msh", V2.as_bytes())).unwrap();
         let v = volume(&g);
-        assert_eq!(v.types, vec![TET, TET]);
+        assert_eq!(*v.types, vec![TET, TET]);
         // The tagged triangle is not shown (it would lie on the surface of the cells).
         let Geometry::Mesh(m) = &g else { panic!() };
         assert_eq!(m.indices.len() / 3, 6);
@@ -517,7 +517,7 @@ mod tests {
         for binary in [false, true] {
             let g = crate::load(&write(if binary { "b.msh" } else { "t.msh" }, &v41(binary))).unwrap();
             let v = volume(&g);
-            assert_eq!((v.types.clone(), v.positions.len(), v.positions[6]), (vec![HEX], 8, Vec3::ONE), "binary: {binary}");
+            assert_eq!((v.types.to_vec(), v.positions.len(), v.positions[6]), (vec![HEX], 8, Vec3::ONE), "binary: {binary}");
             assert_eq!(v.cell_attrs.iter().find(|a| a.name == "entity").unwrap().values, vec![1.0]);
         }
     }

@@ -43,7 +43,7 @@ pub(in crate::session) fn cell_values(volume: &Volume, calcs: &[Calc], name: &st
     let mut cells = Vec::with_capacity(volume.cell_count());
     let mut centres = Vec::with_capacity(volume.cell_count());
     let mut at = 0;
-    for &ty in &volume.types {
+    for &ty in volume.types.iter() {
         let n = kf_core::volume::nodes_of(ty).unwrap_or(0);
         let points = volume.conn.get(at..at + n)?;
         at += n;

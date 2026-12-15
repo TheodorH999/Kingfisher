@@ -209,8 +209,10 @@ mod tests {
     fn cubes(n: usize, h: f32) -> Volume {
         let p = n + 1;
         let at = |i: usize, j: usize, k: usize| (i + p * (j + p * k)) as u32;
-        let positions =
-            (0..p * p * p).map(|q| (Vec3::new((q % p) as f32, (q / p % p) as f32, (q / (p * p)) as f32) - Vec3::splat(n as f32 / 2.0)) * h).collect();
+        let positions = (0..p * p * p)
+            .map(|q| (Vec3::new((q % p) as f32, (q / p % p) as f32, (q / (p * p)) as f32) - Vec3::splat(n as f32 / 2.0)) * h)
+            .collect::<Vec<_>>()
+            .into();
         let (mut types, mut conn) = (vec![], vec![]);
         for k in 0..n {
             for j in 0..n {
@@ -229,7 +231,7 @@ mod tests {
                 }
             }
         }
-        Volume { positions, types, conn, ..Default::default() }
+        Volume { positions, types: types.into(), conn: conn.into(), ..Default::default() }
     }
 
     #[test]
@@ -293,7 +295,12 @@ mod tests {
 
     #[test]
     fn a_tetrahedron_gives_a_triangle_or_a_quad_and_bad_values_nothing() {
-        let v = Volume { positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z], types: vec![TET], conn: vec![0, 1, 2, 3], ..Default::default() };
+        let v = Volume {
+            positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z].into(),
+            types: vec![TET].into(),
+            conn: vec![0, 1, 2, 3].into(),
+            ..Default::default()
+        };
         assert_eq!(v.iso_surface(&[0.0, 1.0, 1.0, 1.0], 0.5, None).indices.len(), 3, "one point against three");
         assert_eq!(v.iso_surface(&[0.0, 0.0, 1.0, 1.0], 0.5, None).indices.len(), 6, "two against two");
         assert!(v.iso_surface(&[0.0, f32::NAN, 1.0, 1.0], 0.5, None).indices.is_empty());

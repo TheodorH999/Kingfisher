@@ -484,8 +484,7 @@ impl Session {
     /// Drop least-recently-used frames beyond the memory budget.
     pub(in crate::session) fn evict(&mut self) {
         let budget = self.timeline.budget_bytes();
-        let mut total: usize = self.datasets.iter().flat_map(|d| d.cache.values()).map(|c| c.data.byte_size()).sum();
-        while total > budget {
+        while self.cached_bytes() > budget {
             let mut best: Option<(u64, usize, usize)> = None;
             for (di, d) in self.datasets.iter().enumerate() {
                 for (&i, c) in &d.cache {
@@ -495,9 +494,7 @@ impl Session {
                 }
             }
             let Some((_, di, i)) = best else { break };
-            if let Some(c) = self.datasets[di].cache.remove(&i) {
-                total -= c.data.byte_size();
-            }
+            self.datasets[di].cache.remove(&i);
         }
     }
 
@@ -506,6 +503,6 @@ impl Session {
     }
 
     pub fn cached_bytes(&self) -> usize {
-        self.datasets.iter().flat_map(|d| d.cache.values()).map(|c| c.data.byte_size()).sum()
+        kf_core::total_byte_size(self.datasets.iter().flat_map(|d| d.cache.values()).map(|c| &c.data))
     }
 }

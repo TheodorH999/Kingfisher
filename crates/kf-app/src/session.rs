@@ -286,7 +286,14 @@ impl Session {
                         self.load_stats.loaded(secs, bytes);
                     }
                     match res {
-                        Ok(data) => {
+                        Ok(mut data) => {
+                            // A frame whose mesh is the same as one already held shares it instead of keeping a copy.
+                            if let Some(mesh) = data.mesh.as_mut() {
+                                let other = d.cache.values().find_map(|c| c.data.mesh.clone());
+                                if let Some(other) = other {
+                                    Arc::make_mut(mesh).share_with(&other);
+                                }
+                            }
                             d.bounds_union = d.bounds_union.union(&data.bounds);
                             d.note_ranges(&data.attrs);
                             d.cache.insert(idx, Cached { data, last_used: self.tick, calcs_done: 0 });

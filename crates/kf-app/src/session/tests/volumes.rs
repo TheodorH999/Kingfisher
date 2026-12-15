@@ -394,7 +394,7 @@ fn an_openfoam_case_opens_as_a_sequence_of_its_times_with_its_cell_fields() {
     let d = &s.datasets[0];
     assert_eq!(d.frames.len(), 3);
     assert!(d.name.starts_with("kf-foam-case"), "{}", d.name);
-    assert!(d.active_volume().is_some_and(|v| v.types == vec![kf_core::volume::HEX]));
+    assert!(d.active_volume().is_some_and(|v| *v.types == vec![kf_core::volume::HEX]));
     assert!(d.active_volume().is_some_and(|v| v.cell_attrs.iter().any(|a| a.name == "p")));
     let _ = std::fs::remove_dir_all(&case);
 }
@@ -428,7 +428,7 @@ fn an_ensight_case_with_time_steps_opens_as_a_sequence() {
     let d = &s.datasets[0];
     assert_eq!(d.frames.len(), 3);
     assert_eq!(d.frames.iter().map(|f| f.number).collect::<Vec<_>>(), vec![0, 1, 2]);
-    assert!(d.active_volume().is_some_and(|v| v.types == vec![kf_core::volume::HEX]));
+    assert!(d.active_volume().is_some_and(|v| *v.types == vec![kf_core::volume::HEX]));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -488,6 +488,15 @@ fn streamlines_of_a_sequence_with_the_same_mesh_reuse_the_grid_but_follow_the_ne
     let faster = speed(&s);
     assert!(faster.len() > 100 && faster.iter().all(|v| (1.98..2.4).contains(v)), "{:?}", &faster[..4]);
     assert!(s.modifier_stats().contains("reused"));
+    // The two frames hold one copy of the mesh between them, each its own data.
+    let d = &s.datasets[0];
+    let mesh = |i: usize| d.cache[&i].data.mesh.clone().expect("a mesh of its own");
+    let (m0, m1) = (mesh(0), mesh(1));
+    let (v0, v1) = (m0.volume.as_ref().unwrap(), m1.volume.as_ref().unwrap());
+    assert!(Arc::ptr_eq(&m0.indices, &m1.indices) && Arc::ptr_eq(&v0.conn, &v1.conn) && Arc::ptr_eq(&v0.positions, &v1.positions));
+    assert_ne!(v0.point_attrs[0].values, v1.point_attrs[0].values, "the data is not shared");
+    let one = d.cache[&0].data.byte_size();
+    assert!(s.cached_bytes() < 2 * one, "{} vs {}", s.cached_bytes(), 2 * one);
 }
 
 #[test]

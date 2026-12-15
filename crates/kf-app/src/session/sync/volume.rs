@@ -177,7 +177,7 @@ pub(in crate::session) fn sync_slice(renderer: &mut Renderer, device: &wgpu::Dev
             let mesh = volume.surface(shell.mask.as_ref().map(|m| m.as_slice()));
             (Arc::new(mesh.positions), mesh.indices)
         } else {
-            let Some(indices) = d.topology.as_ref().and_then(|t| t.indices.clone()) else { return };
+            let Some(indices) = d.topology.as_ref().and_then(|t| t.indices.as_deref().cloned()) else { return };
             if d.is_animated() {
                 let Some(pos) = d.frame_positions() else { return };
                 (Arc::new(pos.clone()), indices)

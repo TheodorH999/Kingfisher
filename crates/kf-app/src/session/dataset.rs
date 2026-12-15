@@ -679,7 +679,7 @@ impl Dataset {
     /// Bytes of CPU memory this dataset keeps: the cached frames of a sequence, or the attribute
     /// values a static dataset holds on to so it can be recolored.
     pub fn cpu_bytes(&self) -> usize {
-        self.cache.values().map(|c| c.data.byte_size()).sum::<usize>()
+        kf_core::total_byte_size(self.cache.values().map(|c| &c.data))
             + self.static_attrs.iter().map(|a| a.values.len() * 4).sum::<usize>()
             + self.volume_view.as_ref().and_then(|v| v.grid.as_ref()).map_or(0, |g| g.values.len() * 4)
     }

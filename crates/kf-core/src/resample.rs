@@ -169,9 +169,9 @@ mod tests {
     fn cube() -> Volume {
         let p = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
         Volume {
-            positions: vec![p(0., 0., 0.), p(1., 0., 0.), p(1., 1., 0.), p(0., 1., 0.), p(0., 0., 1.), p(1., 0., 1.), p(1., 1., 1.), p(0., 1., 1.)],
-            types: vec![HEX],
-            conn: (0..8).collect(),
+            positions: vec![p(0., 0., 0.), p(1., 0., 0.), p(1., 1., 0.), p(0., 1., 0.), p(0., 0., 1.), p(1., 0., 1.), p(1., 1., 1.), p(0., 1., 1.)].into(),
+            types: vec![HEX].into(),
+            conn: (0..8).collect::<Vec<u32>>().into(),
             ..Default::default()
         }
     }
@@ -202,9 +202,9 @@ mod tests {
         // A corner tetrahedron, and a second one that only makes the box twice as long.
         let p = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
         let v = Volume {
-            positions: vec![p(0., 0., 0.), p(1., 0., 0.), p(0., 1., 0.), p(0., 0., 1.), p(2., 0., 0.), p(2., 1., 0.), p(2., 0., 1.)],
-            types: vec![TET, TET],
-            conn: vec![0, 1, 2, 3, 1, 4, 5, 6],
+            positions: vec![p(0., 0., 0.), p(1., 0., 0.), p(0., 1., 0.), p(0., 0., 1.), p(2., 0., 0.), p(2., 1., 0.), p(2., 0., 1.)].into(),
+            types: vec![TET, TET].into(),
+            conn: vec![0, 1, 2, 3, 1, 4, 5, 6].into(),
             ..Default::default()
         };
         let g = resample(&v, CellValues::Cells(&[3.0, 7.0]), None, 16).unwrap();

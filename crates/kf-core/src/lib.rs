@@ -248,19 +248,67 @@ pub struct FrameData {
 /// The connectivity of one frame of a sequence whose meshes change, and the cells behind its surface.
 #[derive(Clone, Default)]
 pub struct FrameMesh {
-    pub indices: Vec<u32>,
-    pub edges: Vec<Edge>,
+    /// Shared with the other frames of a sequence whose mesh stays as it is (see [`FrameMesh::share_with`]).
+    pub indices: std::sync::Arc<Vec<u32>>,
+    pub edges: std::sync::Arc<Vec<Edge>>,
     pub volume: Option<std::sync::Arc<Volume>>,
 }
 
 impl FrameData {
+    /// Bytes this frame takes, the parts it shares with other frames included in full.
     pub fn byte_size(&self) -> usize {
-        (self.positions.len() + self.normals.as_ref().map_or(0, Vec::len)) * std::mem::size_of::<Vec3>()
-            + self.attrs.iter().map(|a| a.values.len() * 4).sum::<usize>()
-            + self
-                .mesh
-                .as_ref()
-                .map_or(0, |m| m.indices.len() * 4 + m.edges.len() * std::mem::size_of::<Edge>() + m.volume.as_ref().map_or(0, |v| v.byte_size()))
+        self.byte_size_in(&mut std::collections::HashSet::new())
+    }
+
+    /// Bytes this frame takes that `seen` has not counted yet: a part shared with a frame counted before is free.
+    pub fn byte_size_in(&self, seen: &mut std::collections::HashSet<usize>) -> usize {
+        let mut once = |p: *const (), bytes: usize| if seen.insert(p as usize) { bytes } else { 0 };
+        let own = (self.positions.len() + self.normals.as_ref().map_or(0, Vec::len)) * std::mem::size_of::<Vec3>()
+            + self.attrs.iter().map(|a| a.values.len() * 4).sum::<usize>();
+        let Some(m) = &self.mesh else { return own };
+        let mut bytes = own + once(std::sync::Arc::as_ptr(&m.indices).cast(), m.indices.len() * 4);
+        bytes += once(std::sync::Arc::as_ptr(&m.edges).cast(), m.edges.len() * std::mem::size_of::<Edge>());
+        if let Some(v) = &m.volume {
+            bytes += v.attrs_byte_size()
+                + once(std::sync::Arc::as_ptr(&v.positions).cast(), v.positions.len() * std::mem::size_of::<Vec3>())
+                + once(std::sync::Arc::as_ptr(&v.types).cast(), v.types.len())
+                + once(std::sync::Arc::as_ptr(&v.conn).cast(), v.conn.len() * 4);
+        }
+        bytes
+    }
+}
+
+/// Bytes of all these frames together, what they share counted once.
+pub fn total_byte_size<'a>(frames: impl IntoIterator<Item = &'a FrameData>) -> usize {
+    let mut seen = std::collections::HashSet::new();
+    frames.into_iter().map(|f| f.byte_size_in(&mut seen)).sum()
+}
+
+impl FrameMesh {
+    /// Lets this mesh use the parts of `other` that are equal to its own, so that the frames of a sequence whose mesh
+    /// stays as it is hold one copy of it, not one each. Returns whether anything was shared.
+    pub fn share_with(&mut self, other: &FrameMesh) -> bool {
+        use std::sync::Arc;
+        fn same<T: PartialEq>(mine: &mut Arc<Vec<T>>, theirs: &Arc<Vec<T>>) -> bool {
+            if Arc::ptr_eq(mine, theirs) {
+                return false;
+            }
+            let equal = **mine == **theirs;
+            if equal {
+                *mine = theirs.clone();
+            }
+            equal
+        }
+        let mut shared = same(&mut self.indices, &other.indices);
+        shared |= same(&mut self.edges, &other.edges);
+        if let (Some(mine), Some(theirs)) = (self.volume.as_mut(), other.volume.as_ref()) {
+            // A volume that has just been read is held by this frame alone; if not, it is copied (the data stays shared).
+            let v = Arc::make_mut(mine);
+            shared |= same(&mut v.positions, &theirs.positions);
+            shared |= same(&mut v.types, &theirs.types);
+            shared |= same(&mut v.conn, &theirs.conn);
+        }
+        shared
     }
 }
 
@@ -270,13 +318,13 @@ impl FrameData {
 pub struct Topology {
     pub vertex_count: usize,
     /// `Some` for meshes, `None` for point clouds.
-    pub indices: Option<Vec<u32>>,
+    pub indices: Option<std::sync::Arc<Vec<u32>>>,
 }
 
 impl Topology {
     pub fn of(g: &Geometry) -> Self {
         match g {
-            Geometry::Mesh(m) => Topology { vertex_count: m.positions.len(), indices: Some(m.indices.clone()) },
+            Geometry::Mesh(m) => Topology { vertex_count: m.positions.len(), indices: Some(std::sync::Arc::new(m.indices.clone())) },
             Geometry::Points(p) => Topology { vertex_count: p.positions.len(), indices: None },
         }
     }
@@ -294,7 +342,7 @@ impl Topology {
             (Geometry::Mesh(m), Some(idx)) => {
                 if m.positions.len() != self.vertex_count {
                     Err(format!("vertex count changed ({} vs {})", m.positions.len(), self.vertex_count))
-                } else if &m.indices != idx {
+                } else if m.indices != **idx {
                     Err("mesh connectivity changed".into())
                 } else {
                     Ok(())
@@ -321,7 +369,7 @@ impl Geometry {
         let bounds = self.bounds();
         match self {
             Geometry::Mesh(m) => FrameData {
-                mesh: Some(std::sync::Arc::new(FrameMesh { indices: m.indices, edges: m.edges, volume: m.volume })),
+                mesh: Some(std::sync::Arc::new(FrameMesh { indices: m.indices.into(), edges: m.edges.into(), volume: m.volume })),
                 positions: m.positions,
                 normals: Some(m.normals),
                 attrs: m.attrs,
@@ -335,6 +383,48 @@ impl Geometry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn frame_of(volume: Volume, edges: Vec<Edge>, data: f32) -> FrameData {
+        let mut v = volume;
+        v.point_attrs = vec![Attribute::new("t", vec![data; v.positions.len()])];
+        FrameData {
+            positions: vec![Vec3::ZERO; 3],
+            normals: None,
+            attrs: vec![],
+            bounds: Bounds::EMPTY,
+            mesh: Some(std::sync::Arc::new(FrameMesh { indices: vec![0, 1, 2].into(), edges: edges.into(), volume: Some(std::sync::Arc::new(v)) })),
+        }
+    }
+
+    #[test]
+    fn frames_with_the_same_mesh_share_it_and_are_counted_once() {
+        let cells = || Volume {
+            positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z].into(),
+            types: vec![10].into(),
+            conn: vec![0, 1, 2, 3].into(),
+            ..Default::default()
+        };
+        let first = frame_of(cells(), vec![], 1.0);
+        let mut second = frame_of(cells(), vec![], 2.0);
+        let mut moved = frame_of(cells(), vec![], 3.0);
+        std::sync::Arc::make_mut(std::sync::Arc::make_mut(moved.mesh.as_mut().unwrap()).volume.as_mut().unwrap()).conn = vec![0, 1, 3, 2].into();
+        let alone = second.byte_size();
+        let reference = first.mesh.clone().unwrap();
+        assert!(std::sync::Arc::make_mut(second.mesh.as_mut().unwrap()).share_with(&reference));
+        assert!(
+            !std::sync::Arc::make_mut(moved.mesh.as_mut().unwrap()).share_with(&reference)
+                || !std::sync::Arc::ptr_eq(&moved.mesh.as_ref().unwrap().volume.as_ref().unwrap().conn, &reference.volume.as_ref().unwrap().conn)
+        );
+        let (a, b) = (first.mesh.as_ref().unwrap(), second.mesh.as_ref().unwrap());
+        assert!(std::sync::Arc::ptr_eq(&a.indices, &b.indices));
+        assert!(std::sync::Arc::ptr_eq(&a.volume.as_ref().unwrap().conn, &b.volume.as_ref().unwrap().conn));
+        // Each frame keeps its own data.
+        assert_eq!(b.volume.as_ref().unwrap().point_attrs[0].values[0], 2.0);
+        // Together they weigh less than two alone: the second adds only what is its own.
+        let both = total_byte_size([&first, &second]);
+        assert!(both < first.byte_size() + alone, "{both} vs {}", first.byte_size() + alone);
+        assert_eq!(both, first.byte_size() + 3 * 12 + 4 * 4, "its own points and data");
+    }
 
     fn names(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()

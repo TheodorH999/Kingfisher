@@ -480,9 +480,9 @@ pub(crate) fn build(points: Vec<Vec3>, cells: &Cells, data: Section) -> Geometry
         let mut v = Volume {
             point_attrs: data.point.iter().zip(&names).map(|((_, v), n)| Attribute::new(n.clone(), v.clone())).collect(),
             cell_attrs: data.cell.iter().zip(&names[np..]).map(|((_, v), n)| Attribute::new(n.clone(), vol_cells.iter().map(|&c| v[c]).collect())).collect(),
-            types: vol_types,
-            conn: vol_conn,
-            positions: vec![],
+            types: Arc::new(vol_types),
+            conn: Arc::new(vol_conn),
+            positions: Arc::default(),
         };
         // The magnitudes of vectors too, so that they can be cut and thresholded by like the surface's.
         kf_core::add_vector_magnitudes(&mut v.point_attrs);
@@ -497,7 +497,7 @@ pub(crate) fn build(points: Vec<Vec3>, cells: &Cells, data: Section) -> Geometry
     }
     mesh.volume = volume.map(|mut v| {
         // Nothing else holds the original points any more, so the volume takes them.
-        Arc::get_mut(&mut v).expect("just made").positions = points;
+        Arc::get_mut(&mut v).expect("just made").positions = Arc::new(points);
         v
     });
     Geometry::Mesh(mesh)
@@ -655,7 +655,7 @@ mod tests {
         );
         let m = mesh(load(&p).unwrap());
         let v = m.volume.expect("cells");
-        assert_eq!((v.types.clone(), v.positions.len(), v.positions[11]), (vec![12, 12], 12, Vec3::new(2.0, 1.0, 2.0)));
+        assert_eq!((v.types.to_vec(), v.positions.len(), v.positions[11]), (vec![12, 12], 12, Vec3::new(2.0, 1.0, 2.0)));
         assert_eq!(v.cell_attrs.iter().find(|a| a.name == "c").unwrap().values, vec![10.0, 20.0]);
         let r = write(
             "rg.vtk",

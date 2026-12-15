@@ -173,7 +173,7 @@ impl Session {
                                 None => other.object.and_then(|o| self.renderer.read_positions(device, queue, o)),
                             };
                             let Some(theirs) = theirs else { break };
-                            let surface = other.topology.as_ref().and_then(|t| t.indices.as_deref());
+                            let surface = other.topology.as_ref().and_then(|t| t.indices.as_deref().map(|i| i.as_slice()));
                             let mine = Side { positions: positions.as_deref().unwrap_or(&[]), attrs: &attrs, model: &model };
                             compare_values(calc, &spec, mine, Side { positions: &theirs, attrs: &other.static_attrs, model: &other.model }, surface)
                         }
@@ -225,8 +225,12 @@ impl Session {
                                 }
                                 comparisons_left -= 1;
                                 // (A surface is compared with along itself, the points of a cloud one by one.)
-                                let surface =
-                                    theirs.data.mesh.as_ref().map(|m| &m.indices).or_else(|| other.topology.as_ref().and_then(|t| t.indices.as_ref()));
+                                let surface = theirs
+                                    .data
+                                    .mesh
+                                    .as_ref()
+                                    .map(|m| &*m.indices as &Vec<u32>)
+                                    .or_else(|| other.topology.as_ref().and_then(|t| t.indices.as_deref()));
                                 let mine = Side { positions: &f.data.positions, attrs: &f.data.attrs, model: &model };
                                 compare_values(
                                     &mut calcs[k],

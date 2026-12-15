@@ -3,6 +3,7 @@
 use crate::{Attribute, Edge, TriMesh, add_vector_magnitudes, build_edges};
 use glam::Vec3;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::sync::Arc;
 
 /// Cell types of the volume cells (the VTK numbers).
 pub const TET: u8 = 10;
@@ -47,11 +48,13 @@ pub fn tets_of(ty: u8) -> &'static [[usize; 4]] {
 /// Volume cells with their data. Voxels are stored as hexahedra.
 #[derive(Default, Clone)]
 pub struct Volume {
-    pub positions: Vec<Vec3>,
+    /// (The mesh, that is the points and the cells, is shared by the frames of a sequence whose mesh stays as it is;
+    /// to change one of them, use `Arc::make_mut`.)
+    pub positions: Arc<Vec<Vec3>>,
     /// Type of each cell (`TET`, `HEX`, `WEDGE` or `PYRAMID`).
-    pub types: Vec<u8>,
+    pub types: Arc<Vec<u8>>,
     /// The points of all cells one after the other (`nodes_of(type)` each).
-    pub conn: Vec<u32>,
+    pub conn: Arc<Vec<u32>>,
     /// Data at the points.
     pub point_attrs: Vec<Attribute>,
     /// Data on the cells (one value per entry of `types`).
@@ -98,10 +101,12 @@ type Corner = [f32; 4];
 impl Volume {
     /// About how much memory the cells and their data take.
     pub fn byte_size(&self) -> usize {
-        self.positions.len() * std::mem::size_of::<Vec3>()
-            + self.types.len()
-            + self.conn.len() * 4
-            + self.point_attrs.iter().chain(&self.cell_attrs).map(|a| a.values.len() * 4).sum::<usize>()
+        self.positions.len() * std::mem::size_of::<Vec3>() + self.types.len() + self.conn.len() * 4 + self.attrs_byte_size()
+    }
+
+    /// The part of [`Volume::byte_size`] that frames of one mesh do not share: the data.
+    pub fn attrs_byte_size(&self) -> usize {
+        self.point_attrs.iter().chain(&self.cell_attrs).map(|a| a.values.len() * 4).sum::<usize>()
     }
 
     pub fn cell_count(&self) -> usize {
@@ -244,7 +249,7 @@ impl Volume {
     pub(crate) fn cell_starts(&self) -> Vec<usize> {
         let mut starts = Vec::with_capacity(self.types.len() + 1);
         let mut at = 0;
-        for &t in &self.types {
+        for &t in self.types.iter() {
             starts.push(at);
             at += nodes_of(t).unwrap_or(0);
         }
@@ -395,9 +400,9 @@ mod tests {
         Volume {
             point_attrs: vec![Attribute::new("x", positions.iter().map(|p| p.x).collect())],
             cell_attrs: vec![Attribute::new("id", vec![5.0])],
-            positions,
-            types: vec![HEX],
-            conn: (0..8).collect(),
+            positions: positions.into(),
+            types: vec![HEX].into(),
+            conn: (0..8).collect::<Vec<u32>>().into(),
         }
     }
 
@@ -444,9 +449,9 @@ mod tests {
         let positions: Vec<Vec3> = (0..3).flat_map(|x| [[0, 0], [1, 0], [1, 1], [0, 1]].map(|p| Vec3::new(x as f32, p[0] as f32, p[1] as f32))).collect();
         let two = Volume {
             cell_attrs: vec![Attribute::new("id", vec![0.0, 1.0])],
-            positions,
-            types: vec![HEX; 2],
-            conn: vec![0, 1, 2, 3, 4, 5, 6, 7, 4, 5, 6, 7, 8, 9, 10, 11],
+            positions: positions.into(),
+            types: vec![HEX; 2].into(),
+            conn: vec![0, 1, 2, 3, 4, 5, 6, 7, 4, 5, 6, 7, 8, 9, 10, 11].into(),
             point_attrs: vec![],
         };
         let surface = two.surface(None);
@@ -499,9 +504,9 @@ mod tests {
         let v = Volume {
             point_attrs: vec![Attribute::new("t", vec![0.0, 0.0, 0.0, 0.0, 9.0])],
             cell_attrs: vec![Attribute::new("id", vec![1.0, 2.0])],
-            positions,
-            types: vec![TET, TET],
-            conn: vec![0, 1, 2, 3, 1, 2, 3, 4],
+            positions: positions.into(),
+            types: vec![TET, TET].into(),
+            conn: vec![0, 1, 2, 3, 1, 2, 3, 4].into(),
         };
         assert_eq!(v.surface(None).indices.len() / 3, 6, "the shared face is inside");
         let first = v.surface(Some(&[true, false]));
@@ -522,20 +527,25 @@ mod tests {
     #[test]
     fn every_cell_type_fills_its_volume() {
         // The cut through the middle of a tetrahedron, wedge and pyramid has the expected area.
-        let tet = Volume { positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z], types: vec![TET], conn: vec![0, 1, 2, 3], ..Default::default() };
+        let tet = Volume {
+            positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z].into(),
+            types: vec![TET].into(),
+            conn: vec![0, 1, 2, 3].into(),
+            ..Default::default()
+        };
         // The plane z = 0.5 cuts a triangle with legs of 0.5.
         assert!((area(&tet.section(&[[0.0, 0.0, 1.0, -0.5]], None)) - 0.125).abs() < 1e-3);
         let wedge = Volume {
-            positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z, Vec3::new(1.0, 0.0, 1.0), Vec3::new(0.0, 1.0, 1.0)],
-            types: vec![WEDGE],
-            conn: (0..6).collect(),
+            positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z, Vec3::new(1.0, 0.0, 1.0), Vec3::new(0.0, 1.0, 1.0)].into(),
+            types: vec![WEDGE].into(),
+            conn: (0..6).collect::<Vec<u32>>().into(),
             ..Default::default()
         };
         assert!((area(&wedge.section(&[[0.0, 0.0, 1.0, -0.5]], None)) - 0.5).abs() < 1e-3, "a triangle prism cut across is its base");
         let pyramid = Volume {
-            positions: vec![Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::Y, Vec3::new(0.5, 0.5, 1.0)],
-            types: vec![PYRAMID],
-            conn: (0..5).collect(),
+            positions: vec![Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::Y, Vec3::new(0.5, 0.5, 1.0)].into(),
+            types: vec![PYRAMID].into(),
+            conn: (0..5).collect::<Vec<u32>>().into(),
             ..Default::default()
         };
         assert!((area(&pyramid.section(&[[0.0, 0.0, 1.0, -0.5]], None)) - 0.25).abs() < 1e-3, "half way up a pyramid the square is half as wide");

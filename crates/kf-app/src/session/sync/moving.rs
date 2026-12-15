@@ -48,7 +48,7 @@ pub(in crate::session) fn sync_displace(renderer: &mut Renderer, device: &wgpu::
             // The cells of the frame move with their own points.
             if let Some(v) = f.mesh.as_ref().and_then(|m| m.volume.as_ref()) {
                 let mut moved = Volume::clone(v);
-                moved.positions = displace::apply(&v.positions, &v.point_attrs, &key.0);
+                moved.positions = displace::apply(&v.positions, &v.point_attrs, &key.0).into();
                 d.volume = Some(Arc::new(moved));
             }
             displace::apply(&f.positions, &f.attrs, &key.0)
@@ -62,7 +62,7 @@ pub(in crate::session) fn sync_displace(renderer: &mut Renderer, device: &wgpu::
             // The cells move with their own points.
             if let Some(v) = cells {
                 let mut moved = Volume::clone(v);
-                moved.positions = displace::apply(&v.positions, &v.point_attrs, &key.0);
+                moved.positions = displace::apply(&v.positions, &v.point_attrs, &key.0).into();
                 d.volume = Some(Arc::new(moved));
             }
             displace::apply(rest, &d.static_attrs, &key.0)
@@ -86,6 +86,7 @@ pub(in crate::session) fn upload_positions(
     let bounds = displace::bounds(&positions);
     let (positions, normals) = match d.topology.as_ref().and_then(|t| t.indices.clone()) {
         Some(indices) => {
+            let indices = indices.to_vec();
             let mut mesh = kf_core::TriMesh { positions, indices, ..Default::default() };
             mesh.compute_normals();
             (mesh.positions, Some(mesh.normals))

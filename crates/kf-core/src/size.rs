@@ -84,7 +84,7 @@ impl Volume {
         let (mut volume, mut min_edge, mut max_edge) = (Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n));
         let mut at = 0;
         let mut seen: HashSet<(u32, u32)> = HashSet::new();
-        for &ty in &self.types {
+        for &ty in self.types.iter() {
             let count = nodes_of(ty).unwrap_or(0);
             let cell = &self.conn[at..at + count];
             at += count;
@@ -236,7 +236,12 @@ mod tests {
         positions = vec![positions[0], positions[1], positions[3], positions[2], positions[4], positions[5], positions[7], positions[6]];
         let base = positions.len() as u32;
         positions.extend([Vec3::new(5.0, 0.0, 0.0), Vec3::new(7.0, 0.0, 0.0), Vec3::new(5.0, 2.0, 0.0), Vec3::new(5.0, 0.0, 2.0)]);
-        let v = Volume { positions, types: vec![HEX, TET], conn: vec![0, 1, 2, 3, 4, 5, 6, 7, base, base + 1, base + 2, base + 3], ..Default::default() };
+        let v = Volume {
+            positions: positions.into(),
+            types: vec![HEX, TET].into(),
+            conn: vec![0, 1, 2, 3, 4, 5, 6, 7, base, base + 1, base + 2, base + 3].into(),
+            ..Default::default()
+        };
         let s = v.cell_sizes();
         assert!((s.volume[0] - 1.0).abs() < 1e-5 && (s.volume[1] - 4.0 / 3.0).abs() < 1e-5, "{:?}", s.volume);
         assert!((s.min_edge[0] - 1.0).abs() < 1e-5 && (s.max_edge[0] - 1.0).abs() < 1e-5, "a cube has 12 edges of 1");

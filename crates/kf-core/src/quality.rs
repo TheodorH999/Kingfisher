@@ -116,7 +116,7 @@ impl Volume {
         let mut q = Quality::default();
         let corners: Vec<(u8, Corners)> = [TET, HEX, VOXEL, WEDGE, PYRAMID].iter().map(|&t| (t, corners_of(t))).collect();
         let mut at = 0;
-        for &ty in &self.types {
+        for &ty in self.types.iter() {
             let n = nodes_of(ty).unwrap_or(0);
             let points: Option<Vec<Vec3>> = self.conn.get(at..at + n).and_then(|c| c.iter().map(|&p| self.positions.get(p as usize).copied()).collect());
             at += n;
@@ -225,7 +225,7 @@ mod tests {
     use super::*;
 
     fn cell(ty: u8, points: &[Vec3]) -> Volume {
-        Volume { positions: points.to_vec(), types: vec![ty], conn: (0..points.len() as u32).collect(), ..Default::default() }
+        Volume { positions: points.to_vec().into(), types: vec![ty].into(), conn: (0..points.len() as u32).collect::<Vec<_>>().into(), ..Default::default() }
     }
 
     fn unit_cube() -> Vec<Vec3> {
@@ -267,12 +267,12 @@ mod tests {
         let flat = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::new(0.5, 0.5, 0.0)];
         assert!(cell(TET, &flat).quality().scaled_jacobian[0].abs() < 1e-5);
         // A cell with a missing point has no value, and the report counts the bad ones.
-        let broken = Volume { positions: vec![Vec3::ZERO], types: vec![TET], conn: vec![0, 1, 2, 3], ..Default::default() };
+        let broken = Volume { positions: vec![Vec3::ZERO].into(), types: vec![TET].into(), conn: vec![0, 1, 2, 3].into(), ..Default::default() };
         assert!(broken.quality().edge_ratio[0].is_nan());
         let mut two = cell(HEX, &twisted);
-        two.positions.extend(unit_cube());
-        two.types.push(HEX);
-        two.conn.extend(8..16);
+        std::sync::Arc::make_mut(&mut two.positions).extend(unit_cube());
+        std::sync::Arc::make_mut(&mut two.types).push(HEX);
+        std::sync::Arc::make_mut(&mut two.conn).extend(8..16);
         let r = two.quality().report();
         assert_eq!((r.count, r.inverted), (2, 1));
     }

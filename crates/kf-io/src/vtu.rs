@@ -822,7 +822,7 @@ mod tests {
         );
         let g = crate::load(&file("a.vti", &xml)).unwrap();
         let v = volume(&g);
-        assert_eq!(v.types, vec![12, 12]);
+        assert_eq!(*v.types, vec![12, 12]);
         assert_eq!(v.positions.len(), 12);
         assert_eq!(v.positions[1], Vec3::new(1.5, 0.0, 0.0));
         assert_eq!(v.positions[11], Vec3::new(2.0, 1.0, 2.0));
@@ -862,7 +862,7 @@ mod tests {
             array("Float32", "", 3, corners)
         );
         let v = volume(&crate::load(&file("s.vts", &s)).unwrap());
-        assert_eq!((v.types.clone(), v.positions.len()), (vec![12], 8));
+        assert_eq!((v.types.to_vec(), v.positions.len()), (vec![12], 8));
     }
 
     fn tet(points: &str) -> String {
@@ -912,7 +912,7 @@ mod tests {
     fn check_parallel_grid(path: &std::path::Path) {
         let g = crate::load(path).unwrap();
         let v = volume(&g);
-        assert_eq!(v.types, vec![12; 4]);
+        assert_eq!(*v.types, vec![12; 4]);
         assert_eq!(v.positions.len(), 20, "the points where the pieces meet are one");
         // Every cell has its data, in the order of the pieces, and every point its value: the x it lies at.
         assert_eq!(v.cell_attrs.iter().find(|a| a.name == "c").unwrap().values, vec![1.0, 2.0, 3.0, 4.0]);
