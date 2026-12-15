@@ -16,6 +16,8 @@ pub(crate) struct App {
     /// The Layout menu asked for another view (made when the render state is at hand).
     pub(crate) add_view: bool,
     pub(crate) extra_views: Vec<extra_views::ExtraView>,
+    /// How the views are laid out in the middle of the window.
+    pub(crate) views: egui_tiles::Tree<extra_views::ViewPane>,
     pub(crate) view_count: u32,
     /// Where the panels sit, and the one being dragged to another place.
     pub(crate) layout: persist::Layout,
@@ -165,11 +167,10 @@ impl eframe::App for App {
             self.panel(ui, PanelId::Plot, &rs);
         }
 
-        egui::CentralPanel::default().show(ui, |ui| self.view(ui, &rs));
+        egui::CentralPanel::default().show(ui, |ui| self.views_ui(ui, &rs));
         if std::mem::take(&mut self.add_view) {
             self.add_view(&rs);
         }
-        self.extra_view_windows(&ctx, &rs);
         self.dismiss_windows(&ctx);
         self.panel_drag_overlay(&ctx);
         let ms = frame_start.elapsed().as_secs_f32() * 1000.0;
@@ -187,6 +188,7 @@ impl App {
         let mut app = Self {
             add_view: false,
             extra_views: vec![],
+            views: egui_tiles::Tree::new_horizontal(egui::Id::NULL.with("views"), vec![extra_views::ViewPane(1)]),
             view_count: 0,
             layout: saved.layout,
             panel_drag: None,
@@ -487,7 +489,11 @@ impl App {
                         }
                     }
                     ui.separator();
-                    if ui.button("Add a 3D view").on_hover_text("Another view of the scene in a window of its own, to look from a second side").clicked() {
+                    if ui
+                        .button("Add a 3D view")
+                        .on_hover_text("Another view of the scene beside this one: drag its tab to an edge of a view to split there")
+                        .clicked()
+                    {
                         self.add_view = true;
                         ui.close();
                     }

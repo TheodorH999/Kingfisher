@@ -15,6 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 eframe.workspace = true
+egui_tiles.workspace = true
 glam.workspace = true
 bytemuck.workspace = true
 kf-core = { path = "../kf-core" }

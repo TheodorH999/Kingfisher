@@ -11,6 +11,7 @@ rust-version = "1.95"
 glam = { version = "0.34", features = ["bytemuck"] }
 bytemuck = { version = "1", features = ["derive"] }
 eframe = { version = "0.38", features = ["persistence"] }
+egui_tiles = "0.19"
 
 [profile.dev]
 opt-level = 1
