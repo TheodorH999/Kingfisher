@@ -319,24 +319,15 @@ fn whole_sequence(ui: &mut egui::Ui, d: &mut Dataset) -> Option<u64> {
 
 /// Size and look of the points of a cloud.
 fn point_style(ui: &mut egui::Ui, o: &mut SceneObject, shown_count: usize) {
-    // Pixels on the screen, or a size in the world (what a simulation needs: the particles keep
-    // their size and shrink with distance).
-    ui.horizontal(|ui| {
-        ui.label("point size in");
-        let before = o.style.point_world;
-        ui.selectable_value(&mut o.style.point_world, false, "pixels").on_hover_text("Every point is as many pixels wide, near or far");
-        ui.selectable_value(&mut o.style.point_world, true, "world units")
-            .on_hover_text("Every point is a disc of this diameter in the data's own units, so it shrinks with distance");
-        if o.style.point_world && !before && o.style.point_world_size <= 0.0 {
-            o.style.point_world_size = kf_render::typical_point_spacing(&o.bounds, shown_count);
-        }
-    });
-    if o.style.point_world {
-        let step = (o.style.point_world_size * 0.01).max(1e-9);
-        ui.add(egui::DragValue::new(&mut o.style.point_world_size).speed(step).range(1e-9..=f32::MAX).prefix("diameter ").max_decimals(6));
-    } else {
-        ui.add(egui::Slider::new(&mut o.style.point_size, 1.0..=20.0).text("point size"));
+    // The size is in the world (what a simulation needs: the particles keep their size and shrink with distance).
+    // (A cloud that was set to pixels, by an older version, is put right.)
+    if !o.style.point_world || o.style.point_world_size <= 0.0 {
+        o.style.point_world = true;
+        o.style.point_world_size = kf_render::typical_point_spacing(&o.bounds, shown_count);
     }
+    let step = (o.style.point_world_size * 0.01).max(1e-9);
+    ui.add(egui::DragValue::new(&mut o.style.point_world_size).speed(step).range(1e-9..=f32::MAX).prefix("point diameter ").max_decimals(6))
+        .on_hover_text("Every point is a disc of this diameter in the data's own units, so it shrinks with distance");
     let now = o.style.point_look;
     let combo = egui::ComboBox::from_label("look")
         .selected_text((egui::Atom::custom(egui::IdSalt::new("look-now"), egui::vec2(ICON, ICON)), now.name()))

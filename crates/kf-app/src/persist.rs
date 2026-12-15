@@ -473,8 +473,9 @@ impl SavedStyle {
             s.volume_to = self.volume_to.clamp(0.0, 1.0);
         }
         s.volume_resolution = self.volume_resolution.clamp(32, 512);
-        s.point_world = self.point_world;
-        if self.point_world_size.is_finite() && self.point_world_size >= 0.0 {
+        // (Point clouds are sized in the world; what an older file says about pixels is left, the size they start with stays.)
+        s.point_world = s.point_world || self.point_world;
+        if self.point_world && self.point_world_size.is_finite() && self.point_world_size > 0.0 {
             s.point_world_size = self.point_world_size;
         }
         s.point_look = kf_render::PointLook::ALL.get(self.point_look as usize).copied().unwrap_or_default();
