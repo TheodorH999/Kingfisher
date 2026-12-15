@@ -21,6 +21,43 @@ impl App {
         }
     }
 
+    fn selected_pathlines(&self) -> Option<&Pathlines> {
+        match &self.selected_modifier()?.kind {
+            ModifierKind::Pathlines(x) => Some(x),
+            _ => None,
+        }
+    }
+
+    fn selected_streaks(&self) -> Option<&Streaklines> {
+        match &self.selected_modifier()?.kind {
+            ModifierKind::Streaklines(x) => Some(x),
+            _ => None,
+        }
+    }
+
+    fn selected_outliers(&self) -> Option<&Outliers> {
+        match &self.selected_modifier()?.kind {
+            ModifierKind::Outliers(x) => Some(x),
+            _ => None,
+        }
+    }
+
+    /// What outliers can look at, other than what they do: vectors (by length) and scalars, not the parts of a
+    /// vector nor the lengths made of them.
+    pub(crate) fn outlier_choices(&self) -> Vec<String> {
+        let Some((owner, _)) = self.selected_mod else { return vec![] };
+        let current = self.selected_outliers().and_then(|o| o.attribute.clone());
+        let names: Vec<String> = self.session.owner_attributes(owner).into_iter().map(|a| a.0).collect();
+        let groups = kf_core::vector_groups(&names);
+        let vectors: Vec<String> = groups.iter().map(|g| g.0.clone()).collect();
+        let scalars = names
+            .iter()
+            .enumerate()
+            .filter(|(i, n)| !groups.iter().any(|g| g.1.contains(i)) && !vectors.iter().any(|v| **n == kf_core::magnitude_name(v)))
+            .map(|(_, n)| n.clone());
+        vectors.iter().cloned().chain(scalars).filter(|n| Some(n) != current.as_ref()).collect()
+    }
+
     fn selected_glyphs(&self) -> Option<&Glyphs> {
         match &self.selected_modifier()?.kind {
             ModifierKind::Glyphs(x) => Some(x),
@@ -121,6 +158,32 @@ impl Command {
             }
             Command::GlyphShowData => on(app.selected_glyphs().is_some_and(|g| g.show_data), "the data under the arrows"),
             Command::GlyphSize => "Arrows: length and number".into(),
+            Command::PathSettings => "Pathlines: particles, length and color".into(),
+            Command::PathShowParticles => on(app.selected_pathlines().is_some_and(|p| p.show_particles), "the particles with the pathlines"),
+            Command::StreakSettings => "Streaklines: lines, length and color".into(),
+            Command::StreakShowParticles => on(app.selected_streaks().is_some_and(|s| s.show_particles), "the particles with the streaklines"),
+            Command::StreakShowBox => on(app.selected_streaks().is_some_and(|s| s.region.show_widget), "the streakline box in the viewport"),
+            Command::StreakBoxFit => "Streaklines: box around the data".into(),
+            Command::OutlierBroken => {
+                on(!app.selected_outliers().is_some_and(|o| o.broken), "outliers that are not a number").replace("Hide", "Look for").replace("Show", "Look for")
+            }
+            Command::OutlierFar => {
+                if app.selected_outliers().is_some_and(|o| o.far) { "Outliers: stop looking for far points" } else { "Outliers: look for far points" }.into()
+            }
+            Command::OutlierAbove => {
+                if app.selected_outliers().is_some_and(|o| o.above) { "Outliers: stop looking for too high" } else { "Outliers: look for too high" }.into()
+            }
+            Command::OutlierBelow => {
+                if app.selected_outliers().is_some_and(|o| o.below) { "Outliers: stop looking for too low" } else { "Outliers: look for too low" }.into()
+            }
+            Command::OutlierOutside => {
+                if app.selected_outliers().is_some_and(|o| o.outside) { "Outliers: stop looking outside a box" } else { "Outliers: look outside a box" }.into()
+            }
+            Command::OutlierAttribute(i) => format!("Outliers by: {}", app.outlier_choices().get(i as usize).map_or("", |c| c.as_str())),
+            Command::OutlierLimits => "Outliers: how far, how high, how low".into(),
+            Command::OutlierShowBox => on(app.selected_outliers().is_some_and(|o| o.region.show_widget), "the outlier box in the viewport"),
+            Command::OutlierBoxFit => "Outliers: box around the data".into(),
+            Command::OutlierFindFirst => "Outliers: go to the first frame with some".into(),
             _ => return None,
         })
     }
@@ -150,6 +213,22 @@ impl Command {
             Command::GlyphVector(_) => "The vector the selected glyphs draw arrows for",
             Command::GlyphNormalize => "Draw all arrows the same length, or scale each by the length of its vector",
             Command::GlyphShowData => "Draw the mesh or the particles the arrows sit on, or only the arrows",
+            Command::PathSettings => "Type how many particles get a path, how many frames it stays, and pick its color",
+            Command::PathShowParticles => "Draw the particles too, or only the lines",
+            Command::StreakSettings => "Type how many lines there are, how many frames each stays, and pick their color",
+            Command::StreakShowParticles => "Draw the particles too, or only the lines",
+            Command::StreakShowBox => "Draw the box the streaklines are released in, with its handles",
+            Command::StreakBoxFit => "Make the streakline box as big as the data",
+            Command::OutlierBroken => "Mark coordinates and values that are NaN or infinite",
+            Command::OutlierFar => "Mark points that left the rest",
+            Command::OutlierAbove => "Mark points whose value (for a vector: its length) is above a limit",
+            Command::OutlierBelow => "Mark points whose value is below a limit",
+            Command::OutlierOutside => "Mark points outside a box, for a tank or domain whose size you know",
+            Command::OutlierAttribute(_) => "The attribute (a vector by its length, or a scalar) that too high and too low are judged by",
+            Command::OutlierLimits => "Type how far a point may be from the rest, and the highest and lowest value",
+            Command::OutlierShowBox => "Draw the box of the outside rule, with its handles",
+            Command::OutlierBoxFit => "Make the outlier box a good deal larger than the data",
+            Command::OutlierFindFirst => "Search the frames for the first one that has outliers, and go there",
             Command::GlyphSize => "Type the arrow length (a fraction of the size of the data) and the most arrows drawn",
             _ => return None,
         })
@@ -183,6 +262,23 @@ impl Command {
                 Command::StreamSeeds,
             ]);
         }
+        if app.selected_pathlines().is_some() {
+            list.extend([Command::PathSettings, Command::PathShowParticles]);
+        }
+        if app.selected_streaks().is_some() {
+            list.extend([Command::StreakSettings, Command::StreakShowParticles, Command::StreakShowBox, Command::StreakBoxFit]);
+        }
+        if let Some(o) = app.selected_outliers() {
+            list.extend([Command::OutlierBroken, Command::OutlierFar, Command::OutlierAbove, Command::OutlierBelow, Command::OutlierOutside]);
+            list.extend((0..app.outlier_choices().len() as u16).map(Command::OutlierAttribute));
+            list.push(Command::OutlierLimits);
+            if o.outside {
+                list.extend([Command::OutlierShowBox, Command::OutlierBoxFit]);
+            }
+            if matches!(app.selected_mod, Some((ModOwner::Dataset(d), _)) if app.session.datasets.iter().any(|x| x.id == d && x.is_animated())) {
+                list.push(Command::OutlierFindFirst);
+            }
+        }
         if app.selected_glyphs().is_some() {
             list.extend((0..app.vector_choices().len() as u16).map(Command::GlyphVector));
             list.extend([Command::GlyphNormalize, Command::GlyphShowData, Command::GlyphSize]);
@@ -199,7 +295,7 @@ impl Command {
     }
 
     /// Do it; false if it is not one of these.
-    pub(crate) fn modifier_run(self, app: &mut App) -> bool {
+    pub(crate) fn modifier_run(self, app: &mut App, ctx: &egui::Context) -> bool {
         match self {
             Command::IsoAttribute(i) => {
                 if let Some((name, (lo, hi))) = app.iso_choices().into_iter().nth(i as usize)
@@ -267,6 +363,58 @@ impl Command {
                     }
                 }
             }
+            Command::PathShowParticles | Command::StreakShowParticles | Command::StreakShowBox => match app.selected_modifier_kind_mut() {
+                Some(ModifierKind::Pathlines(p)) => p.show_particles = !p.show_particles,
+                Some(ModifierKind::Streaklines(s)) => {
+                    if self == Command::StreakShowBox {
+                        s.region.show_widget = !s.region.show_widget;
+                    } else {
+                        s.show_particles = !s.show_particles;
+                    }
+                }
+                _ => {}
+            },
+            Command::StreakBoxFit | Command::OutlierBoxFit => {
+                let bounds = app.selected_mod.and_then(|(owner, _)| app.session.owner_bounds(owner));
+                let grow = if self == Command::OutlierBoxFit { 1.5 } else { 1.0 };
+                let region = match app.selected_modifier_kind_mut() {
+                    Some(ModifierKind::Streaklines(s)) => Some(&mut s.region),
+                    Some(ModifierKind::Outliers(o)) => Some(&mut o.region),
+                    _ => None,
+                };
+                if let (Some(b), Some(r)) = (bounds, region) {
+                    r.shape = ClipShape::Box { center: b.center(), size: (b.max - b.min) * grow };
+                }
+            }
+            Command::OutlierBroken
+            | Command::OutlierFar
+            | Command::OutlierAbove
+            | Command::OutlierBelow
+            | Command::OutlierOutside
+            | Command::OutlierShowBox => {
+                if let Some(ModifierKind::Outliers(o)) = app.selected_modifier_kind_mut() {
+                    match self {
+                        Command::OutlierBroken => o.broken = !o.broken,
+                        Command::OutlierFar => o.far = !o.far,
+                        Command::OutlierAbove => o.above = !o.above,
+                        Command::OutlierBelow => o.below = !o.below,
+                        Command::OutlierOutside => o.outside = !o.outside,
+                        _ => o.region.show_widget = !o.region.show_widget,
+                    }
+                }
+            }
+            Command::OutlierAttribute(i) => {
+                if let Some(a) = app.outlier_choices().into_iter().nth(i as usize)
+                    && let Some(ModifierKind::Outliers(o)) = app.selected_modifier_kind_mut()
+                {
+                    o.attribute = Some(a);
+                }
+            }
+            Command::OutlierFindFirst => {
+                if let Some((ModOwner::Dataset(d), _)) = app.selected_mod {
+                    app.session.find_first_outlier(ctx, d);
+                }
+            }
             Command::GlyphVector(i) => {
                 if let Some(v) = app.vector_choices().into_iter().nth(i as usize)
                     && let Some(ModifierKind::Glyphs(g)) = app.selected_modifier_kind_mut()
@@ -283,11 +431,20 @@ impl Command {
                     }
                 }
             }
-            Command::StreamSeeds | Command::IsoLevels | Command::DisplaceFactor | Command::GlyphSize => {
+            Command::StreamSeeds
+            | Command::IsoLevels
+            | Command::DisplaceFactor
+            | Command::GlyphSize
+            | Command::PathSettings
+            | Command::StreakSettings
+            | Command::OutlierLimits => {
                 app.mod_edit = match self {
                     Command::StreamSeeds => ModEdit::StreamSeeds,
                     Command::IsoLevels => ModEdit::IsoLevels,
                     Command::GlyphSize => ModEdit::GlyphSize,
+                    Command::PathSettings => ModEdit::PathSettings,
+                    Command::StreakSettings => ModEdit::StreakSettings,
+                    Command::OutlierLimits => ModEdit::OutlierLimits,
                     _ => ModEdit::DisplaceFactor,
                 };
                 app.mod_edit_open = true;

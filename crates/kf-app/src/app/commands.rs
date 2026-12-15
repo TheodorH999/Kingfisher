@@ -130,6 +130,24 @@ pub(crate) enum Command {
     GlyphShowData,
     /// The window for the arrow length and the most arrows drawn.
     GlyphSize,
+    /// The window for the number of particles, the length and the color of the pathlines.
+    PathSettings,
+    PathShowParticles,
+    StreakSettings,
+    StreakShowParticles,
+    StreakShowBox,
+    StreakBoxFit,
+    OutlierBroken,
+    OutlierFar,
+    OutlierAbove,
+    OutlierBelow,
+    OutlierOutside,
+    OutlierAttribute(u16),
+    /// The window for how far away, and how high and low a value may be.
+    OutlierLimits,
+    OutlierShowBox,
+    OutlierBoxFit,
+    OutlierFindFirst,
 }
 
 /// What the small window of a modifier's number is about.
@@ -142,6 +160,9 @@ pub(crate) enum ModEdit {
     StreamSeeds,
     DisplaceFactor,
     GlyphSize,
+    PathSettings,
+    StreakSettings,
+    OutlierLimits,
 }
 
 fn representation_name(r: Representation) -> &'static str {
@@ -756,7 +777,7 @@ impl Command {
                     t.log = !t.log;
                 }
             }
-            other if other.modifier_run(app) => {}
+            other if other.modifier_run(app, ctx) => {}
             Command::ThresholdWhole => {
                 let range = app.selected_threshold().and_then(|t| t.attribute.clone()).and_then(|a| app.threshold_range_of(&a));
                 if let (Some(r), Some(t)) = (range, app.selected_threshold_mut()) {
@@ -909,6 +930,9 @@ impl App {
             ModEdit::StreamSeeds => "Streamline seeds",
             ModEdit::DisplaceFactor => "Displace factor",
             ModEdit::GlyphSize => "Arrow size",
+            ModEdit::PathSettings => "Pathlines",
+            ModEdit::StreakSettings => "Streaklines",
+            ModEdit::OutlierLimits => "Outlier limits",
         };
         let shown = egui::Window::new(title).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| match &mut m.kind {
             ModifierKind::ClipPlane(c) | ModifierKind::Slice(c) | ModifierKind::Mirror(c) => {
@@ -976,6 +1000,27 @@ impl App {
                 } else {
                     ui.weak("No cutoff length (set one with the palette)");
                 }
+            }
+            ModifierKind::Pathlines(p) => {
+                ui.add(egui::DragValue::new(&mut p.count).range(1..=100_000).speed(1.0).prefix("particles "));
+                ui.add(egui::DragValue::new(&mut p.length).range(1..=10_000).speed(0.5).prefix("length ").suffix(" frames"));
+                ui.horizontal(|ui| {
+                    ui.color_edit_button_rgb(&mut p.color);
+                    ui.label("color");
+                });
+            }
+            ModifierKind::Streaklines(s) => {
+                ui.add(egui::DragValue::new(&mut s.count).range(1..=100_000).speed(1.0).prefix("lines "));
+                ui.add(egui::DragValue::new(&mut s.length).range(1..=10_000).speed(0.5).prefix("stay ").suffix(" frames"));
+                ui.horizontal(|ui| {
+                    ui.color_edit_button_rgb(&mut s.color);
+                    ui.label("color");
+                });
+            }
+            ModifierKind::Outliers(o) => {
+                ui.add(egui::DragValue::new(&mut o.reach).range(0.0..=1000.0).speed(0.01).prefix("far: ").suffix(" x the size of the rest"));
+                ui.add(egui::DragValue::new(&mut o.ceiling).speed(0.1).prefix("above "));
+                ui.add(egui::DragValue::new(&mut o.floor).speed(0.1).prefix("below "));
             }
             ModifierKind::Glyphs(g) => {
                 ui.add(egui::DragValue::new(&mut g.scale).range(0.001..=1.0).speed(0.001).fixed_decimals(3).prefix("length "))
@@ -1179,6 +1224,22 @@ mod tests {
             Command::GlyphNormalize,
             Command::GlyphShowData,
             Command::GlyphSize,
+            Command::PathSettings,
+            Command::PathShowParticles,
+            Command::StreakSettings,
+            Command::StreakShowParticles,
+            Command::StreakShowBox,
+            Command::StreakBoxFit,
+            Command::OutlierBroken,
+            Command::OutlierFar,
+            Command::OutlierAbove,
+            Command::OutlierBelow,
+            Command::OutlierOutside,
+            Command::OutlierAttribute(0),
+            Command::OutlierLimits,
+            Command::OutlierShowBox,
+            Command::OutlierBoxFit,
+            Command::OutlierFindFirst,
         ];
         all.extend((0..3).map(Command::LookAlong));
         all.extend((0..3).map(Command::ClipNormal));
