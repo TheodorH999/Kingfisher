@@ -53,8 +53,33 @@ pub(crate) fn default_tree() -> Tree<Pane> {
         }
     };
     share(&mut tiles, root, &[(datasets, 0.2), (column, 0.8)]);
-    share(&mut tiles, column, &[(view, 1.0), (plot, 0.3), (timeline, 0.1)]);
+    // (The plot and the timeline get their sizes when they first show, see `fit_share`.)
+    share(&mut tiles, column, &[(view, 1.0)]);
     Tree::new(tree_id(), root, tiles)
+}
+
+/// Give a panel that shows for the first time the height of `px` points, if it sits in a column and nothing has sized it
+/// yet. Returns whether it is done or of no use (not whether the size changed).
+fn fit_share(tree: &mut Tree<Pane>, pane: Pane, px: f32) -> bool {
+    let Some(tile) = tree.tiles.find_pane(&pane) else { return true };
+    let held = match tree.tiles.parent_of(tile) {
+        Some(p) if matches!(tree.tiles.get(p), Some(Tile::Container(Container::Tabs(_)))) => p,
+        _ => tile,
+    };
+    let Some(parent) = tree.tiles.parent_of(held) else { return true };
+    let Some(Tile::Container(Container::Linear(l))) = tree.tiles.get(parent) else { return true };
+    if l.dir != egui_tiles::LinearDir::Vertical || l.shares.iter().any(|(id, _)| *id == held) {
+        return true;
+    }
+    // (Not known yet where the column is on the screen: later.)
+    let Some(rect) = tree.tiles.rect(parent) else { return false };
+    let others: f32 = l.children.iter().filter(|&&c| c != held && tree.tiles.is_visible_in_layout(c)).map(|&c| l.shares[c]).sum();
+    let f = (px / rect.height().max(1.0)).clamp(0.02, 0.6);
+    let share = f / (1.0 - f) * others.max(0.01);
+    if let Some(Tile::Container(Container::Linear(l))) = tree.tiles.get_mut(parent) {
+        l.shares.set_share(held, share);
+    }
+    true
 }
 
 /// Put the view `number` beside the main view: the main view's tile (with its tab) becomes a row of it and the new one.
@@ -159,6 +184,11 @@ impl App {
                 tree.tiles.set_visible(id, there[i] && !self.layout.hidden[i]);
             }
         }
+        for (i, pane, px) in [(1, Pane::Plot, 230.0), (2, Pane::Timeline, 90.0)] {
+            if there[i] && !self.layout.hidden[i] {
+                fit_share(&mut tree, pane, px);
+            }
+        }
         let stacked = tree.tiles.iter().any(|(_, t)| matches!(t, Tile::Container(Container::Tabs(tabs)) if tabs.children.len() > 1));
         let tabs = self.edit_layout || stacked;
         tree.ui(&mut Tiled { app: self, tabs, rs }, ui);
@@ -239,5 +269,44 @@ mod tests {
         assert!(old.layout.tiles.is_none() && old.hidden_colormaps == ["x"]);
         let broken: persist::Settings = serde_json::from_str(r#"{"hidden_colormaps":["x"],"layout":{"tiles":{"nonsense":1}}}"#).unwrap();
         assert!(broken.layout.tiles.is_none() && broken.hidden_colormaps == ["x"]);
+    }
+
+    struct Dummy;
+
+    impl egui_tiles::Behavior<Pane> for Dummy {
+        fn pane_ui(&mut self, _ui: &mut egui::Ui, _tile: TileId, _pane: &mut Pane) -> egui_tiles::UiResponse {
+            egui_tiles::UiResponse::None
+        }
+
+        fn tab_title_for_pane(&mut self, pane: &Pane) -> egui::WidgetText {
+            pane.title().into()
+        }
+
+        fn simplification_options(&self) -> egui_tiles::SimplificationOptions {
+            egui_tiles::SimplificationOptions { all_panes_must_have_tabs: true, ..Default::default() }
+        }
+    }
+
+    #[test]
+    fn the_timeline_gets_its_own_height_when_it_first_shows_not_a_share_of_a_tall_window() {
+        use crate::tests::RunUi;
+        let ctx = egui::Context::default();
+        for height in [700.0, 1400.0] {
+            let mut tree = default_tree();
+            let plot = tree.tiles.find_pane(&Pane::Plot).unwrap();
+            tree.tiles.set_visible(plot, false);
+            let frame = |tree: &mut Tree<Pane>| {
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, height))), ..Default::default() };
+                ctx.run_ui_clean(input, |ui| tree.ui(&mut Dummy, ui));
+            };
+            frame(&mut tree);
+            frame(&mut tree);
+            assert!(fit_share(&mut tree, Pane::Timeline, 90.0));
+            frame(&mut tree);
+            let timeline = tree.tiles.find_pane(&Pane::Timeline).unwrap();
+            let held = tree.tiles.parent_of(timeline).unwrap();
+            let h = tree.tiles.rect(held).unwrap().height();
+            assert!((70.0..115.0).contains(&h), "{h} points high in a window {height} high");
+        }
     }
 }
