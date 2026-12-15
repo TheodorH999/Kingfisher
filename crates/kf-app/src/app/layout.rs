@@ -58,45 +58,87 @@ pub(crate) fn default_tree() -> Tree<Pane> {
     Tree::new(tree_id(), root, tiles)
 }
 
-/// Give the panels that show for the first time the heights in `wanted` (points), if they sit in a column and nothing
-/// has sized them yet. All of a column are sized together, so that each gets its own height whatever the others take.
-/// Returns whether it is done or of no use (not whether a size changed).
-fn fit_share(tree: &mut Tree<Pane>, wanted: &[(Pane, f32)]) -> bool {
-    // The tile that holds each pane that is to be sized, with its column.
-    let mut pending: Vec<(TileId, TileId, f32)> = Vec::new();
-    let mut done = true;
-    for &(pane, px) in wanted {
+/// The heights of the tiles and which of them were shown, as of the last frame.
+#[derive(Default)]
+struct Sizes {
+    height: std::collections::HashMap<TileId, f32>,
+    shown: std::collections::HashMap<TileId, bool>,
+}
+
+impl Sizes {
+    fn of(tree: &Tree<Pane>) -> Self {
+        let ids: Vec<TileId> = tree.tiles.iter().map(|(id, _)| *id).collect();
+        Sizes {
+            height: ids.iter().filter_map(|&id| tree.tiles.rect(id).map(|r| (id, r.height()))).collect(),
+            shown: ids.iter().map(|&id| (id, tree.tiles.is_visible_in_layout(id))).collect(),
+        }
+    }
+}
+
+/// How high the plot and the timeline are to be when nothing has sized them yet (points).
+const PANEL_HEIGHTS: [(Pane, f32); 2] = [(Pane::Plot, 230.0), (Pane::Timeline, 68.0)];
+
+/// Keep the plot and the timeline at their heights when the other shows or hides: a panel that shows for the first time
+/// gets its own height, and the others of its column keep theirs, the rest going to (or coming from) what is not a panel,
+/// the views. `before` is how things were before the panels were shown or hidden. Returns whether it is done or of no use.
+fn fit_share(tree: &mut Tree<Pane>, before: &Sizes) -> bool {
+    // The tile that holds each panel, with its column.
+    let mut panels: Vec<(TileId, TileId, f32)> = Vec::new();
+    for (pane, px) in PANEL_HEIGHTS {
         let Some(tile) = tree.tiles.find_pane(&pane) else { continue };
         let held = match tree.tiles.parent_of(tile) {
             Some(p) if matches!(tree.tiles.get(p), Some(Tile::Container(Container::Tabs(_)))) => p,
             _ => tile,
         };
         let Some(parent) = tree.tiles.parent_of(held) else { continue };
-        let Some(Tile::Container(Container::Linear(l))) = tree.tiles.get(parent) else { continue };
-        if l.dir != egui_tiles::LinearDir::Vertical || l.shares.iter().any(|(id, _)| *id == held) {
+        if matches!(tree.tiles.get(parent), Some(Tile::Container(Container::Linear(l))) if l.dir == egui_tiles::LinearDir::Vertical) {
+            panels.push((held, parent, px));
+        }
+    }
+    let mut columns: Vec<TileId> = Vec::new();
+    for p in &panels {
+        if !columns.contains(&p.1) {
+            columns.push(p.1);
+        }
+    }
+    let mut done = true;
+    for column in columns {
+        let mine: Vec<(TileId, f32)> = panels.iter().filter(|p| p.1 == column).map(|p| (p.0, p.2)).collect();
+        let Some(Tile::Container(Container::Linear(l))) = tree.tiles.get(column) else { continue };
+        let shown = |id: TileId| tree.tiles.is_visible_in_layout(id);
+        // Something to do when a panel is shown that has no size yet, or one was shown or hidden since the last frame.
+        let work = mine.iter().any(|&(id, _)| {
+            let unset = !l.shares.iter().any(|(c, _)| *c == id);
+            shown(id) != before.shown.get(&id).copied().unwrap_or(false) || (unset && shown(id))
+        });
+        if !work {
             continue;
         }
-        pending.push((held, parent, px));
-    }
-    let columns: Vec<TileId> = pending.iter().map(|p| p.1).fold(Vec::new(), |mut v, c| {
-        if !v.contains(&c) {
-            v.push(c);
-        }
-        v
-    });
-    for column in columns {
         // (Not known yet where the column is on the screen: later.)
         let Some(rect) = tree.tiles.rect(column) else {
             done = false;
             continue;
         };
-        let mine: Vec<(TileId, f32)> = pending.iter().filter(|p| p.1 == column).map(|p| (p.0, p.2)).collect();
-        let Some(Tile::Container(Container::Linear(l))) = tree.tiles.get(column) else { continue };
-        let others: f32 = l.children.iter().filter(|&&c| !mine.iter().any(|m| m.0 == c) && tree.tiles.is_visible_in_layout(c)).map(|&c| l.shares[c]).sum();
-        // The panels take `fixed` points, the rest (with the shares `others`) is shared by the other tiles.
-        let fixed: f32 = mine.iter().map(|m| m.1).sum();
-        let free = (rect.height() - fixed).max(rect.height() * 0.3).max(1.0);
-        let shares: Vec<(TileId, f32)> = mine.iter().map(|&(id, px)| (id, px / free * others.max(0.01))).collect();
+        let whole = rect.height().max(1.0);
+        let visible: Vec<TileId> = l.children.iter().copied().filter(|&c| shown(c)).collect();
+        let is_panel = |id: TileId| mine.iter().find(|m| m.0 == id).map(|m| m.1);
+        // A panel that was there keeps its height, one that comes gets its own.
+        let height = |id: TileId, own: f32| {
+            let set = l.shares.iter().any(|(c, _)| *c == id);
+            if set && before.shown.get(&id).copied().unwrap_or(false) { before.height.get(&id).copied().unwrap_or(own) } else { own }
+        };
+        let fixed: f32 = visible.iter().filter_map(|&c| is_panel(c).map(|own| height(c, own))).sum();
+        let rest = (whole - fixed).max(whole * 0.3);
+        let flexible: f32 = visible.iter().filter(|&&c| is_panel(c).is_none()).map(|&c| l.shares[c]).sum();
+        let count = visible.iter().filter(|&&c| is_panel(c).is_none()).count().max(1) as f32;
+        let shares: Vec<(TileId, f32)> = visible
+            .iter()
+            .map(|&c| match is_panel(c) {
+                Some(own) => (c, height(c, own)),
+                None if flexible > 0.0 => (c, l.shares[c] / flexible * rest),
+                None => (c, rest / count),
+            })
+            .collect();
         if let Some(Tile::Container(Container::Linear(l))) = tree.tiles.get_mut(column) {
             for (id, share) in shares {
                 l.shares.set_share(id, share);
@@ -203,17 +245,13 @@ impl App {
         // datasets, the plot and the timeline. (A tile that is out keeps its place for when it is back.)
         let there = [true, self.session.plot.is_some(), self.session.timeline.times.len() > 1];
         let panels: Vec<(TileId, Pane)> = tree.tiles.iter().filter_map(|(id, t)| if let Tile::Pane(p) = t { Some((*id, *p)) } else { None }).collect();
+        let before = Sizes::of(&tree);
         for (id, pane) in panels {
             if let Some(i) = pane.hide_index() {
                 tree.tiles.set_visible(id, there[i] && !self.layout.hidden[i]);
             }
         }
-        let wanted: Vec<(Pane, f32)> = [(1, Pane::Plot, 230.0), (2, Pane::Timeline, 68.0)]
-            .into_iter()
-            .filter(|&(i, ..)| there[i] && !self.layout.hidden[i])
-            .map(|(_, p, px)| (p, px))
-            .collect();
-        fit_share(&mut tree, &wanted);
+        fit_share(&mut tree, &before);
         let stacked = tree.tiles.iter().any(|(_, t)| matches!(t, Tile::Container(Container::Tabs(tabs)) if tabs.children.len() > 1));
         let tabs = self.edit_layout || stacked;
         tree.ui(&mut Tiled { app: self, tabs, rs }, ui);
@@ -347,12 +385,28 @@ mod tests {
             };
             frame(&mut tree);
             frame(&mut tree);
-            assert!(fit_share(&mut tree, &[(Pane::Timeline, 68.0)]));
+            let before = Sizes::of(&tree);
+            assert!(fit_share(&mut tree, &before));
             frame(&mut tree);
             let timeline = tree.tiles.find_pane(&Pane::Timeline).unwrap();
             let held = tree.tiles.parent_of(timeline).unwrap();
             let h = tree.tiles.rect(held).unwrap().height();
             assert!((55.0..90.0).contains(&h), "{h} points high in a window {height} high");
+            // The plot shows and hides again: the timeline stays as high as it was, the view takes the difference.
+            let plot = tree.tiles.find_pane(&Pane::Plot).unwrap();
+            for show in [true, false] {
+                let before = Sizes::of(&tree);
+                tree.tiles.set_visible(plot, show);
+                fit_share(&mut tree, &before);
+                frame(&mut tree);
+                frame(&mut tree);
+                let now = tree.tiles.rect(held).unwrap().height();
+                assert!(
+                    (now - h).abs() < 3.0,
+                    "{now} points high after the plot was {} (was {h}) in a window {height} high",
+                    if show { "shown" } else { "hidden" }
+                );
+            }
         }
     }
 }
