@@ -438,6 +438,9 @@ impl App {
         if clicked_away(ctx, "keys", None) {
             self.keys_open = false;
         }
+        if clicked_away(ctx, "settings", Some(self.settings_button)) {
+            self.settings_open = false;
+        }
         if self.export.is_none() && clicked_away(ctx, "render", self.bar_rect) {
             self.shot_open = false;
         }

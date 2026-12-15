@@ -120,6 +120,8 @@ pub(crate) struct App {
     pub(crate) cmap_maker: crate::cmap_maker::Maker,
     /// The settings window.
     pub(crate) settings_open: bool,
+    /// Where the Settings button is, so that a click on it is not a click away from the window.
+    pub(crate) settings_button: egui::Rect,
     pub(crate) shot: capture::ShotSettings,
     /// A running image-sequence export.
     pub(crate) export: Option<capture::Export>,
@@ -283,6 +285,7 @@ impl App {
             cmap_file: None,
             cmap_maker: Default::default(),
             settings_open: false,
+            settings_button: egui::Rect::NOTHING,
             shot: Default::default(),
             export: None,
             frame_ms: 0.0,
@@ -531,7 +534,9 @@ impl App {
                 if render_button(ui, self.shot_open).on_hover_text("Save pictures and videos, with text on them if you like").clicked() {
                     self.shot_open = !self.shot_open;
                 }
-                if ui.add(egui::Button::new("Settings").selected(self.settings_open)).on_hover_text("Settings of Kingfisher itself").clicked() {
+                let button = ui.add(egui::Button::new("Settings").selected(self.settings_open)).on_hover_text("Settings of Kingfisher itself");
+                self.settings_button = button.rect;
+                if button.clicked() {
                     self.settings_open = !self.settings_open;
                 }
                 if ui.add(egui::Button::new("?").selected(self.keys_open)).on_hover_text("Mouse and keyboard shortcuts (? or F1)").clicked() {
@@ -588,7 +593,7 @@ impl App {
     /// The settings of the program itself: which axis is up, and the way back to the defaults.
     fn settings_window(&mut self, ctx: &egui::Context) {
         let mut open = self.settings_open;
-        egui::Window::new("Settings").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+        let shown = egui::Window::new("Settings").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Up axis");
                 for (i, name) in crate::gizmo::AXIS_NAMES.iter().enumerate() {
@@ -632,6 +637,9 @@ impl App {
                 self.reset_settings();
             }
         });
+        if let Some(w) = shown {
+            crate::app::note_window(ctx, "settings", w.response.rect);
+        }
         self.settings_open = open;
     }
 
