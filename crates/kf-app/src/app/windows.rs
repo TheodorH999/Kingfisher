@@ -592,7 +592,8 @@ impl App {
         });
         let modifier = selected_mod.and_then(|(owner, m)| self.session.modifiers_of(owner).and_then(|ms| ms.iter().find(|x| x.id == m)).map(|x| x.kind.name()));
         // Only what can do something with the data it would be added to (for a group: with any of it).
-        let offered: Vec<NewModifier> = MODIFIERS.iter().copied().filter(|w| owner.is_none_or(|o| self.session.offers(o, *w))).collect();
+        let mut offered: Vec<NewModifier> = MODIFIERS.iter().copied().filter(|w| owner.is_none_or(|o| self.session.offers(o, *w))).collect();
+        offered.sort_by_key(|w| modifier_text(*w).0);
         let items: Vec<PickItem> = offered
             .iter()
             .map(|w| {
