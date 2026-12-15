@@ -52,13 +52,23 @@ impl App {
             self.history_open,
             self.keys_open,
             self.command_pick.open,
+            self.settings_open,
         ];
         close_last_window(&mut self.window_stack, &mut windows, popup, || {
             (!ctx.text_edit_focused() || searches.iter().any(|s| ctx.memory(|m| m.focused()) == Some(*s)))
                 && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         });
-        (self.bg_open, self.shot_open, self.modifier_pick.open, self.add_pick.open, self.welcome, self.history_open, self.keys_open, self.command_pick.open) =
-            (windows[0], windows[1], windows[2], windows[3], windows[4], windows[5], windows[6], windows[7]);
+        (
+            self.bg_open,
+            self.shot_open,
+            self.modifier_pick.open,
+            self.add_pick.open,
+            self.welcome,
+            self.history_open,
+            self.keys_open,
+            self.command_pick.open,
+            self.settings_open,
+        ) = (windows[0], windows[1], windows[2], windows[3], windows[4], windows[5], windows[6], windows[7], windows[8]);
         // With no window or menu left to close, Esc lets go of the probed particle.
         if self.session.probe.is_some() && !popup && !ctx.text_edit_focused() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             self.session.probe = None;
