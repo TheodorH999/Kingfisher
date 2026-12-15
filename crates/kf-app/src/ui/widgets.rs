@@ -176,6 +176,40 @@ pub(crate) struct PickItem {
     pub(crate) hint: String,
 }
 
+/// The choices that what was typed leaves, best first. The names are looked at before the descriptions: when the words
+/// are all in some names, those are what is left (the ones that start with what was typed first, then the shorter names); only when no name
+/// has them do the descriptions count too. Typed nothing, all are left, in their order.
+pub(crate) fn pick_order(query: &str, items: &[PickItem]) -> Vec<usize> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    if words.is_empty() {
+        return (0..items.len()).collect();
+    }
+    let by_name: Vec<usize> = (0..items.len())
+        .filter(|&i| {
+            let name = items[i].label.to_lowercase();
+            words.iter().all(|w| name.contains(w.as_str()))
+        })
+        .collect();
+    if by_name.is_empty() {
+        return (0..items.len()).filter(|&i| pick_matches(query, &items[i].label, &items[i].hint)).collect();
+    }
+    // 0: the name starts with it, 1: a word of the name does, 2: it is somewhere inside.
+    let rank = |i: usize| {
+        let name = items[i].label.to_lowercase();
+        if name.starts_with(&words[0]) {
+            0
+        } else if name.split(|c: char| !c.is_alphanumeric()).any(|part| part.starts_with(words[0].as_str())) {
+            1
+        } else {
+            2
+        }
+    };
+    let mut ordered = by_name;
+    // (Of the same rank, the shorter name first: it is the closer match.)
+    ordered.sort_by_key(|&i| (rank(i), items[i].label.len()));
+    ordered
+}
+
 /// Whether what was typed narrows down to a choice: every word of it is in the name or the description.
 pub(crate) fn pick_matches(query: &str, label: &str, hint: &str) -> bool {
     let text = format!("{label} {hint}").to_lowercase();
@@ -240,7 +274,7 @@ impl PickWindow {
             if search.changed() {
                 *cursor = 0;
             }
-            let matches: Vec<usize> = (0..items.len()).filter(|i| pick_matches(query, &items[*i].label, &items[*i].hint)).collect();
+            let matches: Vec<usize> = pick_order(query, items);
             // Arrow keys move the highlighted row (wrapping round), Enter takes it.
             let (down, up) =
                 ui.input_mut(|i| (i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown), i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)));

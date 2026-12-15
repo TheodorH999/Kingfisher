@@ -359,6 +359,20 @@ mod tests {
         // What a search for a word finds: the hint counts too.
         let (title, hint) = ("Representation: Feature edges", Command::Representation(Representation::FeatureEdges).hint());
         assert!(pick_matches("feature", title, &hint) && pick_matches("repr edges", title, &hint) && !pick_matches("wireframe zzz", title, &hint));
+        // Typed "feature edges", only the two that have it in their names are left, the plain one first.
+        let item = |label: &str, hint: &str| PickItem { icon: Icon::Command, label: label.into(), hint: hint.into() };
+        let all = "How the meshes are drawn: surface, edges, feature edges, wireframe, volume";
+        let items = [
+            item("Representation: Surface", all),
+            item("Representation: Surface with feature edges", all),
+            item("Representation: Wireframe", all),
+            item("Representation: Feature edges", all),
+        ];
+        assert_eq!(pick_order("feature edges", &items), vec![3, 1]);
+        assert_eq!(pick_order("", &items), vec![0, 1, 2, 3]);
+        // No name has "mirror image": the descriptions are looked at then.
+        let found = pick_order("sloping", &[item("Clip", "Cut away on one side of a sloping plane"), item("Mirror", "A mirror image")]);
+        assert_eq!(found, vec![0]);
         assert!(GEOMETRY_FILES.contains(&"stl") && GEOMETRY_FILES.contains(&"vtu"));
     }
 }
