@@ -1125,13 +1125,8 @@ pub(crate) fn box_panel(ui: &mut egui::Ui, show_widget: &mut bool, center: &mut 
 }
 
 /// Properties of a transform: the numbers behind the handles in the viewport.
-pub(crate) fn transform_panel(ui: &mut egui::Ui, enabled: &mut bool, t: &mut Transform, bounds: Option<Bounds>) {
-    enabled_row(
-        ui,
-        "Transform",
-        enabled,
-        "Translates, rotates and scales the data (also differently along x, y and z), which itself is unchanged. In the viewport: drag an arrow to translate along its axis, a colored ring to rotate around that axis, the white circle to scale. Clip planes and slices work in the world, after the transform.",
-    );
+/// The numbers of a transform: translate, rotate and scale.
+pub(crate) fn transform_fields(ui: &mut egui::Ui, t: &mut Transform) {
     ui.label("Translate");
     ui.horizontal(|ui| {
         ui.add(egui::DragValue::new(&mut t.translate.x).speed(0.01).prefix("x "));
@@ -1172,6 +1167,16 @@ pub(crate) fn transform_panel(ui: &mut egui::Ui, enabled: &mut bool, t: &mut Tra
     {
         t.scale = Vec3::splat(t.scale.x);
     }
+}
+
+pub(crate) fn transform_panel(ui: &mut egui::Ui, enabled: &mut bool, t: &mut Transform, bounds: Option<Bounds>) {
+    enabled_row(
+        ui,
+        "Transform",
+        enabled,
+        "Translates, rotates and scales the data (also differently along x, y and z), which itself is unchanged. In the viewport: drag an arrow to translate along its axis, a colored ring to rotate around that axis, the white circle to scale. Clip planes and slices work in the world, after the transform.",
+    );
+    transform_fields(ui, t);
     ui.horizontal(|ui| {
         if ui.button("Reset").on_hover_text("No translation, no rotation, scale 1").clicked() {
             (t.translate, t.rotation, t.scale) = (Vec3::ZERO, glam::Quat::IDENTITY, Vec3::ONE);

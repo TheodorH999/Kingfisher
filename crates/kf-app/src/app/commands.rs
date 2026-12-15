@@ -148,6 +148,26 @@ pub(crate) enum Command {
     OutlierShowBox,
     OutlierBoxFit,
     OutlierFindFirst,
+    AxesBox,
+    AxesTicks,
+    /// The window for the unit, size and color of the axes.
+    AxesSettings,
+    TransformHandles,
+    TransformUniform,
+    TransformReset,
+    TransformPivot,
+    /// The window for the move, turn and scale.
+    TransformSettings,
+    /// The window for the name and expression of a calculator.
+    CalcEdit,
+    CompareWith(u16),
+    CompareAttribute(u16),
+    CompareValuesFrom,
+    CompareKeepOther,
+    /// What is done with the places that have no match: 0 hide, 1 color, 2 zero.
+    CompareUncovered(u8),
+    /// The window for the reach and the name of a comparison.
+    CompareSettings,
 }
 
 /// What the small window of a modifier's number is about.
@@ -163,6 +183,10 @@ pub(crate) enum ModEdit {
     PathSettings,
     StreakSettings,
     OutlierLimits,
+    AxesSettings,
+    TransformSettings,
+    CalcEdit,
+    CompareSettings,
 }
 
 fn representation_name(r: Representation) -> &'static str {
@@ -434,6 +458,21 @@ impl Command {
                 | Command::OutlierShowBox
                 | Command::OutlierBoxFit
                 | Command::OutlierFindFirst
+                | Command::AxesBox
+                | Command::AxesTicks
+                | Command::AxesSettings
+                | Command::TransformHandles
+                | Command::TransformUniform
+                | Command::TransformReset
+                | Command::TransformPivot
+                | Command::TransformSettings
+                | Command::CalcEdit
+                | Command::CompareWith(_)
+                | Command::CompareAttribute(_)
+                | Command::CompareValuesFrom
+                | Command::CompareKeepOther
+                | Command::CompareUncovered(_)
+                | Command::CompareSettings
         )
     }
 
@@ -1001,6 +1040,10 @@ impl App {
             ModEdit::PathSettings => "Pathlines",
             ModEdit::StreakSettings => "Streaklines",
             ModEdit::OutlierLimits => "Outlier limits",
+            ModEdit::AxesSettings => "Axes",
+            ModEdit::TransformSettings => "Transform",
+            ModEdit::CalcEdit => "Calculator",
+            ModEdit::CompareSettings => "Compare",
         };
         let shown = egui::Window::new(title).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| match &mut m.kind {
             ModifierKind::ClipPlane(c) | ModifierKind::Slice(c) | ModifierKind::Mirror(c) => {
@@ -1100,6 +1143,26 @@ impl App {
                 let speed = (x.factor.abs() * 0.01).max(0.01);
                 ui.add(egui::DragValue::new(&mut x.factor).speed(speed).prefix("factor ").max_decimals(4));
             }
+            ModifierKind::Axes(a) => {
+                ui.horizontal(|ui| {
+                    ui.label("Unit");
+                    ui.add(egui::TextEdit::singleline(&mut a.unit).desired_width(60.0).hint_text("none"));
+                });
+                ui.horizontal(|ui| {
+                    ui.add(egui::Slider::new(&mut a.size, 0.5..=4.0).text("size"));
+                    ui.color_edit_button_srgb(&mut a.color);
+                });
+            }
+            ModifierKind::Transform(t) => crate::ui::transform_fields(ui, t),
+            ModifierKind::Calculator(c) => calculator_edit(ui, id, c),
+            ModifierKind::Compare(c) => {
+                ui.add(egui::DragValue::new(&mut c.reach).range(0.5..=20.0).speed(0.05).prefix("reach ").suffix(" x spacing").max_decimals(2));
+                ui.horizontal(|ui| {
+                    ui.label("Name");
+                    let auto = c.difference_name();
+                    ui.add(egui::TextEdit::singleline(&mut c.name).hint_text(auto).desired_width(140.0));
+                });
+            }
             _ => {}
         });
         if let Some(w) = shown {
@@ -1187,6 +1250,35 @@ impl App {
             commands[i].run(self, ctx, rs);
         }
     }
+}
+
+/// The name and the expression of a calculator, typed and applied together (a half-written expression computes nothing).
+fn calculator_edit(ui: &mut egui::Ui, modifier: u64, c: &mut Calculator) {
+    // The draft remembers what it was started from, so a change made elsewhere (undo) replaces it.
+    let key = ui.make_persistent_id(("calculator-edit-draft", modifier));
+    let mut draft: (String, String, String, String) = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+    if (draft.0.as_str(), draft.1.as_str()) != (c.name.as_str(), c.expr.as_str()) {
+        draft = (c.name.clone(), c.expr.clone(), c.name.clone(), c.expr.clone());
+    }
+    ui.label("Name of the new attribute");
+    let name = ui.add(egui::TextEdit::singleline(&mut draft.2).desired_width(260.0));
+    ui.label("Expression");
+    let expr = ui.add(egui::TextEdit::singleline(&mut draft.3).hint_text("e.g. sqrt(vx^2 + vy^2)").desired_width(260.0));
+    let enter = (name.lost_focus() || expr.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    let parsed = kf_core::Expr::parse(&draft.3);
+    if let Err(e) = &parsed
+        && !draft.3.trim().is_empty()
+    {
+        ui.colored_label(egui::Color32::LIGHT_RED, e);
+    }
+    let changed = (draft.2.trim(), draft.3.trim()) != (c.name.as_str(), c.expr.as_str());
+    let ready = changed && parsed.is_ok() && !draft.2.trim().is_empty();
+    if ui.add_enabled(ready, egui::Button::new("Apply")).clicked() || (enter && ready) {
+        c.name = draft.2.trim().to_string();
+        c.expr = draft.3.trim().to_string();
+        draft = (c.name.clone(), c.expr.clone(), c.name.clone(), c.expr.clone());
+    }
+    ui.data_mut(|d| d.insert_temp(key, draft));
 }
 
 #[cfg(test)]
@@ -1308,6 +1400,21 @@ mod tests {
             Command::OutlierShowBox,
             Command::OutlierBoxFit,
             Command::OutlierFindFirst,
+            Command::AxesBox,
+            Command::AxesTicks,
+            Command::AxesSettings,
+            Command::TransformHandles,
+            Command::TransformUniform,
+            Command::TransformReset,
+            Command::TransformPivot,
+            Command::TransformSettings,
+            Command::CalcEdit,
+            Command::CompareWith(0),
+            Command::CompareAttribute(0),
+            Command::CompareValuesFrom,
+            Command::CompareKeepOther,
+            Command::CompareUncovered(0),
+            Command::CompareSettings,
         ];
         all.extend((0..3).map(Command::LookAlong));
         all.extend((0..3).map(Command::ClipNormal));

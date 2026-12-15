@@ -72,6 +72,50 @@ impl App {
         }
     }
 
+    fn selected_axes(&self) -> Option<&session::Axes> {
+        match &self.selected_modifier()?.kind {
+            ModifierKind::Axes(x) => Some(x),
+            _ => None,
+        }
+    }
+
+    fn selected_transform(&self) -> Option<&Transform> {
+        match &self.selected_modifier()?.kind {
+            ModifierKind::Transform(x) => Some(x),
+            _ => None,
+        }
+    }
+
+    fn selected_compare(&self) -> Option<&Compare> {
+        match &self.selected_modifier()?.kind {
+            ModifierKind::Compare(x) => Some(x),
+            _ => None,
+        }
+    }
+
+    /// The other data a comparison could be made with: sequences for a sequence, any other data for a single file.
+    fn compare_others(&self) -> Vec<(u64, String, Option<std::path::PathBuf>)> {
+        let Some((owner, _)) = self.selected_mod else { return vec![] };
+        let (own, animated) = match owner {
+            ModOwner::Dataset(ds) => (Some(ds), self.session.datasets.iter().any(|d| d.id == ds && d.is_animated())),
+            ModOwner::Group(_) => (None, true),
+        };
+        let chosen = self.selected_compare().and_then(|c| c.other);
+        self.session
+            .datasets
+            .iter()
+            .filter(|d| Some(d.id) != own && Some(d.id) != chosen && d.object.is_some() && (d.is_animated() || !animated))
+            .map(|d| (d.id, crate::ui::shown_name(d).to_string(), d.frames.first().map(|f| f.path.clone())))
+            .collect()
+    }
+
+    /// The attributes this data and the one it is compared with both have, other than the one compared now.
+    pub(crate) fn compare_attribute_choices(&self) -> Vec<String> {
+        let (Some((owner, _)), Some(c)) = (self.selected_mod, self.selected_compare()) else { return vec![] };
+        let Some(other) = c.other.and_then(|id| self.session.datasets.iter().find(|d| d.id == id)) else { return vec![] };
+        self.session.owner_attributes(owner).into_iter().map(|a| a.0).filter(|n| other.attr_names.contains(n) && Some(n) != c.attribute.as_ref()).collect()
+    }
+
     fn selected_modifier_kind_mut(&mut self) -> Option<&mut ModifierKind> {
         let (owner, id) = self.selected_mod?;
         self.session.modifiers_of_mut(owner)?.iter_mut().find(|m| m.id == id).map(|m| &mut m.kind)
@@ -93,7 +137,16 @@ impl App {
             .or_else(|| self.selected_displace().and_then(|x| x.vector.clone()))
             .or_else(|| self.selected_glyphs().and_then(|x| x.vector.clone()));
         let names: Vec<String> = self.session.owner_attributes(owner).into_iter().map(|a| a.0).collect();
-        kf_core::vector_groups(&names).into_iter().map(|g| g.0).filter(|g| Some(g) != current.as_ref()).collect()
+        let mut choices: Vec<String> = kf_core::vector_groups(&names).into_iter().map(|g| g.0).filter(|g| Some(g) != current.as_ref()).collect();
+        // (Glyphs can also stand on the surface normals of a mesh.)
+        if self.selected_glyphs().is_some() && self.session.owner_has_mesh(owner) && current.as_deref() != Some(session::SURFACE_NORMAL) {
+            choices.push(session::SURFACE_NORMAL.to_string());
+        }
+        choices
+    }
+
+    fn vector_label(name: &str) -> &str {
+        if name == session::SURFACE_NORMAL { "Surface normal" } else { name }
     }
 
     /// The factor that makes the largest movement a tenth of the size of the data.
@@ -152,7 +205,7 @@ impl Command {
             Command::DisplaceExaggerate => "Displace: exaggerate".into(),
             Command::DisplaceReverse => "Displace: reverse the direction".into(),
             Command::DisplaceFactor => "Displace: set the factor".into(),
-            Command::GlyphVector(i) => format!("Arrows show: {}", app.vector_choices().get(i as usize).map_or("", |c| c.as_str())),
+            Command::GlyphVector(i) => format!("Arrows show: {}", app.vector_choices().get(i as usize).map_or("", |c| App::vector_label(c))),
             Command::GlyphNormalize => {
                 if app.selected_glyphs().is_some_and(|g| g.normalize) { "Arrows: length by the vector" } else { "Arrows: all the same length" }.into()
             }
@@ -184,6 +237,39 @@ impl Command {
             Command::OutlierShowBox => on(app.selected_outliers().is_some_and(|o| o.region.show_widget), "the outlier box in the viewport"),
             Command::OutlierBoxFit => "Outliers: box around the data".into(),
             Command::OutlierFindFirst => "Outliers: go to the first frame with some".into(),
+            Command::AxesBox => on(app.selected_axes().is_some_and(|a| a.box_lines), "the axes box"),
+            Command::AxesTicks => on(app.selected_axes().is_some_and(|a| a.ticks), "the axes ticks and numbers"),
+            Command::AxesSettings => "Axes: unit, size and color".into(),
+            Command::TransformHandles => on(app.selected_transform().is_some_and(|t| t.show_widget), "the transform handles in the viewport"),
+            Command::TransformUniform => {
+                if app.selected_transform().is_some_and(|t| t.uniform) { "Transform: scale each axis apart" } else { "Transform: same scale on all axes" }
+                    .into()
+            }
+            Command::TransformReset => "Transform: reset (no move, turn or scale)".into(),
+            Command::TransformPivot => "Transform: pivot at the middle of the data".into(),
+            Command::TransformSettings => "Transform: move, turn and scale".into(),
+            Command::CalcEdit => "Calculator: name and expression".into(),
+            Command::CompareWith(i) => format!("Compare with: {}", app.compare_others().get(i as usize).map_or("", |o| o.1.as_str())),
+            Command::CompareAttribute(i) => format!("Compare: attribute {}", app.compare_attribute_choices().get(i as usize).map_or("", |c| c.as_str())),
+            Command::CompareValuesFrom => if app.selected_compare().is_some_and(|c| c.method == CompareMethod::Nearest) {
+                "Compare: values from an average of the points around"
+            } else {
+                "Compare: values from the nearest point"
+            }
+            .into(),
+            Command::CompareKeepOther => if app.selected_compare().is_some_and(|c| c.keep_other) {
+                "Compare: do not keep the other's values"
+            } else {
+                "Compare: keep the other's values"
+            }
+            .into(),
+            Command::CompareUncovered(k) => match k {
+                0 => "Compare: hide the places with no match",
+                1 => "Compare: color the places with no match",
+                _ => "Compare: difference 0 where there is no match",
+            }
+            .into(),
+            Command::CompareSettings => "Compare: reach and name".into(),
             _ => return None,
         })
     }
@@ -230,6 +316,23 @@ impl Command {
             Command::OutlierBoxFit => "Make the outlier box a good deal larger than the data",
             Command::OutlierFindFirst => "Search the frames for the first one that has outliers, and go there",
             Command::GlyphSize => "Type the arrow length (a fraction of the size of the data) and the most arrows drawn",
+            Command::AxesBox => "The edges of the box around the data, those behind it left out",
+            Command::AxesTicks => "The numbers along the edges and the names of the axes",
+            Command::AxesSettings => "Type the unit written after the numbers, how large the lines and numbers are, and pick their color",
+            Command::TransformHandles => "Draw the arrows, rings and circle that move, turn and scale the data in the viewport",
+            Command::TransformUniform => "Scale all three axes the same, or each axis of the data on its own",
+            Command::TransformReset => "No translation, no rotation, scale 1",
+            Command::TransformPivot => "Turn and scale around the middle of the data, and keep it where it is on screen",
+            Command::TransformSettings => "Type the translation, the rotation in degrees and the scale",
+            Command::CalcEdit => "Type the name of the new attribute and the expression it is computed by",
+            Command::CompareWith(_) => "The sequence or file the selected comparison sets this data against",
+            Command::CompareAttribute(_) => "The attribute both have that is compared",
+            Command::CompareValuesFrom => {
+                "How the values of the other are brought to the places of this: an average of the points around, or the nearest point"
+            }
+            Command::CompareKeepOther => "Also make an attribute with the values of the other at these places",
+            Command::CompareUncovered(_) => "What is done with the places that have none of the other within reach",
+            Command::CompareSettings => "Type how far the other's points reach, in times their spacing, and what the difference is called",
             _ => return None,
         })
     }
@@ -290,6 +393,34 @@ impl Command {
                 list.push(Command::DisplaceExaggerate);
             }
             list.extend([Command::DisplaceReverse, Command::DisplaceFactor]);
+        }
+        if app.selected_axes().is_some() {
+            list.extend([Command::AxesBox, Command::AxesTicks, Command::AxesSettings]);
+        }
+        if let Some(t) = app.selected_transform() {
+            list.extend([Command::TransformHandles, Command::TransformUniform]);
+            if t.translate != Vec3::ZERO || t.rotation != glam::Quat::IDENTITY || t.scale != Vec3::ONE {
+                list.push(Command::TransformReset);
+            }
+            if app.selected_mod.and_then(|(owner, _)| app.session.owner_bounds(owner)).is_some_and(|b| !b.is_empty()) {
+                list.push(Command::TransformPivot);
+            }
+            list.push(Command::TransformSettings);
+        }
+        if matches!(app.selected_modifier().map(|m| &m.kind), Some(ModifierKind::Calculator(_))) {
+            list.push(Command::CalcEdit);
+        }
+        if let Some(c) = app.selected_compare() {
+            list.extend((0..app.compare_others().len() as u16).map(Command::CompareWith));
+            list.extend((0..app.compare_attribute_choices().len() as u16).map(Command::CompareAttribute));
+            list.extend([Command::CompareValuesFrom, Command::CompareKeepOther]);
+            let now = match c.uncovered {
+                Uncovered::Hide => 0,
+                Uncovered::Color(_) => 1,
+                Uncovered::Zero => 2,
+            };
+            list.extend((0..3).filter(|k| *k != now).map(Command::CompareUncovered));
+            list.push(Command::CompareSettings);
         }
         list
     }
@@ -467,6 +598,86 @@ impl Command {
                                 x.factor = f;
                             }
                         }
+                    }
+                }
+            }
+            Command::AxesBox
+            | Command::AxesTicks
+            | Command::TransformHandles
+            | Command::TransformUniform
+            | Command::TransformReset
+            | Command::TransformPivot => {
+                let bounds = app.selected_mod.and_then(|(owner, _)| app.session.owner_bounds(owner));
+                match app.selected_modifier_kind_mut() {
+                    Some(ModifierKind::Axes(a)) => {
+                        if self == Command::AxesBox {
+                            a.box_lines = !a.box_lines;
+                        } else {
+                            a.ticks = !a.ticks;
+                        }
+                    }
+                    Some(ModifierKind::Transform(t)) => match self {
+                        Command::TransformHandles => t.show_widget = !t.show_widget,
+                        Command::TransformUniform => {
+                            t.uniform = !t.uniform;
+                            if t.uniform {
+                                t.scale = Vec3::splat(t.scale.x);
+                            }
+                        }
+                        Command::TransformReset => (t.translate, t.rotation, t.scale) = (Vec3::ZERO, glam::Quat::IDENTITY, Vec3::ONE),
+                        _ => {
+                            if let Some(b) = bounds {
+                                // Everything stays where it is on screen: the point that was at the pivot stays at the handles.
+                                let (c, m) = (b.center(), t.matrix());
+                                t.pivot = c;
+                                t.translate = m.transform_point3(c) - c;
+                            }
+                        }
+                    },
+                    _ => {}
+                }
+            }
+            Command::AxesSettings | Command::TransformSettings | Command::CalcEdit | Command::CompareSettings => {
+                app.mod_edit = match self {
+                    Command::AxesSettings => ModEdit::AxesSettings,
+                    Command::TransformSettings => ModEdit::TransformSettings,
+                    Command::CalcEdit => ModEdit::CalcEdit,
+                    _ => ModEdit::CompareSettings,
+                };
+                app.mod_edit_open = true;
+            }
+            Command::CompareWith(i) => {
+                if let Some((id, _, file)) = app.compare_others().into_iter().nth(i as usize) {
+                    let other: Vec<String> = app.session.datasets.iter().find(|d| d.id == id).map(|d| d.attr_names.clone()).unwrap_or_default();
+                    let ours: Vec<String> =
+                        app.selected_mod.map(|(o, _)| app.session.owner_attributes(o).into_iter().map(|a| a.0).collect()).unwrap_or_default();
+                    // (The attribute compared has to be one both have.)
+                    let common: Vec<&String> = ours.iter().filter(|n| other.contains(n)).collect();
+                    if let Some(ModifierKind::Compare(c)) = app.selected_modifier_kind_mut() {
+                        (c.other, c.file) = (Some(id), file);
+                        if c.attribute.as_ref().is_none_or(|a| !common.contains(&a)) {
+                            c.attribute = common.iter().find(|n| n.as_str() != "id").or(common.first()).map(|n| (*n).clone());
+                        }
+                    }
+                }
+            }
+            Command::CompareAttribute(i) => {
+                if let Some(a) = app.compare_attribute_choices().into_iter().nth(i as usize)
+                    && let Some(ModifierKind::Compare(c)) = app.selected_modifier_kind_mut()
+                {
+                    c.attribute = Some(a);
+                }
+            }
+            Command::CompareValuesFrom | Command::CompareKeepOther | Command::CompareUncovered(_) => {
+                if let Some(ModifierKind::Compare(c)) = app.selected_modifier_kind_mut() {
+                    match self {
+                        Command::CompareValuesFrom => {
+                            c.method = if c.method == CompareMethod::Nearest { CompareMethod::Average } else { CompareMethod::Nearest }
+                        }
+                        Command::CompareKeepOther => c.keep_other = !c.keep_other,
+                        Command::CompareUncovered(0) => c.uncovered = Uncovered::Hide,
+                        Command::CompareUncovered(1) => c.uncovered = Uncovered::Color(Uncovered::GREY),
+                        _ => c.uncovered = Uncovered::Zero,
                     }
                 }
             }
