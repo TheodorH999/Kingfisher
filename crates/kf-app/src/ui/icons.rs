@@ -550,8 +550,9 @@ pub(crate) fn paint_icon(ui: &egui::Ui, rect: egui::Rect, kind: Icon) {
             painter.line_segment([at(8.0, 8.5), at(8.0, 0.8)], Stroke::new(1.2, gold));
         }
         Icon::Quality => {
-            // A good triangle with three equal edges, in green, and a worse one, tall and thin, in red.
-            let (green, red) = (Color32::from_rgb(110, 210, 120), Color32::from_rgb(240, 100, 90));
+            // A good triangle with three equal edges, in green, and a worse one, tall and thin, in orange (the face
+            // orientation icon has green and red).
+            let (green, red) = (Color32::from_rgb(110, 210, 120), Color32::from_rgb(255, 160, 50));
             painter.add(Shape::convex_polygon(vec![at(1.0, 13.5), at(8.5, 13.5), at(4.75, 7.0)], green.gamma_multiply(0.4), Stroke::new(1.3, green)));
             painter.add(Shape::convex_polygon(vec![at(10.0, 13.5), at(14.5, 13.5), at(11.5, 2.5)], red.gamma_multiply(0.4), Stroke::new(1.3, red)));
         }

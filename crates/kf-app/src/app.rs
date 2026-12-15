@@ -6,6 +6,7 @@ mod extra_views;
 mod files;
 mod input;
 mod layout;
+mod modifier_commands;
 mod view;
 #[cfg(test)]
 pub(crate) use view::picks_inside;

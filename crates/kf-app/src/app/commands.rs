@@ -105,6 +105,26 @@ pub(crate) enum Command {
     ThresholdWhole,
     /// The window to type the range that passes into.
     ThresholdRange,
+    IsoAttribute(u16),
+    IsoAddLevel,
+    IsoRemoveLevel,
+    IsoLevels,
+    IsoSmooth,
+    IsoHideData,
+    StreamVector(u16),
+    StreamJittered,
+    StreamReshuffle,
+    StreamBoth,
+    StreamShowSeeds,
+    StreamShowData,
+    StreamCutoff,
+    StreamShowBox,
+    StreamSeeds,
+    DisplaceVector(u16),
+    DisplaceTrueSize,
+    DisplaceExaggerate,
+    DisplaceReverse,
+    DisplaceFactor,
 }
 
 /// What the small window of a modifier's number is about.
@@ -113,6 +133,9 @@ pub(crate) enum ModEdit {
     #[default]
     ClipOffset,
     ThresholdRange,
+    IsoLevels,
+    StreamSeeds,
+    DisplaceFactor,
 }
 
 fn representation_name(r: Representation) -> &'static str {
@@ -214,21 +237,23 @@ impl Command {
                 format!("{} the selected modifier", if enabled { "Hide" } else { "Show" })
             }
             Command::ClipShape(s) => format!("Clip shape: {}", ["Plane", "Box"][s.min(1) as usize]),
-            Command::ClipNormal(a) => format!("Clip normal: {}", AXES[a as usize]),
-            Command::ClipNormalView => "Clip normal: along the view".into(),
+            Command::ClipNormal(a) => format!("{} normal: {}", app.clip_label(), AXES[a as usize]),
+            Command::ClipNormalView => format!("{} normal: along the view", app.clip_label()),
             Command::ClipFlip => "Clip: flip (keep the other side)".into(),
-            Command::ClipOffset => "Clip: offset of the plane".into(),
-            Command::ClipCenter => "Clip: center on the dataset".into(),
+            Command::ClipOffset => format!("{}: offset of the plane", app.clip_label()),
+            Command::ClipCenter => format!("{}: center on the dataset", app.clip_label()),
             Command::ClipCrinkle => on(app.selected_clip().is_some_and(|c| c.crinkle), "crinkle clip").replace("Hide", "Stop").replace("Show", "Use"),
             Command::ClipShowWidget => {
                 let boxed = app.selected_clip().is_some_and(|c| matches!(c.shape, session::ClipShape::Box { .. }));
-                on(app.selected_clip().is_some_and(|c| c.show_widget), if boxed { "clip box in the viewport" } else { "clip plane in the viewport" })
+                let what = if boxed { "box" } else { "plane" };
+                on(app.selected_clip().is_some_and(|c| c.show_widget), &format!("{} {what} in the viewport", app.clip_label().to_lowercase()))
             }
             Command::ThresholdAttribute(i) => format!("Threshold by: {}", app.threshold_choices().get(i as usize).map_or("", |c| c.0.as_str())),
             Command::ThresholdInvert => "Threshold: keep what is outside the range".into(),
             Command::ThresholdLog => "Threshold: logarithmic histogram".into(),
             Command::ThresholdWhole => "Threshold: the whole range".into(),
             Command::ThresholdRange => "Threshold: set from and to".into(),
+            other => other.modifier_title(app).unwrap_or_default(),
         }
     }
 
@@ -311,6 +336,7 @@ impl Command {
             Command::ThresholdLog => ("Spread the histogram and its handles over the orders of magnitude", ""),
             Command::ThresholdWhole => ("Let everything pass: from the lowest to the highest value", ""),
             Command::ThresholdRange => ("Type the lowest and highest value that passes", ""),
+            other => (other.modifier_hint().unwrap_or(""), ""),
         };
         let key = match self {
             Command::LookAlong(0) => "3",
@@ -448,6 +474,7 @@ impl Command {
             list.extend((0..app.threshold_choices().len() as u16).map(Command::ThresholdAttribute));
             list.extend([Command::ThresholdInvert, Command::ThresholdLog, Command::ThresholdWhole, Command::ThresholdRange]);
         }
+        list.extend(Command::modifier_all(app));
         if session.copied_modifier.is_some() && app.modifier_target().0.is_some() {
             list.push(Command::PasteModifier);
         }
@@ -723,12 +750,15 @@ impl Command {
                     t.log = !t.log;
                 }
             }
+            other if other.modifier_run(app) => {}
             Command::ThresholdWhole => {
                 let range = app.selected_threshold().and_then(|t| t.attribute.clone()).and_then(|a| app.threshold_range_of(&a));
                 if let (Some(r), Some(t)) = (range, app.selected_threshold_mut()) {
                     (t.lo, t.hi) = r;
                 }
             }
+            // (The iso-surface, streamlines and displace commands were done by the arm above.)
+            _ => {}
         }
     }
 }
@@ -785,6 +815,15 @@ impl App {
     fn selected_object_mut(&mut self) -> Option<&mut kf_render::SceneObject> {
         let o = self.selected.and_then(|id| self.session.datasets.iter().find(|d| d.id == id))?.object?;
         self.session.renderer.object_mut(o)
+    }
+
+    /// What a plane of the selected modifier is called: Clip, Slice or Mirror.
+    pub(crate) fn clip_label(&self) -> &'static str {
+        match self.selected_modifier().map(|m| &m.kind) {
+            Some(ModifierKind::Slice(_)) => "Slice",
+            Some(ModifierKind::Mirror(_)) => "Mirror",
+            _ => "Clip",
+        }
     }
 
     /// The selected modifier, if it still exists.
@@ -850,17 +889,20 @@ impl App {
             return;
         };
         let bounds = self.session.owner_bounds(owner);
-        let limits = match self.mod_edit {
-            ModEdit::ThresholdRange => self.selected_threshold().and_then(|t| t.attribute.clone()).and_then(|a| self.threshold_range_of(&a)),
-            ModEdit::ClipOffset => None,
-        };
+        let limits = self.selected_attribute_range();
         let edit = self.mod_edit;
         let Some(m) = self.session.modifiers_of_mut(owner).and_then(|ms| ms.iter_mut().find(|m| m.id == id)) else {
             self.mod_edit_open = false;
             return;
         };
         let mut open = true;
-        let title = if edit == ModEdit::ClipOffset { "Clip offset" } else { "Threshold range" };
+        let title = match edit {
+            ModEdit::ClipOffset => "Clip offset",
+            ModEdit::ThresholdRange => "Threshold range",
+            ModEdit::IsoLevels => "Iso-surface levels",
+            ModEdit::StreamSeeds => "Streamline seeds",
+            ModEdit::DisplaceFactor => "Displace factor",
+        };
         let shown = egui::Window::new(title).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| match &mut m.kind {
             ModifierKind::ClipPlane(c) | ModifierKind::Slice(c) | ModifierKind::Mirror(c) => {
                 let n = c.normal.try_normalize().unwrap_or(Vec3::X);
@@ -897,6 +939,40 @@ impl App {
                         (t.lo, t.hi) = r;
                     }
                 });
+            }
+            ModifierKind::Isosurface(x) => {
+                let ranged = limits.filter(|(lo, hi)| lo.is_finite() && hi.is_finite() && hi > lo);
+                for l in &mut x.levels {
+                    ui.horizontal(|ui| {
+                        match ranged {
+                            Some((lo, hi)) => ui.add(egui::Slider::new(&mut l.value, lo..=hi).clamping(egui::SliderClamping::Never).max_decimals(6)),
+                            None => ui.add(egui::DragValue::new(&mut l.value).speed(0.01)),
+                        };
+                        ui.add(egui::DragValue::new(&mut l.opacity).range(0.0..=1.0).speed(0.01).fixed_decimals(2).prefix("opacity "));
+                    });
+                }
+            }
+            ModifierKind::Streamlines(s) => {
+                if s.jittered {
+                    ui.add(egui::DragValue::new(&mut s.seeds).range(1..=MAX_STREAM_SEEDS).speed(1.0).prefix("seeds "));
+                } else {
+                    ui.horizontal(|ui| {
+                        for (n, axis) in s.grid.iter_mut().zip(["x", "y", "z"]) {
+                            ui.add(egui::DragValue::new(n).range(1..=MAX_STREAM_GRID).speed(0.1).prefix(format!("{axis} ")))
+                                .on_hover_text(format!("Cells along {axis}, with a seed in the middle of each"));
+                        }
+                    });
+                }
+                if let Some(cut) = &mut s.cutoff {
+                    let speed = bounds.map_or(0.01, |b| (b.max - b.min).max_element() * 0.005).max(1e-6);
+                    ui.add(egui::DragValue::new(cut).range(1e-9..=1e12).speed(speed).prefix("cutoff "));
+                } else {
+                    ui.weak("No cutoff length (set one with the palette)");
+                }
+            }
+            ModifierKind::Displace(x) => {
+                let speed = (x.factor.abs() * 0.01).max(0.01);
+                ui.add(egui::DragValue::new(&mut x.factor).speed(speed).prefix("factor ").max_decimals(4));
             }
             _ => {}
         });
@@ -1066,6 +1142,26 @@ mod tests {
             Command::ThresholdLog,
             Command::ThresholdWhole,
             Command::ThresholdRange,
+            Command::IsoAttribute(0),
+            Command::IsoAddLevel,
+            Command::IsoRemoveLevel,
+            Command::IsoLevels,
+            Command::IsoSmooth,
+            Command::IsoHideData,
+            Command::StreamVector(0),
+            Command::StreamJittered,
+            Command::StreamReshuffle,
+            Command::StreamBoth,
+            Command::StreamShowSeeds,
+            Command::StreamShowData,
+            Command::StreamCutoff,
+            Command::StreamShowBox,
+            Command::StreamSeeds,
+            Command::DisplaceVector(0),
+            Command::DisplaceTrueSize,
+            Command::DisplaceExaggerate,
+            Command::DisplaceReverse,
+            Command::DisplaceFactor,
         ];
         all.extend((0..3).map(Command::LookAlong));
         all.extend((0..3).map(Command::ClipNormal));
