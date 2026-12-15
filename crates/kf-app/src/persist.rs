@@ -785,6 +785,69 @@ pub struct Settings {
     /// Names of the built-in colormaps the user deleted from the menu.
     #[serde(default)]
     pub hidden_colormaps: Vec<String>,
+    /// Where the panels sit.
+    #[serde(default)]
+    pub layout: Layout,
+}
+
+/// Where a panel sits: against an edge of the window, or floating above the view.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PanelSide {
+    Left,
+    Right,
+    Bottom,
+    Floating,
+}
+
+/// The panels that can be moved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PanelId {
+    Datasets,
+    Plot,
+    Timeline,
+}
+
+impl PanelId {
+    pub fn title(self) -> &'static str {
+        match self {
+            PanelId::Datasets => "Datasets",
+            PanelId::Plot => "Over time",
+            PanelId::Timeline => "Timeline",
+        }
+    }
+}
+
+/// The side of each panel.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(default)]
+pub struct Layout {
+    pub datasets: PanelSide,
+    pub plot: PanelSide,
+    pub timeline: PanelSide,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Layout { datasets: PanelSide::Left, plot: PanelSide::Bottom, timeline: PanelSide::Bottom }
+    }
+}
+
+impl Layout {
+    pub fn side(&self, id: PanelId) -> PanelSide {
+        match id {
+            PanelId::Datasets => self.datasets,
+            PanelId::Plot => self.plot,
+            PanelId::Timeline => self.timeline,
+        }
+    }
+
+    pub fn set(&mut self, id: PanelId, side: PanelSide) {
+        match id {
+            PanelId::Datasets => self.datasets = side,
+            PanelId::Plot => self.plot = side,
+            PanelId::Timeline => self.timeline = side,
+        }
+    }
 }
 
 fn settings_path() -> Option<PathBuf> {

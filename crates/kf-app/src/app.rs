@@ -3,6 +3,8 @@ use super::*;
 
 mod files;
 mod input;
+mod layout;
+pub(crate) use layout::*;
 mod view;
 #[cfg(test)]
 pub(crate) use view::picks_inside;
@@ -10,6 +12,11 @@ mod windows;
 pub(crate) use windows::*;
 
 pub(crate) struct App {
+    /// Where the panels sit, and the one being dragged to another place.
+    pub(crate) layout: persist::Layout,
+    pub(crate) panel_drag: Option<persist::PanelId>,
+    /// A panel just dropped as a floating window, and where.
+    pub(crate) panel_drop: Option<(persist::PanelId, egui::Pos2)>,
     pub(crate) viewport: Viewport,
     pub(crate) texture_id: egui::TextureId,
     pub(crate) session: Session,
@@ -143,17 +150,18 @@ impl eframe::App for App {
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.label(&self.session.status);
         });
-        // The timeline only takes room when there is a sequence to play.
+        // The panels sit where the layout says (the timeline only when there is a sequence to play, the plot when there is one).
         if self.session.timeline.times.len() > 1 {
-            egui::Panel::bottom("timeline").show(ui, |ui| self.timeline_panel(ui));
+            self.panel(ui, PanelId::Timeline, &rs);
         }
-        egui::Panel::left("datasets").default_size(280.0).show(ui, |ui| self.side_panel(ui, &rs));
+        self.panel(ui, PanelId::Datasets, &rs);
         if self.session.plot.is_some() {
-            egui::Panel::bottom("plot").resizable(true).default_size(230.0).min_size(130.0).show(ui, |ui| plot_panel(ui, &mut self.session));
+            self.panel(ui, PanelId::Plot, &rs);
         }
 
         egui::CentralPanel::default().show(ui, |ui| self.view(ui, &rs));
         self.dismiss_windows(&ctx);
+        self.panel_drag_overlay(&ctx);
         let ms = frame_start.elapsed().as_secs_f32() * 1000.0;
         self.frame_ms = if self.frame_ms == 0.0 { ms } else { self.frame_ms * 0.9 + ms * 0.1 };
     }
@@ -164,8 +172,12 @@ impl App {
         let rs = cc.wgpu_render_state.as_ref()?;
         let viewport = Viewport::new(&rs.device, [800, 600]);
         let texture_id = rs.renderer.write().register_native_texture(&rs.device, viewport.color_view(), eframe::wgpu::FilterMode::Linear);
-        let hidden_colormaps = persist::load_settings().hidden_colormaps;
+        let saved = persist::load_settings();
+        let hidden_colormaps = saved.hidden_colormaps;
         let mut app = Self {
+            layout: saved.layout,
+            panel_drag: None,
+            panel_drop: None,
             viewport,
             texture_id,
             session: Session::new(&rs.device, &rs.queue),
@@ -270,7 +282,8 @@ impl App {
             return;
         }
         let n = tl.times.len();
-        ui.horizontal(|ui| {
+        let narrow = ui.available_width() < 560.0;
+        let mut transport = |ui: &mut egui::Ui| {
             if transport_button(ui, Transport::First).on_hover_text("First frame (Shift+Left)").clicked() {
                 tl.go_first();
             }
@@ -312,7 +325,12 @@ impl App {
             if end != tl.times[hi] {
                 tl.end = Some(end).filter(|e| *e != last);
             }
-        });
+        };
+        if narrow {
+            ui.horizontal_wrapped(&mut transport);
+        } else {
+            ui.horizontal(&mut transport);
+        }
         ui.horizontal(|ui| {
             ui.add(egui::Slider::new(&mut tl.fps, 1.0..=60.0).logarithmic(true).text("fps"));
             ui.checkbox(&mut tl.looping, "loop");
@@ -446,6 +464,14 @@ impl App {
                 if render_button(ui, self.shot_open).on_hover_text("Save pictures and videos, with text on them if you like").clicked() {
                     self.shot_open = !self.shot_open;
                 }
+                ui.menu_button("Layout", |ui| {
+                    ui.label("Drag a panel by its grip (::) to an edge of the window, or right-click the grip.");
+                    if ui.button("Reset the panels").clicked() {
+                        self.layout = Default::default();
+                        self.save_settings();
+                        ui.close();
+                    }
+                });
                 if ui.selectable_label(self.settings_open, "Settings").on_hover_text("Settings of Kingfisher itself").clicked() {
                     self.settings_open = !self.settings_open;
                 }
@@ -537,7 +563,7 @@ impl App {
     }
 
     fn save_settings(&self) {
-        persist::save_settings(&persist::Settings { hidden_colormaps: self.session.hidden_colormaps.clone() });
+        persist::save_settings(&persist::Settings { hidden_colormaps: self.session.hidden_colormaps.clone(), layout: self.layout });
     }
 
     /// Forget a made or loaded colormap, and remove its file when it is one the program keeps.
