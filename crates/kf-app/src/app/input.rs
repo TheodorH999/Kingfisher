@@ -55,6 +55,7 @@ impl App {
             self.settings_open,
             self.range_open,
             self.mod_edit_open,
+            self.line_open,
         ];
         close_last_window(&mut self.window_stack, &mut windows, popup, || {
             (!ctx.text_edit_focused() || searches.iter().any(|s| ctx.memory(|m| m.focused()) == Some(*s)))
@@ -72,7 +73,8 @@ impl App {
             self.settings_open,
             self.range_open,
             self.mod_edit_open,
-        ) = (windows[0], windows[1], windows[2], windows[3], windows[4], windows[5], windows[6], windows[7], windows[8], windows[9], windows[10]);
+            self.line_open,
+        ) = (windows[0], windows[1], windows[2], windows[3], windows[4], windows[5], windows[6], windows[7], windows[8], windows[9], windows[10], windows[11]);
         // With no window or menu left to close, Esc lets go of the probed particle.
         if self.session.probe.is_some() && !popup && !ctx.text_edit_focused() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             self.session.probe = None;

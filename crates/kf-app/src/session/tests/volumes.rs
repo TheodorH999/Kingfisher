@@ -747,3 +747,46 @@ fn a_gradient_modifier_gives_the_cells_the_vorticity_q_and_lambda2_of_a_velocity
     assert!(s.datasets[0].size_attr_names().is_empty() && s.datasets[0].made_by(m).is_empty());
     std::fs::remove_dir_all(path.parent().unwrap()).ok();
 }
+
+#[test]
+fn a_plot_over_a_line_reads_a_volume_where_the_line_runs_and_leaves_a_gap_outside_of_it() {
+    let Some((dev, q)) = gpu() else { return };
+    let path = swirl_file("line");
+    let ctx = egui::Context::default();
+    let mut s = Session::new(&dev, &q);
+    s.open(&ctx, vec![path]);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].object.is_some());
+    let ds = s.datasets[0].id;
+    // From inside the box, out of it at the far side: u_y = x there.
+    let ruler = s.add_ruler(glam::Vec3::new(0.1, 0.5, 0.5), glam::Vec3::new(1.5, 0.5, 0.5));
+    assert_eq!(s.line_of(ruler), Some((glam::Vec3::new(0.1, 0.5, 0.5), glam::Vec3::new(1.5, 0.5, 0.5))));
+    assert!(s.line_is_volume(ds));
+    assert!(s.line_attributes(ds).iter().any(|n| n == "u_y"));
+    let spec = crate::line_plot::Spec { count: 8, datasets: vec![ds], attributes: vec!["u_y".into(), "p".into(), "nothing".into()], ..Default::default() };
+    let mut plot = crate::line_plot::LinePlot::new(ruler, spec);
+    s.update_line_plot(&mut plot, &dev, &q);
+    let samples = &plot.samples;
+    assert_eq!(samples.distance.len(), 8);
+    assert!((samples.distance[7] - 1.4).abs() < 1e-5);
+    assert_eq!(samples.curves.len(), 2, "an attribute the data has not is left out");
+    let u = &samples.curves[0].values;
+    for (i, v) in u.iter().enumerate() {
+        let x = 0.1 + samples.distance[i];
+        if x <= 1.0 {
+            assert!((v - x).abs() < 1e-4, "u_y at x={x}: {v}");
+        } else {
+            assert!(v.is_nan(), "outside the box at x={x}: {v}");
+        }
+    }
+    // Unchanged settings read nothing again; a change does.
+    let key = plot.key;
+    s.update_line_plot(&mut plot, &dev, &q);
+    assert_eq!(plot.key, key);
+    plot.spec.count = 3;
+    s.update_line_plot(&mut plot, &dev, &q);
+    assert_eq!(plot.samples.distance.len(), 3);
+    // Moving the ruler samples along the new line.
+    s.rulers[0].b = glam::Vec3::new(0.6, 0.5, 0.5);
+    s.update_line_plot(&mut plot, &dev, &q);
+    assert!((plot.samples.curves[0].values[2] - 0.6).abs() < 1e-4);
+}

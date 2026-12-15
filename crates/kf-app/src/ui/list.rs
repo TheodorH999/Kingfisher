@@ -88,7 +88,7 @@ pub(crate) fn ruler_rows(
 }
 
 /// The properties of a ruler or protractor: its name, its points, and what it measures.
-pub(crate) fn ruler_panel(ui: &mut egui::Ui, r: &mut Ruler) {
+pub(crate) fn ruler_panel(ui: &mut egui::Ui, r: &mut Ruler) -> bool {
     let kind = r.kind();
     ui.heading(kind);
     ui.horizontal(|ui| {
@@ -100,6 +100,7 @@ pub(crate) fn ruler_panel(ui: &mut egui::Ui, r: &mut Ruler) {
         ui.label("Color");
         ui.color_edit_button_srgb(&mut r.color);
     });
+    let mut plot = false;
     let protractor = r.corner.is_some();
     let ends = if protractor { ["End of arm 1", "End of arm 2"] } else { ["Start", "End"] };
     for (label, p) in [("Corner", r.corner.as_mut()), (ends[0], Some(&mut r.a)), (ends[1], Some(&mut r.b))] {
@@ -118,6 +119,7 @@ pub(crate) fn ruler_panel(ui: &mut egui::Ui, r: &mut Ruler) {
         }
         None => {
             ui.label(format!("Length {}", reading(r)));
+            plot = ui.button("Plot over this line").on_hover_text("Values of the data along the line, to compare with a reference").clicked();
         }
     }
     ui.weak(format!(
@@ -125,6 +127,7 @@ pub(crate) fn ruler_panel(ui: &mut egui::Ui, r: &mut Ruler) {
         if protractor { "points" } else { "end points" },
         kind.to_lowercase()
     ));
+    plot
 }
 
 /// The icon a modifier has in the list.

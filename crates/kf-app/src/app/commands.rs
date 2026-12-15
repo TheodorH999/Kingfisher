@@ -83,6 +83,8 @@ pub(crate) enum Command {
     LockRange,
     /// The window to type the minimum and maximum of the color range into.
     ColorRange,
+    /// Plot values of the data along a ruler's line (making a ruler across the data if none is selected).
+    PlotOverLine,
     /// Back to the range of what is shown.
     AutoRange,
     /// Hide or show the selected modifier (switch it off or on).
@@ -290,6 +292,7 @@ impl Command {
             Command::SymmetricRange => "Color range symmetric about zero".into(),
             Command::LockRange => "Color range of the whole sequence".into(),
             Command::ColorRange => "Color range: set minimum and maximum".into(),
+            Command::PlotOverLine => "Plot over a line".into(),
             Command::AutoRange => "Color range: automatic".into(),
             Command::ToggleModifier => {
                 let enabled = app.selected_modifier().is_some_and(|m| m.enabled);
@@ -380,6 +383,9 @@ impl Command {
             Command::SymmetricRange => ("Automatic color range centred on zero, from minus the largest value to plus it", ""),
             Command::LockRange => ("Keep one color range and bounds for all frames of the sequence", ""),
             Command::ColorRange => ("Type the lowest and highest value of the colormap", ""),
+            Command::PlotOverLine => {
+                ("Plot values along a ruler's line, to compare with a reference table; makes a ruler across the data if none is selected", "")
+            }
             Command::AutoRange => ("Back to the color range of what is shown", ""),
             Command::ToggleModifier => ("Hide or show the selected modifier: its eye in the list, which switches it off or on without removing it", ""),
             Command::ClipShape(_) => ("What the selected clip cuts with: a plane or a box", ""),
@@ -570,6 +576,9 @@ impl Command {
         }
         if !session.datasets.is_empty() {
             list.extend([Command::ShowAll, Command::HideAll]);
+        }
+        if !app.session.datasets.is_empty() {
+            list.push(Command::PlotOverLine);
         }
         if !app.recent.is_empty() {
             list.push(Command::OpenRecent);
@@ -826,6 +835,7 @@ impl Command {
                 }
             }
             Command::ColorRange => app.range_open = true,
+            Command::PlotOverLine => app.open_line_plot(),
             Command::ToggleModifier => {
                 if let Some(m) = app.selected_modifier_mut() {
                     m.enabled = !m.enabled;
@@ -1361,6 +1371,7 @@ mod tests {
             Command::SymmetricRange,
             Command::LockRange,
             Command::ColorRange,
+            Command::PlotOverLine,
             Command::AutoRange,
             Command::ToggleModifier,
             Command::ClipShape(1),

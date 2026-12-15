@@ -24,6 +24,7 @@ mod editing;
 mod files;
 mod frames;
 mod groups;
+mod line;
 mod plotting;
 mod probing;
 mod saved;

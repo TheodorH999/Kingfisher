@@ -6,6 +6,7 @@ mod displace;
 mod gizmo;
 mod hist;
 mod history;
+mod line_plot;
 mod memory;
 mod outliers;
 mod overlay;

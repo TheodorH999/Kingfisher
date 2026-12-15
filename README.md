@@ -89,6 +89,7 @@ Use release builds: debug builds are much slower with large data.
 - Plot the minimum, mean, maximum, sum and quantiles of an attribute over a whole sequence, for several datasets and probed particles in one plot
 - Save the plotted curves as a CSV table
 - Rulers for measuring distances, and protractors for angles
+- Plot over line: sample attributes along a ruler (volume meshes where the line runs through them, particles and surfaces by nearest or averaged values), draw them over the distance, set them against a reference table (csv, txt or dat) with an optional shift and scale, and save them as CSV. Open it from the ruler or the palette; it is not saved with the session
 
 **Output and workflow**
 - PNG screenshots at any size, optionally with a transparent background

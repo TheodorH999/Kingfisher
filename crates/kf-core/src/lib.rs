@@ -4,6 +4,7 @@ pub mod expr;
 pub mod gradient;
 pub mod inside;
 mod iso;
+pub mod locate;
 pub mod quality;
 mod resample;
 pub mod size;

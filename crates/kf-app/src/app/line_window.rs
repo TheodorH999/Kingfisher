@@ -1,0 +1,185 @@
+//! The window of the plot over a line: what is sampled along a ruler, the reference to set it against, the curves.
+use super::*;
+use crate::line_plot::{self, LinePlot, Spec};
+
+impl App {
+    /// Open the plot over a line: along the selected ruler, else along a new one across the data.
+    pub(crate) fn open_line_plot(&mut self) {
+        let ruler = self.selected_ruler.filter(|id| self.session.line_of(*id).is_some());
+        let ruler = match ruler {
+            Some(id) => id,
+            None => {
+                let Some(b) = self
+                    .session
+                    .selection_bounds(self.selected, None, None)
+                    .or_else(|| self.session.datasets.first().and_then(|d| self.session.selection_bounds(Some(d.id), None, None)))
+                else {
+                    self.session.status = "Nothing to draw a line across yet".into();
+                    return;
+                };
+                // Along the longest side, through the middle.
+                let size = b.max - b.min;
+                let axis = (0..3).max_by(|&i, &j| size[i].total_cmp(&size[j])).unwrap_or(0);
+                let mut a = (b.min + b.max) * 0.5;
+                let mut e = a;
+                a[axis] = b.min[axis];
+                e[axis] = b.max[axis];
+                let id = self.session.add_ruler(a, e);
+                self.selected_ruler = Some(id);
+                id
+            }
+        };
+        let chosen: Vec<u64> = match self.selected {
+            Some(id) => vec![id],
+            None => self.session.datasets.iter().map(|d| d.id).collect(),
+        };
+        let keep = self.line_plot.take().filter(|p| p.ruler == ruler);
+        let mut plot = keep.unwrap_or_else(|| {
+            let mut spec = Spec { datasets: chosen.clone(), ..Spec::default() };
+            let shown = self.selected.and_then(|id| self.session.datasets.iter().find(|d| d.id == id)).and_then(|d| match &d.color_by {
+                ColorBy::Attribute(n) => Some(n.clone()),
+                _ => d.attr_names.iter().find(|n| *n != "id").cloned(),
+            });
+            spec.attributes = shown.into_iter().collect();
+            LinePlot::new(ruler, spec)
+        });
+        plot.key = None;
+        self.line_plot = Some(plot);
+        self.line_open = true;
+    }
+
+    pub(crate) fn line_window(&mut self, ctx: &egui::Context, rs: &eframe::egui_wgpu::RenderState) {
+        if !self.line_open {
+            self.line_plot = None;
+            return;
+        }
+        let Some(mut plot) = self.line_plot.take() else {
+            self.line_open = false;
+            return;
+        };
+        // The line went when its ruler was removed (or was made a different kind of measure).
+        let Some((a, b)) = self.session.line_of(plot.ruler) else {
+            self.line_open = false;
+            return;
+        };
+        plot.spec.datasets.retain(|id| self.session.datasets.iter().any(|d| d.id == *id));
+        self.session.update_line_plot(&mut plot, &rs.device, &rs.queue);
+        let ruler_name = self.session.rulers.iter().find(|r| r.id == plot.ruler).map(|r| r.name.clone()).unwrap_or_default();
+        let notation = plot.spec.datasets.first().and_then(|id| self.session.datasets.iter().find(|d| d.id == *id)).map_or(Notation::Auto, |d| d.notation);
+        let mut open = true;
+        let mut save = false;
+        let shown = egui::Window::new("Plot over line").open(&mut open).default_size([520.0, 420.0]).resizable(true).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(format!("{ruler_name}, length {}", notation.short((b - a).length())));
+                ui.add(egui::DragValue::new(&mut plot.spec.count).range(2..=20000).prefix("samples "));
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Data:");
+                for d in &self.session.datasets {
+                    let mut on = plot.spec.datasets.contains(&d.id);
+                    if ui.checkbox(&mut on, &d.name).changed() {
+                        if on {
+                            plot.spec.datasets.push(d.id);
+                        } else {
+                            plot.spec.datasets.retain(|x| *x != d.id);
+                        }
+                    }
+                }
+            });
+            let mut names: Vec<String> = vec![];
+            for id in &plot.spec.datasets {
+                for n in self.session.line_attributes(*id) {
+                    if !names.contains(&n) {
+                        names.push(n);
+                    }
+                }
+            }
+            egui::ScrollArea::vertical().id_salt("line attributes").max_height(70.0).show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for n in &names {
+                        let mut on = plot.spec.attributes.contains(n);
+                        if ui.checkbox(&mut on, n).changed() {
+                            if on {
+                                plot.spec.attributes.push(n.clone());
+                            } else {
+                                plot.spec.attributes.retain(|x| x != n);
+                            }
+                        }
+                    }
+                });
+            });
+            let loose = plot.spec.datasets.iter().any(|id| !self.session.line_is_volume(*id));
+            if loose {
+                ui.horizontal(|ui| {
+                    ui.label("Particles and surfaces:");
+                    egui::ComboBox::from_id_salt("line method")
+                        .selected_text(if plot.spec.method == kf_core::compare::Method::Nearest { "nearest" } else { "average" })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut plot.spec.method, kf_core::compare::Method::Nearest, "nearest");
+                            ui.selectable_value(&mut plot.spec.method, kf_core::compare::Method::Average, "average");
+                        });
+                    ui.add(egui::DragValue::new(&mut plot.spec.reach).range(0.1..=20.0).speed(0.05).prefix("reach "));
+                });
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Load reference…").on_hover_text("A table of numbers (csv, txt or dat) to draw dashed over the curves").clicked()
+                    && let Some(path) = rfd::FileDialog::new().add_filter("Table", &["csv", "txt", "dat"]).pick_file()
+                {
+                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| line_plot::parse_table(&name, &t)) {
+                        Ok(r) => {
+                            plot.reference = Some(r);
+                            plot.problem = None;
+                        }
+                        Err(e) => plot.problem = Some(e),
+                    }
+                }
+                if plot.reference.is_some() && ui.button("Remove reference").clicked() {
+                    plot.reference = None;
+                }
+                save = ui.add_enabled(!plot.samples.curves.is_empty(), egui::Button::new("Save CSV…")).clicked();
+            });
+            if let Some(p) = &plot.problem {
+                ui.colored_label(egui::Color32::LIGHT_RED, p);
+            }
+            if let Some(r) = &mut plot.reference {
+                ui.horizontal_wrapped(|ui| {
+                    ui.weak(&r.name);
+                    for (label, column) in [("x", &mut r.x_column), ("y", &mut r.y_column)] {
+                        egui::ComboBox::from_id_salt(("reference", label))
+                            .selected_text(format!("{label}: {}", r.columns.get(*column).map_or("-", |c| c.as_str())))
+                            .show_ui(ui, |ui| {
+                                for (i, c) in r.columns.iter().enumerate() {
+                                    ui.selectable_value(column, i, c);
+                                }
+                            });
+                    }
+                    ui.add(egui::DragValue::new(&mut r.x_shift).speed(0.01).prefix("x + "));
+                    ui.add(egui::DragValue::new(&mut r.x_scale).speed(0.01).prefix("x × "));
+                    ui.add(egui::DragValue::new(&mut r.y_scale).speed(0.01).prefix("y × "));
+                });
+            }
+            ui.separator();
+            line_plot::draw(ui, &plot.samples, plot.spec.datasets.len(), plot.reference.as_ref(), notation);
+            if plot.samples.curves.is_empty() {
+                ui.weak("Choose data and attributes to plot.");
+            }
+        });
+        if let Some(w) = shown {
+            note_window(ctx, "plot over line", w.response.rect);
+        }
+        if save {
+            let stem: String = ruler_name.chars().map(|c| if c.is_alphanumeric() || "-_".contains(c) { c } else { '_' }).collect();
+            if let Some(path) = rfd::FileDialog::new().add_filter("CSV table", &["csv"]).set_file_name(format!("{stem}.csv")).save_file() {
+                self.session.status = match std::fs::write(&path, line_plot::csv(&plot.samples, plot.spec.datasets.len())) {
+                    Ok(()) => format!("Saved the values along the line to {}", path.display()),
+                    Err(e) => format!("Could not save the values: {e}"),
+                };
+            }
+        }
+        self.line_open = open;
+        if open {
+            self.line_plot = Some(plot);
+        }
+    }
+}

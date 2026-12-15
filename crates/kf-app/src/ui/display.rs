@@ -149,8 +149,14 @@ impl App {
         let ctx = ui.ctx().clone();
         let view_dir = (self.camera.target - self.camera.eye()).normalize_or(Vec3::X);
         // The properties of a selected ruler.
-        if let Some(r) = self.selected_ruler.and_then(|id| self.session.rulers.iter_mut().find(|r| r.id == id)) {
-            ruler_panel(ui, r);
+        let mut plot_line = false;
+        if let Some(r) = self.selected_ruler.and_then(|id| self.session.rulers.iter_mut().find(|r| r.id == id))
+            && ruler_panel(ui, r)
+        {
+            plot_line = true;
+        }
+        if plot_line {
+            self.open_line_plot();
         }
         // While a modifier is selected its properties replace the dataset's.
         let mut modifier_shown = false;

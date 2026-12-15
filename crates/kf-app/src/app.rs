@@ -6,6 +6,7 @@ mod extra_views;
 mod files;
 mod input;
 mod layout;
+mod line_window;
 mod modifier_commands;
 mod view;
 #[cfg(test)]
@@ -123,6 +124,9 @@ pub(crate) struct App {
     pub(crate) settings_open: bool,
     /// The window for the minimum and maximum of the color range.
     pub(crate) range_open: bool,
+    /// The plot over a line: whether its window is open, and what it keeps.
+    pub(crate) line_open: bool,
+    pub(crate) line_plot: Option<crate::line_plot::LinePlot>,
     /// The window for a clip's offset or a threshold's range, and which of them.
     pub(crate) mod_edit_open: bool,
     pub(crate) mod_edit: commands::ModEdit,
@@ -182,6 +186,7 @@ impl eframe::App for App {
         self.add_window(&ctx);
         self.command_window(&ctx, &rs);
         self.range_window(&ctx);
+        self.line_window(&ctx, &rs);
         self.modifier_edit_window(&ctx);
         self.welcome_window(&ctx);
         self.colormap_maker_window(&ctx, &rs);
@@ -294,6 +299,8 @@ impl App {
             cmap_maker: Default::default(),
             settings_open: false,
             range_open: false,
+            line_open: false,
+            line_plot: None,
             mod_edit_open: false,
             mod_edit: commands::ModEdit::default(),
             settings_button: egui::Rect::NOTHING,
