@@ -1116,7 +1116,7 @@ pub(crate) fn transform_panel(ui: &mut egui::Ui, enabled: &mut bool, t: &mut Tra
         ui,
         "Transform",
         enabled,
-        "Translates, rotates and scales the data, which itself is unchanged. In the viewport: drag an arrow to translate along its axis, a colored ring to rotate around that axis, the white circle to scale. Clip planes and slices work in the world, after the transform.",
+        "Translates, rotates and scales the data (also differently along x, y and z), which itself is unchanged. In the viewport: drag an arrow to translate along its axis, a colored ring to rotate around that axis, the white circle to scale. Clip planes and slices work in the world, after the transform.",
     );
     ui.label("Translate");
     ui.horizontal(|ui| {
@@ -1135,13 +1135,32 @@ pub(crate) fn transform_panel(ui: &mut egui::Ui, enabled: &mut bool, t: &mut Tra
     if e != before {
         t.set_euler_degrees(e);
     }
+    ui.label("Scale");
+    let before = t.scale;
     ui.horizontal(|ui| {
-        ui.label("Scale");
-        ui.add(egui::DragValue::new(&mut t.scale).speed(0.005).range(1e-4..=1e4).max_decimals(4));
+        for (value, prefix) in [(&mut t.scale.x, "x "), (&mut t.scale.y, "y "), (&mut t.scale.z, "z ")] {
+            ui.add(egui::DragValue::new(value).speed(0.005).range(1e-4..=1e4).max_decimals(4).prefix(prefix));
+        }
     });
+    if t.uniform && t.scale != before {
+        // The axis that was changed sets all three.
+        let changed = if t.scale.x != before.x {
+            t.scale.x
+        } else if t.scale.y != before.y {
+            t.scale.y
+        } else {
+            t.scale.z
+        };
+        t.scale = Vec3::splat(changed);
+    }
+    if ui.checkbox(&mut t.uniform, "Same on all axes").on_hover_text("Scale all three the same; off, each axis of the data has a scale of its own").changed()
+        && t.uniform
+    {
+        t.scale = Vec3::splat(t.scale.x);
+    }
     ui.horizontal(|ui| {
         if ui.button("Reset").on_hover_text("No translation, no rotation, scale 1").clicked() {
-            (t.translate, t.rotation, t.scale) = (Vec3::ZERO, glam::Quat::IDENTITY, 1.0);
+            (t.translate, t.rotation, t.scale) = (Vec3::ZERO, glam::Quat::IDENTITY, Vec3::ONE);
         }
         if let Some(b) = bounds
             && ui.button("Pivot at the middle").on_hover_text("Turn and scale around the middle of the data").clicked()

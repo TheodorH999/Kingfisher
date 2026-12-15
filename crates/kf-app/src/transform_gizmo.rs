@@ -149,7 +149,7 @@ pub fn drag(handle: Handle, t: &mut Transform, camera: &Camera, area: Rect, from
         Handle::Scale => {
             let (a, b) = ((from - l.centre_px).length(), (to - l.centre_px).length());
             if a > 2.0 {
-                t.scale = (t.scale * (b / a).clamp(0.5, 2.0)).clamp(1e-4, 1e4);
+                t.scale = (t.scale * (b / a).clamp(0.5, 2.0)).clamp(Vec3::splat(1e-4), Vec3::splat(1e4));
             }
         }
     }
@@ -275,15 +275,15 @@ mod tests {
         let (cam, area, mut t) = setup();
         let c = layout(&cam, area, &t).unwrap().centre_px;
         drag(Handle::Scale, &mut t, &cam, area, c + vec2(100.0, 0.0), c + vec2(150.0, 0.0));
-        assert!((t.scale - 1.5).abs() < 1e-5);
+        assert!((t.scale.x - 1.5).abs() < 1e-5);
         drag(Handle::Scale, &mut t, &cam, area, c + vec2(150.0, 0.0), c + vec2(0.0, 75.0));
-        assert!((t.scale - 0.75).abs() < 1e-5);
+        assert!((t.scale.x - 0.75).abs() < 1e-5);
         // A grab at the very middle is ignored; a huge jump is limited.
-        let s = t.scale;
+        let s = t.scale.x;
         drag(Handle::Scale, &mut t, &cam, area, c + vec2(1.0, 0.0), c + vec2(500.0, 0.0));
-        assert_eq!(t.scale, s);
+        assert_eq!(t.scale.x, s);
         drag(Handle::Scale, &mut t, &cam, area, c + vec2(10.0, 0.0), c + vec2(500.0, 0.0));
-        assert!((t.scale - s * 2.0).abs() < 1e-5);
+        assert!((t.scale.x - s * 2.0).abs() < 1e-5);
     }
 
     #[test]

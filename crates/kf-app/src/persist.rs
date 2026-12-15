@@ -294,7 +294,12 @@ pub enum SavedKind {
         pivot: [f32; 3],
         translate: [f32; 3],
         rotation: [f32; 4],
+        /// One number for all axes (what older sessions have); `scale_xyz` says it per axis.
         scale: f32,
+        #[serde(default)]
+        scale_xyz: Option<[f32; 3]>,
+        #[serde(default = "yes")]
+        uniform: bool,
         show_widget: bool,
     },
     Threshold {
@@ -539,7 +544,9 @@ impl SavedModifier {
                 pivot: t.pivot.to_array(),
                 translate: t.translate.to_array(),
                 rotation: t.rotation.to_array(),
-                scale: t.scale,
+                scale: t.scale.x,
+                scale_xyz: Some(t.scale.to_array()),
+                uniform: t.uniform,
                 show_widget: t.show_widget,
             },
             ModifierKind::Slice(c) => SavedKind::Slice { origin: c.origin.to_array(), normal: c.normal.to_array(), show_widget: c.show_widget },
@@ -652,13 +659,17 @@ impl SavedModifier {
                 },
             }),
             SavedKind::Displace { vector, factor } => ModifierKind::Displace(Displace::sanitised(vector.clone(), *factor)),
-            SavedKind::Transform { pivot, translate, rotation, scale, show_widget } => {
+            SavedKind::Transform { pivot, translate, rotation, scale, scale_xyz, uniform, show_widget } => {
                 let q = glam::Quat::from_array(*rotation);
                 ModifierKind::Transform(Transform {
                     pivot: Vec3::from(*pivot),
                     translate: Vec3::from(*translate),
                     rotation: if q.is_finite() && q.length_squared() > 1e-12 { q.normalize() } else { glam::Quat::IDENTITY },
-                    scale: if scale.is_finite() && *scale > 0.0 { *scale } else { 1.0 },
+                    scale: {
+                        let ok = |s: f32| if s.is_finite() && s > 0.0 { s } else { 1.0 };
+                        scale_xyz.map_or(Vec3::splat(ok(*scale)), |s| Vec3::from(s.map(ok)))
+                    },
+                    uniform: *uniform,
                     show_widget: *show_widget,
                 })
             }
@@ -996,6 +1007,8 @@ mod tests {
                             translate: [0.5, 0.0, -2.0],
                             rotation: [0.5, 0.5, 0.5, 0.5],
                             scale: 2.0,
+                            scale_xyz: Some([2.0, 1.0, 0.5]),
+                            uniform: false,
                             show_widget: false,
                         },
                     },
@@ -1280,5 +1293,13 @@ mod tests {
             serde_json::from_str(r#"{"Axes":{"box_lines":true,"ticks":false,"scale_bar":true,"unit":"mm","color":[1,2,3],"size":2.0}}"#).unwrap();
         let ModifierKind::Axes(a) = (SavedModifier { id: 1, parent: None, enabled: true, kind: old }).to_kind() else { panic!("axes") };
         assert_eq!((a.box_lines, a.ticks, a.unit.as_str(), a.size), (true, false, "mm", 2.0));
+    }
+
+    #[test]
+    fn a_transform_saved_with_one_scale_scales_all_axes_alike() {
+        let old: SavedKind =
+            serde_json::from_str(r#"{"Transform":{"pivot":[0,0,0],"translate":[0,0,0],"rotation":[0,0,0,1],"scale":3.0,"show_widget":true}}"#).unwrap();
+        let ModifierKind::Transform(t) = (SavedModifier { id: 1, parent: None, enabled: true, kind: old }).to_kind() else { panic!("a transform") };
+        assert_eq!((t.scale, t.uniform), (Vec3::splat(3.0), true));
     }
 }

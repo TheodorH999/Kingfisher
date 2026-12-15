@@ -1,12 +1,24 @@
 struct VsIn { @location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) scalar: f32, @location(3) filt: f32 };
 struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) world: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) scalar: f32, @location(3) filt: f32 };
 
+// The direction a normal has after the model, also when it scales the axes unevenly: the cofactor matrix (the inverse
+// transposed, times the determinant), turned back by the sign of the determinant.
+fn normal_to_world(n: vec3<f32>) -> vec3<f32> {
+    let c0 = o.model[0].xyz;
+    let c1 = o.model[1].xyz;
+    let c2 = o.model[2].xyz;
+    let a = cross(c1, c2);
+    let d = dot(c0, a);
+    let w = a * n.x + cross(c2, c0) * n.y + cross(c0, c1) * n.z;
+    return select(-w, w, d >= 0.0);
+}
+
 fn transform(in: VsIn) -> VsOut {
     var out: VsOut;
     let world = o.model * vec4<f32>(in.pos, 1.0);
     out.clip = g.view_proj * world;
     out.world = world.xyz;
-    out.normal = (o.model * vec4<f32>(in.normal, 0.0)).xyz;
+    out.normal = normal_to_world(in.normal);
     out.scalar = in.scalar;
     out.filt = in.filt;
     return out;

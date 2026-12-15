@@ -445,7 +445,7 @@ impl Session {
         let values = found.map(|i| ProbeValues {
             position: positions[i],
             world: d.model.transform_point3(positions[i]),
-            diameter: if o.style.point_world { o.style.point_world_size * d.model.x_axis.truncate().length() } else { o.style.point_size },
+            diameter: if o.style.point_world { o.style.point_world_size * crate::session::mean_scale(&d.model) } else { o.style.point_size },
             world_units: o.style.point_world,
             attributes: d.attr_names.iter().filter_map(|n| d.shown_attr(n).and_then(|a| a.values.get(i)).map(|v| (n.clone(), *v))).collect(),
         });

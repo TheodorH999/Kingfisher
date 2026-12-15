@@ -204,7 +204,7 @@ fn a_transform_moves_the_dataset_and_planes_still_work_in_the_world() {
     // Pivot at the middle of the cube; moved 10 along X and doubled.
     s.edit_transform(ds, tr, |t| {
         t.translate = Vec3::new(10.0, 0.0, 0.0);
-        t.scale = 2.0;
+        t.scale = Vec3::splat(2.0);
     });
     s.update(&ctx, &dev, &q, 0.0);
     let b = s.renderer.object(parent).unwrap().display_bounds();
@@ -366,7 +366,7 @@ fn a_size_modifier_measures_the_data_and_gives_cells_their_sizes_as_data() {
     assert_eq!((b.min.x, b.max.x), (1.0, 3.0), "{b:?}");
     // A transform shows the sizes as they are seen: twice as big is eight times the volume.
     let tr = s.add_modifier(ds, None, NewModifier::Transform).unwrap();
-    s.edit_transform(ds, tr, |t| t.scale = 2.0);
+    s.edit_transform(ds, tr, |t| t.scale = Vec3::splat(2.0));
     s.update(&ctx, &dev, &q, 0.0);
     assert_eq!(s.datasets[0].size_report().unwrap().1, 2.0);
     // Without the modifier the data goes back to what it was.

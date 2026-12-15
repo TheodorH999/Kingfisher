@@ -94,21 +94,23 @@ pub struct Threshold {
 }
 
 /// Moves, turns and scales what it works on: first the scale and the rotation about `pivot`, then the
-/// move. (A uniform scale: it keeps normals and spheres right.)
+/// move. (The scale may differ along the axes of the data: it is applied before the rotation.)
 #[derive(Clone, Debug, PartialEq)]
 pub struct Transform {
     /// What the rotation and the scale turn and grow around, in world space before the move.
     pub pivot: Vec3,
     pub translate: Vec3,
     pub rotation: Quat,
-    pub scale: f32,
+    pub scale: Vec3,
+    /// Keep the scale the same along all three axes when one is changed.
+    pub uniform: bool,
     /// Draw the move, turn and scale handles in the viewport while the modifier is selected.
     pub show_widget: bool,
 }
 
 impl Transform {
     pub fn new(pivot: Vec3) -> Self {
-        Self { pivot, translate: Vec3::ZERO, rotation: Quat::IDENTITY, scale: 1.0, show_widget: true }
+        Self { pivot, translate: Vec3::ZERO, rotation: Quat::IDENTITY, scale: Vec3::ONE, uniform: true, show_widget: true }
     }
 
     /// Where the handles sit: the pivot, moved.
@@ -118,10 +120,7 @@ impl Transform {
 
     /// Object space to world space.
     pub fn matrix(&self) -> Mat4 {
-        Mat4::from_translation(self.center())
-            * Mat4::from_quat(self.rotation.normalize())
-            * Mat4::from_scale(Vec3::splat(self.scale))
-            * Mat4::from_translation(-self.pivot)
+        Mat4::from_translation(self.center()) * Mat4::from_quat(self.rotation.normalize()) * Mat4::from_scale(self.scale) * Mat4::from_translation(-self.pivot)
     }
 
     /// Rotation as angles about X, Y and Z in degrees (applied in that order), for typing in.
@@ -137,6 +136,12 @@ impl Transform {
 }
 
 /// A world-space plane `[a, b, c, d]` as the plane of an object that sits at `model` in the world.
+/// The size a length of the data has in the world, as far as one number can say it when `model` scales the axes unevenly: the
+/// mean of the three.
+pub fn mean_scale(model: &Mat4) -> f32 {
+    (model.x_axis.truncate().length() + model.y_axis.truncate().length() + model.z_axis.truncate().length()) / 3.0
+}
+
 pub fn plane_to_object(plane: [f32; 4], model: &Mat4) -> [f32; 4] {
     (model.transpose() * Vec4::from(plane)).to_array()
 }
@@ -790,5 +795,39 @@ mod tests {
         let s = Streamlines::around(Some(b), None);
         let ClipShape::Box { center, size } = s.region.shape else { panic!("a box") };
         assert_eq!((center, size), (b.center(), b.max - b.min));
+    }
+
+    #[test]
+    fn a_transform_scales_each_axis_of_the_data_before_it_turns_it() {
+        let mut t = Transform::new(Vec3::ZERO);
+        t.scale = Vec3::new(2.0, 1.0, 3.0);
+        assert!((t.matrix().transform_point3(Vec3::ONE) - Vec3::new(2.0, 1.0, 3.0)).length() < 1e-5);
+        // Turned a quarter about z: the data's x, stretched, now runs along y.
+        t.rotation = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        assert!((t.matrix().transform_point3(Vec3::X) - Vec3::new(0.0, 2.0, 0.0)).length() < 1e-5);
+        assert!((mean_scale(&t.matrix()) - 2.0).abs() < 1e-5);
+    }
+
+    /// The normal matrix the mesh shader works out (the cofactors of the columns) is the inverse transposed.
+    #[test]
+    fn the_mesh_shaders_normals_stay_square_to_a_surface_whatever_the_scale() {
+        let mut t = Transform::new(Vec3::new(1.0, 2.0, 3.0));
+        t.scale = Vec3::new(2.0, 0.5, 3.0);
+        t.rotation = Quat::from_euler(glam::EulerRot::XYZ, 0.4, -0.7, 1.1);
+        t.translate = Vec3::new(5.0, 0.0, -1.0);
+        let m = t.matrix();
+        let (c0, c1, c2) = (m.x_axis.truncate(), m.y_axis.truncate(), m.z_axis.truncate());
+        let shader = |n: Vec3| {
+            let a = c1.cross(c2);
+            let w = a * n.x + c2.cross(c0) * n.y + c0.cross(c1) * n.z;
+            if c0.dot(a) >= 0.0 { w } else { -w }
+        };
+        // A plane through the data: two directions in it, and its normal.
+        let (u, v) = (Vec3::new(1.0, 0.2, -0.4), Vec3::new(-0.3, 1.0, 0.5));
+        let n = shader(u.cross(v));
+        for d in [u, v] {
+            let world = m.transform_vector3(d);
+            assert!(n.normalize().dot(world.normalize()).abs() < 1e-5, "square to the surface in the world");
+        }
     }
 }

@@ -25,7 +25,7 @@ pub fn pick(view: &View, positions: &[Vec3], at: [f32; 2], slack: f32, shown: im
     let eye = view.camera.eye();
     let forward = (view.camera.target - eye).normalize_or_zero();
     let right = view.camera.right();
-    let scale = view.model.x_axis.truncate().length();
+    let scale = crate::session::mean_scale(&view.model);
     let to_screen = |p: Vec3| {
         let c = clip * p.extend(1.0);
         (c.w > 1e-6).then(|| [(c.x / c.w + 1.0) * 0.5 * w, (1.0 - c.y / c.w) * 0.5 * h])

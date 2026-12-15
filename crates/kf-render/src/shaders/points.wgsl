@@ -29,7 +29,7 @@ struct VsOut {
     var diameter = o.point_size;
     if ((o.point_look & 0x100u) != 0u) {
         // A size in the world: a disc facing the viewer, a hair wider than a pixel at the least so that far points do not vanish.
-        let r = 0.5 * o.point_size * length(o.model[0].xyz);
+        let r = 0.5 * o.point_size * (length(o.model[0].xyz) + length(o.model[1].xyz) + length(o.model[2].xyz)) / 3.0;
         let c1 = g.view_proj * vec4<f32>(world + g.cam_right.xyz * r, 1.0);
         diameter = length((c1.xy / c1.w - c.xy / c.w) * 0.5 * g.viewport) * 2.0;
         let k = max(1.0, 1.5 / max(diameter, 1e-6));
