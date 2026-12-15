@@ -44,6 +44,17 @@ pub(crate) enum Command {
     Settings,
     Shortcuts,
     Render,
+    NextFrame,
+    PreviousFrame,
+    ToggleLoop,
+    /// Show or hide the selected dataset.
+    ToggleVisible,
+    Background,
+    History,
+    AddRuler,
+    AddProtractor,
+    AddGroup,
+    ClearProbe,
 }
 
 fn representation_name(r: Representation) -> &'static str {
@@ -103,6 +114,19 @@ impl Command {
             Command::Settings => "Settings".into(),
             Command::Shortcuts => "Keyboard shortcuts".into(),
             Command::Render => "Render a picture or video".into(),
+            Command::NextFrame => "Next frame".into(),
+            Command::PreviousFrame => "Previous frame".into(),
+            Command::ToggleLoop => if app.session.timeline.looping { "Stop looping the playback" } else { "Loop the playback" }.into(),
+            Command::ToggleVisible => {
+                let shown = app.selected_object().is_some_and(|o| o.style.visible);
+                on(shown, "the selected dataset")
+            }
+            Command::Background => "Background color".into(),
+            Command::History => "Show the history of edits".into(),
+            Command::AddRuler => "Add a ruler".into(),
+            Command::AddProtractor => "Add a protractor".into(),
+            Command::AddGroup => "Add a group".into(),
+            Command::ClearProbe => "Let go of the probed particle".into(),
         }
     }
 
@@ -139,6 +163,16 @@ impl Command {
             Command::Settings => ("Settings of Kingfisher itself", ""),
             Command::Shortcuts => ("Mouse and keyboard shortcuts", "?"),
             Command::Render => ("Save pictures and videos", ""),
+            Command::NextFrame => ("One frame on in the sequence", "Right"),
+            Command::PreviousFrame => ("One frame back in the sequence", "Left"),
+            Command::ToggleLoop => ("Start again from the first frame when the playback reaches the end, or stop there", ""),
+            Command::ToggleVisible => ("Show or hide the selected dataset in the views", ""),
+            Command::Background => ("The color of the background of the views", ""),
+            Command::History => ("The list of edits that can be undone", ""),
+            Command::AddRuler => ("A line between two points you can drag, with its length", "A"),
+            Command::AddProtractor => ("Two lines from a corner you can drag, with the angle between them", "A"),
+            Command::AddGroup => ("A group in the list of datasets, to hold datasets and modifiers together", ""),
+            Command::ClearProbe => ("Stop showing the values of the picked particle or cell", "Esc"),
         };
         let key = match self {
             Command::LookAlong(0) => "3",
@@ -154,6 +188,8 @@ impl Command {
             Command::Open | Command::OpenSession => Icon::File,
             Command::OpenFolder => Icon::Folder,
             Command::PlotOverTime => Icon::Plot,
+            Command::AddRuler => Icon::Ruler,
+            Command::AddProtractor => Icon::Protractor,
             Command::AddModifier(w) => modifier_icon(w),
             _ => Icon::Command,
         }
@@ -210,10 +246,13 @@ impl Command {
         list.extend([Command::ToggleOutline, Command::ToggleRuler, Command::ToggleStats, Command::ToggleGrid, Command::ToggleOrtho]);
         list.extend([Command::LookAlong(2), Command::LookAlong(1), Command::LookAlong(0), Command::FitView]);
         if dataset.is_some() {
-            list.push(Command::FocusSelection);
+            list.extend([Command::FocusSelection, Command::ToggleVisible]);
+        }
+        if session.probe.is_some() {
+            list.push(Command::ClearProbe);
         }
         if session.timeline.times.len() > 1 {
-            list.extend([Command::PlayPause, Command::FirstFrame, Command::LastFrame]);
+            list.extend([Command::PlayPause, Command::NextFrame, Command::PreviousFrame, Command::FirstFrame, Command::LastFrame, Command::ToggleLoop]);
         }
         if dataset.is_some_and(|d| d.is_animated()) && loaded {
             list.push(Command::PlotOverTime);
@@ -221,6 +260,7 @@ impl Command {
         list.extend([Command::Panel(0), Command::Panel(1), Command::Panel(2), Command::AddView, Command::EditLayout, Command::ResetLayout]);
         let (owner, _) = app.modifier_target();
         list.extend(MODIFIERS.iter().filter(|w| owner.is_some_and(|o| session.offers(o, **w))).map(|w| Command::AddModifier(*w)));
+        list.extend([Command::AddRuler, Command::AddProtractor, Command::AddGroup, Command::Background, Command::History]);
         list.extend([Command::Render, Command::Settings, Command::Shortcuts]);
         list
     }
@@ -285,11 +325,36 @@ impl Command {
             Command::Settings => app.settings_open = true,
             Command::Shortcuts => app.keys_open = true,
             Command::Render => app.shot_open = true,
+            Command::NextFrame => app.session.timeline.step(1),
+            Command::PreviousFrame => app.session.timeline.step(-1),
+            Command::ToggleLoop => app.session.timeline.looping = !app.session.timeline.looping,
+            Command::ToggleVisible => {
+                if let Some(o) = app.selected.and_then(|id| app.session.datasets.iter().find(|d| d.id == id)).and_then(|d| d.object)
+                    && let Some(o) = app.session.renderer.object_mut(o)
+                {
+                    o.style.visible = !o.style.visible;
+                }
+            }
+            Command::Background => app.bg_open = true,
+            Command::History => app.history_open = true,
+            Command::AddRuler => app.add_measure(false),
+            Command::AddProtractor => app.add_measure(true),
+            Command::AddGroup => {
+                let id = app.session.new_group();
+                app.session.selected_group = Some(id);
+            }
+            Command::ClearProbe => app.session.probe = None,
         }
     }
 }
 
 impl App {
+    /// The renderer's object of the selected dataset.
+    fn selected_object(&self) -> Option<&kf_render::SceneObject> {
+        let o = self.selected.and_then(|id| self.session.datasets.iter().find(|d| d.id == id))?.object?;
+        self.session.renderer.object(o)
+    }
+
     /// What a new modifier would go to: the selected modifier's owner, else the selected group, else the selected
     /// dataset. (A selected group comes before a modifier left over from elsewhere.) With the selected modifier.
     pub(crate) fn modifier_target(&self) -> (Option<ModOwner>, Option<(ModOwner, u64)>) {
@@ -304,10 +369,20 @@ impl App {
         if !self.command_pick.open {
             return;
         }
-        let commands = Command::all(self);
+        let mut commands = Command::all(self);
+        // Before anything is typed, only what was used in this session is listed (the latest first).
+        let typing = !self.command_pick.query.trim().is_empty();
+        if !typing {
+            let used = &self.recent_commands;
+            commands = used.iter().filter(|c| commands.contains(c)).copied().collect();
+        }
+        let header = if typing || !commands.is_empty() { "" } else { "Nothing used yet: type to search all commands" };
         let items: Vec<PickItem> = commands.iter().map(|c| c.item(self)).collect();
-        if let Some(i) = self.command_pick.show(ctx, "", None, &items) {
+        if let Some(i) = self.command_pick.show(ctx, header, None, &items) {
             self.command_pick.open = false;
+            self.recent_commands.retain(|c| *c != commands[i]);
+            self.recent_commands.insert(0, commands[i]);
+            self.recent_commands.truncate(12);
             commands[i].run(self, ctx, rs);
         }
     }
@@ -347,6 +422,16 @@ mod tests {
             Command::Settings,
             Command::Shortcuts,
             Command::Render,
+            Command::NextFrame,
+            Command::PreviousFrame,
+            Command::ToggleLoop,
+            Command::ToggleVisible,
+            Command::Background,
+            Command::History,
+            Command::AddRuler,
+            Command::AddProtractor,
+            Command::AddGroup,
+            Command::ClearProbe,
         ];
         all.extend((0..3).map(Command::LookAlong));
         all.extend((0..3).map(Command::Panel));

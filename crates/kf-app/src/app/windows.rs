@@ -772,24 +772,28 @@ impl App {
                     self.layout.hidden[1] = false;
                 }
             }
-            AddChoice::Ruler | AddChoice::Protractor => {
-                let right = self.camera.right().try_normalize().unwrap_or(Vec3::X);
-                let up = right.cross(self.camera.target - self.camera.eye()).try_normalize().unwrap_or(Vec3::Z);
-                let (middle, half) = (self.camera.target, right * self.camera.distance * 0.2);
-                let id = if choice == AddChoice::Ruler {
-                    // Across the middle of the view, a fifth of the way out to either side.
-                    self.session.add_ruler(middle - half, middle + half)
-                } else {
-                    // Facing the view around its middle, opened by 45 degrees.
-                    let corner = middle - half;
-                    let arm = self.camera.distance * 0.35;
-                    self.session.add_protractor(corner, corner + right * arm, corner + (right + up).normalize() * arm)
-                };
-                self.selected_ruler = Some(id);
-                self.selected = None;
-                self.selected_mod = None;
-            }
+            AddChoice::Ruler => self.add_measure(false),
+            AddChoice::Protractor => self.add_measure(true),
         }
+    }
+
+    /// A ruler or protractor in the middle of the view, selected.
+    pub(crate) fn add_measure(&mut self, protractor: bool) {
+        let right = self.camera.right().try_normalize().unwrap_or(Vec3::X);
+        let up = right.cross(self.camera.target - self.camera.eye()).try_normalize().unwrap_or(Vec3::Z);
+        let (middle, half) = (self.camera.target, right * self.camera.distance * 0.2);
+        let id = if !protractor {
+            // Across the middle of the view, a fifth of the way out to either side.
+            self.session.add_ruler(middle - half, middle + half)
+        } else {
+            // Facing the view around its middle, opened by 45 degrees.
+            let corner = middle - half;
+            let arm = self.camera.distance * 0.35;
+            self.session.add_protractor(corner, corner + right * arm, corner + (right + up).normalize() * arm)
+        };
+        self.selected_ruler = Some(id);
+        self.selected = None;
+        self.selected_mod = None;
     }
 
     /// One step of a running export: render the frame now on screen, then ask for the next.

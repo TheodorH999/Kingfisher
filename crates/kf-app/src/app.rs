@@ -61,6 +61,8 @@ pub(crate) struct App {
     pub(crate) modifier_pick: PickWindow,
     /// The command palette (Cmd+Shift+P).
     pub(crate) command_pick: PickWindow,
+    /// The commands of the palette used in this session, the latest first.
+    pub(crate) recent_commands: Vec<commands::Command>,
     pub(crate) add_pick: PickWindow,
     /// The A window lists the recent files (after "Open recent" was chosen).
     pub(crate) add_recent: bool,
@@ -249,6 +251,7 @@ impl App {
             window_stack: vec![],
             modifier_pick: PickWindow::new("Add modifier"),
             command_pick: PickWindow::new("Commands"),
+            recent_commands: Vec::new(),
             add_pick: PickWindow::new("Add"),
             add_recent: false,
             selected_ruler: None,
