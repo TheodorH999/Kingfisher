@@ -296,7 +296,7 @@ pub(crate) fn dataset_list(ui: &mut egui::Ui, session: &mut Session, selected: O
         }
     }
     // H hides what is selected (or shows it again): the dataset, or the dataset a selected modifier belongs to.
-    if !ui.ctx().text_edit_focused() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::H)) {
+    if !ui.ctx().text_edit_focused() && act.marked.is_empty() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::H)) {
         let target = match selected_mod {
             Some((ModOwner::Dataset(d), _)) => Some(d),
             Some(_) => None,

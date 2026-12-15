@@ -42,10 +42,14 @@ pub struct Ruler {
     pub group: Option<u64>,
 }
 
-/// A color for the n-th ruler: the hues are spread by the golden angle, so that each differs from those before.
+/// A color for the n-th ruler: hue, saturation and brightness each step by their own irrational fraction, so the
+/// colors spread over the bright, saturated part of the color picker and each differs from those before.
 pub fn ruler_color(n: u64) -> [u8; 3] {
-    let hue = (0.08 + n as f32 * 0.618_034).fract();
-    egui::ecolor::Hsva::new(hue, 0.7, 1.0, 1.0).to_srgb()
+    let n = n as f32;
+    let hue = (0.08 + n * 0.754_877_7).fract();
+    let saturation = 0.4 + 0.6 * (0.3 + n * 0.569_840_3).fract();
+    let value = 0.7 + 0.3 * (0.6 + n * 0.438_579_5).fract();
+    egui::ecolor::Hsva::new(hue, saturation, value, 1.0).to_srgb()
 }
 
 impl Ruler {

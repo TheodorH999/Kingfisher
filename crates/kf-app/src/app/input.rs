@@ -73,11 +73,8 @@ impl App {
                 self.add_pick.toggle(ctx);
             }
             // X or Delete removes the selected ruler (what a dataset or modifier is removed by is handled in the list).
-            if let Some(id) = self.selected_ruler
-                && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::H))
-                && let Some(r) = self.session.rulers.iter_mut().find(|r| r.id == id)
-            {
-                r.visible = !r.visible;
+            if (self.selected_ruler.is_some() || !self.marked.is_empty()) && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::H)) {
+                self.toggle_selection_visible();
             }
             if (self.selected_ruler.is_some() || !self.marked.is_empty())
                 && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::X) || i.consume_key(egui::Modifiers::NONE, egui::Key::Delete))
@@ -305,6 +302,36 @@ impl App {
                 }
             }
         }
+    }
+
+    /// H: hide all that is selected (datasets and rulers); when all of it is hidden already, show it.
+    pub(crate) fn toggle_selection_visible(&mut self) {
+        let rows = self.selected_rows();
+        let session = &mut self.session;
+        let is_shown = |session: &Session, row: &ListRow| match row {
+            ListRow::Dataset(id) => {
+                session.datasets.iter().find(|d| d.id == *id).and_then(|d| d.object).and_then(|o| session.renderer.object(o)).is_some_and(|o| o.style.visible)
+            }
+            ListRow::Ruler(id) => session.rulers.iter().any(|r| r.id == *id && r.visible),
+            _ => false,
+        };
+        let show = !rows.iter().any(|r| is_shown(session, r));
+        for row in rows {
+            match row {
+                ListRow::Dataset(id) => {
+                    if let Some(o) = session.datasets.iter().find(|d| d.id == id).and_then(|d| d.object).and_then(|o| session.renderer.object_mut(o)) {
+                        o.style.visible = show;
+                    }
+                }
+                ListRow::Ruler(id) => {
+                    if let Some(r) = session.rulers.iter_mut().find(|r| r.id == id) {
+                        r.visible = show;
+                    }
+                }
+                _ => {}
+            }
+        }
+        session.status = format!("{} the selection", if show { "Showed" } else { "Hid" });
     }
 
     /// Remove all that is selected: datasets and rulers.
