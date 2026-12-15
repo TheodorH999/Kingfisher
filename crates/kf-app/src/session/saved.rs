@@ -107,6 +107,7 @@ impl Session {
                     corner: r.corner.map(|c| c.to_array()),
                     visible: r.visible,
                     color: Some(r.color),
+                    group: r.group,
                 })
                 .collect(),
             view: Some(crate::persist::SavedView {
@@ -347,6 +348,7 @@ impl Session {
                     if let Some(c) = r.color {
                         x.color = c;
                     }
+                    x.group = r.group.and_then(|g| group_ids.get(&g).copied());
                 }
             }
         }

@@ -278,7 +278,8 @@ impl App {
     fn draw_rulers(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
         let selected_ruler = self.selected_ruler;
         let mut grabbed_ruler = None;
-        for r in self.session.rulers.iter_mut().filter(|r| r.visible) {
+        let shown: Vec<bool> = self.session.rulers.iter().map(|r| self.session.ruler_shown(r)).collect();
+        for r in self.session.rulers.iter_mut().zip(shown).filter(|(_, s)| *s).map(|(r, _)| r) {
             let label = reading(r);
             if ruler::show(ui, &self.camera, rect, r, selected_ruler == Some(r.id), &label) {
                 grabbed_ruler = Some(r.id);

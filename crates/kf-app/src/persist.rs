@@ -71,6 +71,9 @@ pub struct SavedRuler {
     /// Its color; older sessions have none, and the ruler gets a new one.
     #[serde(default)]
     pub color: Option<[u8; 3]>,
+    /// The group it is listed in (an id from the session's groups).
+    #[serde(default)]
+    pub group: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -1139,6 +1142,7 @@ mod tests {
                 corner: Some([0.0, 0.0, 2.0]),
                 visible: false,
                 color: Some([10, 200, 30]),
+                group: None,
             }],
             view: Some(SavedView {
                 mode: 2,

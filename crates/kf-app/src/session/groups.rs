@@ -38,6 +38,8 @@ pub struct Ruler {
     pub visible: bool,
     /// The color it is drawn in (sRGB).
     pub color: [u8; 3],
+    /// The group it is listed in, which hides it with the group; `None` outside of groups.
+    pub group: Option<u64>,
 }
 
 /// A color for the n-th ruler: the hues are spread by the golden angle, so that each differs from those before.
@@ -80,11 +82,46 @@ impl Session {
     pub(in crate::session) fn add_measure(&mut self, corner: Option<Vec3>, a: Vec3, b: Vec3) -> u64 {
         let id = self.next_ruler;
         self.next_ruler += 1;
-        let mut r = Ruler { id, name: String::new(), a, b, corner, visible: true, color: ruler_color(id) };
+        let mut r = Ruler { id, name: String::new(), a, b, corner, visible: true, color: ruler_color(id), group: None };
         r.name = format!("{} {id}", r.kind());
         self.status = format!("Added {}", r.name);
         self.rulers.push(r);
         id
+    }
+
+    /// Put a ruler or protractor into a group (`None` = no group). Unknown ids are ignored.
+    pub fn assign_ruler_group(&mut self, id: u64, group: Option<u64>) {
+        if group.is_some_and(|g| !self.groups.iter().any(|x| x.id == g)) {
+            return;
+        }
+        let group_name = group.and_then(|g| self.groups.iter().find(|x| x.id == g)).map(|g| g.name.clone());
+        if let Some(r) = self.rulers.iter_mut().find(|r| r.id == id) {
+            r.group = group;
+            self.status = match group_name {
+                Some(g) => format!("Moved {} into {g}", r.name),
+                None => format!("Took {} out of its group", r.name),
+            };
+        }
+    }
+
+    /// Put a ruler or protractor right before or after another one, in the group of that one.
+    pub fn move_ruler(&mut self, id: u64, next_to: u64, after: bool) {
+        if id == next_to {
+            return;
+        }
+        let (Some(from), Some(group)) = (self.rulers.iter().position(|r| r.id == id), self.rulers.iter().find(|r| r.id == next_to).map(|r| r.group)) else {
+            return;
+        };
+        let mut r = self.rulers.remove(from);
+        r.group = group;
+        let at = self.rulers.iter().position(|x| x.id == next_to).map_or(self.rulers.len(), |i| i + usize::from(after));
+        self.status = format!("Moved {}", r.name);
+        self.rulers.insert(at, r);
+    }
+
+    /// Whether the views draw it: it is visible and so are the groups it is in.
+    pub fn ruler_shown(&self, r: &Ruler) -> bool {
+        r.visible && r.group.is_none_or(|g| group_shown(&self.groups, g))
     }
 
     pub fn remove_ruler(&mut self, id: u64) {
@@ -182,6 +219,14 @@ impl Session {
                 self.remove(id);
             } else {
                 self.assign_group(id, parent);
+            }
+        }
+        let rulers: Vec<u64> = self.rulers.iter().filter(|r| r.group.is_some_and(|g| doomed.contains(&g))).map(|r| r.id).collect();
+        for id in rulers {
+            if with_datasets {
+                self.rulers.retain(|r| r.id != id);
+            } else {
+                self.assign_ruler_group(id, parent);
             }
         }
         for g in self.groups.iter_mut().filter(|g| g.parent == Some(group)) {

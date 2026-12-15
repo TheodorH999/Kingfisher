@@ -120,14 +120,32 @@ mod tests {
 
     #[test]
     fn the_length_is_the_distance_between_the_ends() {
-        let r = Ruler { id: 1, name: "r".into(), a: Vec3::new(1.0, 2.0, 3.0), b: Vec3::new(4.0, 6.0, 3.0), corner: None, visible: true, color: [255; 3] };
+        let r = Ruler {
+            id: 1,
+            name: "r".into(),
+            a: Vec3::new(1.0, 2.0, 3.0),
+            b: Vec3::new(4.0, 6.0, 3.0),
+            corner: None,
+            visible: true,
+            color: [255; 3],
+            group: None,
+        };
         assert_eq!(r.length(), 5.0);
     }
 
     #[test]
     fn a_protractor_has_the_angle_between_its_arms_and_an_arc_from_one_to_the_other() {
         let corner = Vec3::new(1.0, 1.0, 1.0);
-        let with = |a: Vec3, b: Vec3| Ruler { id: 1, name: "p".into(), a: corner + a, b: corner + b, corner: Some(corner), visible: true, color: [255; 3] };
+        let with = |a: Vec3, b: Vec3| Ruler {
+            id: 1,
+            name: "p".into(),
+            a: corner + a,
+            b: corner + b,
+            corner: Some(corner),
+            visible: true,
+            color: [255; 3],
+            group: None,
+        };
         for (b, degrees) in [(Vec3::Y, 90.0), (Vec3::new(1.0, 1.0, 0.0), 45.0), (Vec3::X * 5.0, 0.0), (-Vec3::X, 180.0)] {
             let r = with(Vec3::X * 3.0, b);
             assert!((r.angle().unwrap() - degrees).abs() < 1e-3, "{degrees}: {:?}", r.angle());

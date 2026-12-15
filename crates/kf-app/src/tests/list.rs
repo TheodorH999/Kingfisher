@@ -22,6 +22,28 @@ fn dragging_a_dataset_onto_a_group_moves_it_there() {
 }
 
 #[test]
+fn a_ruler_can_be_dragged_into_a_group_and_next_to_another_ruler() {
+    let Some((mut h, _, [g1, _])) = Harness::new() else { return };
+    let (r1, r2) = (h.session.add_ruler(Vec3::ZERO, Vec3::X), h.session.add_ruler(Vec3::Y, Vec3::Z));
+    h.frame(vec![]);
+    let rect = |h: &Harness, id: u64| h.last.ruler_rects.iter().find(|r| r.0 == id).unwrap().1;
+    let ruler_group = |h: &Harness, id: u64| h.session.rulers.iter().find(|r| r.id == id).unwrap().group;
+    let from = rect(&h, r1).center();
+    h.drag(from, |act| header_of(act, g1));
+    assert_eq!(ruler_group(&h, r1), Some(g1), "dropped on the group's header");
+    h.frame(vec![]);
+    assert_eq!(ruler_group(&h, r2), None);
+    // r2 dropped on the lower half of r1 (now in the group): below it, in the group.
+    let from = rect(&h, r2).center();
+    h.drag(from, |act| rect_of(act, r1).center_bottom() - vec2(0.0, 2.0));
+    assert_eq!((ruler_group(&h, r2), h.session.rulers.iter().map(|r| r.id).collect::<Vec<_>>()), (Some(g1), vec![r1, r2]));
+}
+
+fn rect_of(a: &ListActions, ruler: u64) -> egui::Rect {
+    a.ruler_rects.iter().find(|r| r.0 == ruler).unwrap().1
+}
+
+#[test]
 fn dragging_a_dataset_above_or_below_another_reorders_the_list_and_undo_puts_it_back() {
     let Some((mut h, [a, b], [g1, _g2])) = Harness::new() else { return };
     let order = |h: &Harness| h.session.datasets.iter().map(|d| d.id).collect::<Vec<_>>();

@@ -79,11 +79,10 @@ impl App {
             {
                 r.visible = !r.visible;
             }
-            if let Some(id) = self.selected_ruler
+            if (self.selected_ruler.is_some() || !self.marked.is_empty())
                 && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::X) || i.consume_key(egui::Modifiers::NONE, egui::Key::Delete))
             {
-                self.session.remove_ruler(id);
-                self.selected_ruler = None;
+                self.delete_selection();
             }
         }
         if !ctx.egui_wants_keyboard_input() && self.session.timeline.times.len() > 1 {
@@ -207,5 +206,172 @@ impl App {
                 self.selected_mod = Some((owner, m));
             }
         }
+    }
+
+    /// The row that is selected alone: a ruler or a dataset (not while a group or a modifier is).
+    pub(crate) fn primary_row(&self) -> Option<ListRow> {
+        if let Some(r) = self.selected_ruler {
+            return Some(ListRow::Ruler(r));
+        }
+        if self.selected_mod.is_some() || self.session.selected_group.is_some() {
+            return None;
+        }
+        self.selected.map(ListRow::Dataset)
+    }
+
+    /// Every selected dataset and ruler: the selected row and the others picked with it.
+    pub(crate) fn selected_rows(&self) -> Vec<ListRow> {
+        self.primary_row().into_iter().chain(self.marked.iter().copied()).collect()
+    }
+
+    /// Forget the extra rows when something else was selected since, or when they are gone.
+    pub(crate) fn sync_marked(&mut self) {
+        if self.marked_for != self.primary_row() {
+            self.marked.clear();
+        }
+        let session = &self.session;
+        self.marked.retain(|r| match r {
+            ListRow::Dataset(id) => session.datasets.iter().any(|d| d.id == *id),
+            ListRow::Ruler(id) => session.rulers.iter().any(|x| x.id == *id),
+            _ => false,
+        });
+    }
+
+    /// Make one dataset or ruler the selected row.
+    fn select_row(&mut self, row: Option<ListRow>) {
+        self.session.selected_group = None;
+        self.selected_mod = None;
+        match row {
+            Some(ListRow::Ruler(id)) => (self.selected_ruler, self.selected) = (Some(id), None),
+            Some(ListRow::Dataset(id)) => (self.selected_ruler, self.selected) = (None, Some(id)),
+            _ => (self.selected_ruler, self.selected) = (None, None),
+        }
+    }
+
+    /// Clicks in the list: a ruler is selected here; with Cmd/Ctrl or Shift held a click adds to the selection
+    /// (Cmd/Ctrl: this row, or takes it out again; Shift: all rows from the selected one to this one).
+    pub(crate) fn apply_picks(&mut self, act: &mut ListActions) {
+        let clicked = act.select.map(ListRow::Dataset).or(act.select_ruler.map(ListRow::Ruler));
+        let Some(row) = clicked else { return };
+        if act.pick == Pick::Only {
+            if let ListRow::Ruler(_) = row {
+                self.select_row(Some(row));
+            }
+            return;
+        }
+        act.select = None;
+        let rows: Vec<ListRow> = self.list_order.iter().copied().filter(|r| matches!(r, ListRow::Dataset(_) | ListRow::Ruler(_))).collect();
+        let (new_primary, all) = pick_rows(self.primary_row(), &self.marked, &rows, row, act.pick);
+        self.select_row(new_primary);
+        self.marked = all.into_iter().filter(|r| Some(*r) != new_primary).collect();
+        self.marked_for = new_primary;
+    }
+
+    /// Dragging one of the selected rows drags all of them: onto a group, or next to another row. (The row that was
+    /// dragged is moved with the list's other actions; this moves the rest of the selection after it.)
+    pub(crate) fn apply_moves(&mut self, act: &ListActions, selected: &[ListRow]) {
+        let others = |dragged: ListRow| -> Vec<ListRow> {
+            if selected.contains(&dragged) { selected.iter().copied().filter(|r| *r != dragged).collect() } else { vec![] }
+        };
+        let target = act.move_to.map(|(d, g)| (ListRow::Dataset(d), g)).or(act.move_ruler_to.map(|(r, g)| (ListRow::Ruler(r), g)));
+        if let Some((dragged, group)) = target {
+            for row in others(dragged) {
+                match row {
+                    ListRow::Dataset(id) => self.session.assign_group(id, group),
+                    ListRow::Ruler(id) => self.session.assign_ruler_group(id, group),
+                    _ => {}
+                }
+            }
+        }
+        if let Some((id, next_to, after)) = act.reorder {
+            let rest = others(ListRow::Dataset(id));
+            let movers: Vec<u64> = self.session.datasets.iter().map(|d| d.id).filter(|d| *d != next_to && rest.contains(&ListRow::Dataset(*d))).collect();
+            let mut anchor = if after { id } else { next_to };
+            for d in movers {
+                self.session.move_dataset(d, anchor, after);
+                if after {
+                    anchor = d;
+                }
+            }
+        }
+        if let Some((id, next_to, after)) = act.reorder_ruler {
+            let rest = others(ListRow::Ruler(id));
+            let movers: Vec<u64> = self.session.rulers.iter().map(|r| r.id).filter(|r| *r != next_to && rest.contains(&ListRow::Ruler(*r))).collect();
+            let mut anchor = if after { id } else { next_to };
+            for r in movers {
+                self.session.move_ruler(r, anchor, after);
+                if after {
+                    anchor = r;
+                }
+            }
+        }
+    }
+
+    /// Remove all that is selected: datasets and rulers.
+    pub(crate) fn delete_selection(&mut self) {
+        for row in self.selected_rows() {
+            match row {
+                ListRow::Dataset(id) => self.session.remove(id),
+                ListRow::Ruler(id) => self.session.remove_ruler(id),
+                _ => {}
+            }
+        }
+        self.marked.clear();
+        self.marked_for = None;
+        self.selected_ruler = None;
+        self.selected = self.session.datasets.last().map(|d| d.id);
+    }
+}
+
+/// The selected row and the others selected with it after a click on `row` with Cmd/Ctrl (adds the row, or takes it
+/// out again) or Shift (everything from the selected row to this one). `rows` are the rows that can be selected, in
+/// the order of the list.
+pub(crate) fn pick_rows(primary: Option<ListRow>, marked: &[ListRow], rows: &[ListRow], row: ListRow, pick: Pick) -> (Option<ListRow>, Vec<ListRow>) {
+    let mut all: Vec<ListRow> = primary.into_iter().chain(marked.iter().copied()).collect();
+    let new_primary = match pick {
+        Pick::Only => {
+            all = vec![row];
+            Some(row)
+        }
+        Pick::Toggle => {
+            if let Some(i) = all.iter().position(|r| *r == row) {
+                all.remove(i);
+                if primary == Some(row) { all.last().copied() } else { primary }
+            } else {
+                all.push(row);
+                Some(row)
+            }
+        }
+        Pick::Range => {
+            let anchor = primary.unwrap_or(row);
+            match (rows.iter().position(|r| *r == anchor), rows.iter().position(|r| *r == row)) {
+                (Some(a), Some(b)) => all = rows[a.min(b)..=a.max(b)].to_vec(),
+                _ => all = vec![anchor, row],
+            }
+            Some(anchor)
+        }
+    };
+    (new_primary, all.into_iter().filter(|r| Some(*r) != new_primary).collect())
+}
+
+#[cfg(test)]
+mod pick_tests {
+    use super::*;
+    use ListRow::{Dataset as D, Ruler as R};
+
+    #[test]
+    fn cmd_click_adds_and_removes_and_shift_click_takes_the_rows_between() {
+        let rows = [D(1), D(2), R(1), D(3), R(2)];
+        // Cmd on a second row: it becomes the selected one, the first is kept.
+        assert_eq!(pick_rows(Some(D(1)), &[], &rows, D(3), Pick::Toggle), (Some(D(3)), vec![D(1)]));
+        // Cmd on one that is picked takes it out; on the selected one, the last other becomes the selected.
+        assert_eq!(pick_rows(Some(D(3)), &[D(1), R(1)], &rows, D(1), Pick::Toggle), (Some(D(3)), vec![R(1)]));
+        assert_eq!(pick_rows(Some(D(3)), &[D(1), R(1)], &rows, D(3), Pick::Toggle), (Some(R(1)), vec![D(1)]));
+        assert_eq!(pick_rows(Some(D(1)), &[], &rows, D(1), Pick::Toggle), (None, vec![]));
+        // Shift: from the selected row (which stays the selected one) to the one clicked, either way.
+        assert_eq!(pick_rows(Some(D(2)), &[], &rows, D(3), Pick::Range), (Some(D(2)), vec![R(1), D(3)]));
+        assert_eq!(pick_rows(Some(R(1)), &[], &rows, D(1), Pick::Range), (Some(R(1)), vec![D(1), D(2)]));
+        // With nothing selected, a Shift-click selects just the row.
+        assert_eq!(pick_rows(None, &[], &rows, D(2), Pick::Range), (Some(D(2)), vec![]));
     }
 }

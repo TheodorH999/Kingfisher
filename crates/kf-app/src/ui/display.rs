@@ -6,6 +6,9 @@ impl App {
     pub(crate) fn side_panel(&mut self, ui: &mut egui::Ui, rs: &eframe::egui_wgpu::RenderState) {
         let ctx = ui.ctx().clone();
         let mut act = ListActions::default();
+        self.sync_marked();
+        act.marked = self.marked.clone();
+        act.selected_ruler = self.selected_ruler;
         // What is known about the selected dataset sits at the bottom, under its own header.
         if let Some(d) = self.selected.and_then(|id| self.session.datasets.iter().find(|d| d.id == id)) {
             let gpu = d.object.and_then(|o| self.session.renderer.object(o)).map(|o| o.gpu_bytes());
@@ -37,13 +40,7 @@ impl App {
             });
         }
         dataset_list(ui, &mut self.session, self.selected, self.selected_mod, &mut act);
-        self.list_order = act.order.iter().copied().chain(self.session.rulers.iter().map(|r| ListRow::Ruler(r.id))).collect();
-        if let Some(id) = ruler_rows(ui, &mut self.session.rulers, self.selected_ruler) {
-            self.session.selected_group = None;
-            self.selected_ruler = Some(id);
-            self.selected = None;
-            self.selected_mod = None;
-        }
+        self.list_order = act.order.clone();
         ui.separator();
         // What the selected modifier makes can be coloured by right here: the dataset has one colouring, this
         // sets it. It stays at the bottom, above what is known about the dataset.
@@ -89,6 +86,8 @@ impl App {
         if let Some(id) = scan {
             self.session.start_scan(&ctx, id);
         }
+        self.apply_picks(&mut act);
+        let selected_before = self.selected_rows();
         if act.select.is_some() || act.select_modifier.is_some() {
             self.selected_ruler = None;
         }
@@ -96,6 +95,7 @@ impl App {
             self.selected_ruler = None;
         }
         apply_list_actions(&mut self.session, &mut self.selected, &mut self.selected_mod, &act);
+        self.apply_moves(&act, &selected_before);
         // (Without text on the system clipboard the paste shortcut would not be reported.)
         if act.copy_modifier.is_some()
             && let Some(c) = &self.session.copied_modifier
