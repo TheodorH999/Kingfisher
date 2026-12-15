@@ -686,6 +686,14 @@ pub(crate) fn dataset_row(
                 let (add, _) = modifier_button(ui, |ui| {
                     // Only what can do something with this data is listed.
                     let fits = |which| session::dataset_fits(d, which);
+                    if menu_item(ui, Icon::Axes, "Axes").on_hover_text("A box with numbered ticks around the data").clicked() {
+                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Axes));
+                        ui.close();
+                    }
+                    if menu_item(ui, Icon::Calc, "Calculator").on_hover_text("A new attribute computed from the others").clicked() {
+                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Calculator));
+                        ui.close();
+                    }
                     let item = menu_item(ui, Icon::Plane, "Clip").on_hover_text("Cut away everything on one side of a plane, or outside a box");
                     #[cfg(test)]
                     {
@@ -693,78 +701,6 @@ pub(crate) fn dataset_row(
                     }
                     if item.clicked() {
                         act.add_clip = Some(d.id);
-                        ui.close();
-                    }
-                    if menu_item(ui, Icon::Move, "Transform").on_hover_text("Translate, rotate and scale the dataset").clicked() {
-                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Transform));
-                        ui.close();
-                    }
-                    if fits(NewModifier::Slice) && menu_item(ui, Icon::Slice, "Slice").on_hover_text("Draw the line where a plane cuts the surface").clicked() {
-                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Slice));
-                        ui.close();
-                    }
-                    if fits(NewModifier::Quality)
-                        && menu_item(ui, Icon::Quality, "Element quality")
-                            .on_hover_text("Measure how good the elements are: edge ratio, angles and Jacobian, as data to color by")
-                            .clicked()
-                    {
-                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Quality));
-                        ui.close();
-                    }
-                    if fits(NewModifier::Isosurface)
-                        && menu_item(ui, Icon::Iso, "Iso-surface").on_hover_text("The surface inside a volume mesh where an attribute has one value").clicked()
-                    {
-                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Isosurface));
-                        ui.close();
-                    }
-                    if menu_item(ui, Icon::Mirror, "Mirror").on_hover_text("A mirror image of the data in a plane").clicked() {
-                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Mirror));
-                        ui.close();
-                    }
-                    if menu_item(ui, Icon::Funnel, "Threshold").on_hover_text("Keep only what has an attribute value in a range").clicked() {
-                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Threshold));
-                        ui.close();
-                    }
-                    if fits(NewModifier::Glyphs) && menu_item(ui, Icon::Arrow, "Glyphs").on_hover_text("Arrows for a vector attribute").clicked() {
-                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Glyphs));
-                        ui.close();
-                    }
-                    if menu_item(ui, Icon::Calc, "Calculator").on_hover_text("A new attribute computed from the others").clicked() {
-                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Calculator));
-                        ui.close();
-                    }
-                    if fits(NewModifier::FaceOrientation)
-                        && menu_item(ui, Icon::Faces, "Face orientation").on_hover_text("Triangles seen from the front green, from behind red").clicked()
-                    {
-                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::FaceOrientation));
-                        ui.close();
-                    }
-                    if menu_item(ui, Icon::Axes, "Axes").on_hover_text("A box with numbered ticks around the data").clicked() {
-                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Axes));
-                        ui.close();
-                    }
-                    if menu_item(ui, Icon::Size, "Size").on_hover_text("Area, volume and the size of every element").clicked() {
-                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Size));
-                        ui.close();
-                    }
-                    if fits(NewModifier::Streaklines)
-                        && menu_item(ui, Icon::Streak, "Streaklines").on_hover_text("Lines for the points that pass through a box").clicked()
-                    {
-                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Streaklines));
-                        ui.close();
-                    }
-                    if fits(NewModifier::Streamlines)
-                        && menu_item(ui, Icon::Streamlines, "Streamlines")
-                            .on_hover_text("Lines that follow a vector, such as a velocity, through a volume mesh")
-                            .clicked()
-                    {
-                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Streamlines));
-                        ui.close();
-                    }
-                    if fits(NewModifier::Outliers)
-                        && menu_item(ui, Icon::Outlier, "Outliers").on_hover_text("Mark the points with broken values, far from the rest or too fast").clicked()
-                    {
-                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Outliers));
                         ui.close();
                     }
                     if fits(NewModifier::Compare)
@@ -781,10 +717,74 @@ pub(crate) fn dataset_row(
                         act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Displace));
                         ui.close();
                     }
+                    if fits(NewModifier::Quality)
+                        && menu_item(ui, Icon::Quality, "Element quality")
+                            .on_hover_text("Measure how good the elements are: edge ratio, angles and Jacobian, as data to color by")
+                            .clicked()
+                    {
+                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Quality));
+                        ui.close();
+                    }
+                    if fits(NewModifier::FaceOrientation)
+                        && menu_item(ui, Icon::Faces, "Face orientation").on_hover_text("Triangles seen from the front green, from behind red").clicked()
+                    {
+                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::FaceOrientation));
+                        ui.close();
+                    }
+                    if fits(NewModifier::Glyphs) && menu_item(ui, Icon::Arrow, "Glyphs").on_hover_text("Arrows for a vector attribute").clicked() {
+                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Glyphs));
+                        ui.close();
+                    }
+                    if fits(NewModifier::Isosurface)
+                        && menu_item(ui, Icon::Iso, "Iso-surface").on_hover_text("The surface inside a volume mesh where an attribute has one value").clicked()
+                    {
+                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Isosurface));
+                        ui.close();
+                    }
+                    if menu_item(ui, Icon::Mirror, "Mirror").on_hover_text("A mirror image of the data in a plane").clicked() {
+                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Mirror));
+                        ui.close();
+                    }
+                    if fits(NewModifier::Outliers)
+                        && menu_item(ui, Icon::Outlier, "Outliers").on_hover_text("Mark the points with broken values, far from the rest or too fast").clicked()
+                    {
+                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Outliers));
+                        ui.close();
+                    }
                     if fits(NewModifier::Pathlines)
                         && menu_item(ui, Icon::Path, "Pathlines").on_hover_text("Lines through the places some points had in the last frames").clicked()
                     {
                         act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Pathlines));
+                        ui.close();
+                    }
+                    if menu_item(ui, Icon::Size, "Size").on_hover_text("Area, volume and the size of every element").clicked() {
+                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Size));
+                        ui.close();
+                    }
+                    if fits(NewModifier::Slice) && menu_item(ui, Icon::Slice, "Slice").on_hover_text("Draw the line where a plane cuts the surface").clicked() {
+                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Slice));
+                        ui.close();
+                    }
+                    if fits(NewModifier::Streaklines)
+                        && menu_item(ui, Icon::Streak, "Streaklines").on_hover_text("Lines for the points that pass through a box").clicked()
+                    {
+                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Streaklines));
+                        ui.close();
+                    }
+                    if fits(NewModifier::Streamlines)
+                        && menu_item(ui, Icon::Streamlines, "Streamlines")
+                            .on_hover_text("Lines that follow a vector, such as a velocity, through a volume mesh")
+                            .clicked()
+                    {
+                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Streamlines));
+                        ui.close();
+                    }
+                    if menu_item(ui, Icon::Funnel, "Threshold").on_hover_text("Keep only what has an attribute value in a range").clicked() {
+                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Threshold));
+                        ui.close();
+                    }
+                    if menu_item(ui, Icon::Move, "Transform").on_hover_text("Translate, rotate and scale the dataset").clicked() {
+                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Transform));
                         ui.close();
                     }
                 });
@@ -1131,24 +1131,24 @@ pub(crate) fn group_header(
         egui::Popup::context_menu(&label).close_behavior(keep_open).show(|ui| group_menu(ui, g, targets, has_parent, act));
         let (add, _) = modifier_button(ui, |ui| {
             for (label, hint, which) in [
-                ("Clip", "Cut away everything on one side of a plane, or outside a box, in every dataset of the group", NewModifier::ClipPlane),
-                ("Transform", "Translate, rotate and scale every dataset of the group together", NewModifier::Transform),
-                ("Slice", "Draw the line where a plane cuts the surface, in every dataset of the group", NewModifier::Slice),
-                ("Mirror", "A mirror image of every dataset of the group in a plane", NewModifier::Mirror),
-                ("Element quality", "Measure how good the elements of every dataset in the group are", NewModifier::Quality),
-                ("Iso-surface", "The surface where an attribute has one value, in every volume mesh of the group", NewModifier::Isosurface),
-                ("Threshold", "Keep only what has an attribute value in a range, in every dataset of the group", NewModifier::Threshold),
-                ("Glyphs", "Arrows for a vector attribute", NewModifier::Glyphs),
-                ("Calculator", "A new attribute computed from the others, for every dataset in the group", NewModifier::Calculator),
-                ("Face orientation", "Triangles seen from the front green, from behind red", NewModifier::FaceOrientation),
                 ("Axes", "A box with numbered ticks around all of the group", NewModifier::Axes),
-                ("Size", "Measure every dataset of the group", NewModifier::Size),
+                ("Calculator", "A new attribute computed from the others, for every dataset in the group", NewModifier::Calculator),
+                ("Clip", "Cut away everything on one side of a plane, or outside a box, in every dataset of the group", NewModifier::ClipPlane),
+                ("Compare", "Set an attribute against the same one of another sequence of particles, in every sequence of the group", NewModifier::Compare),
                 ("Displace", "Move the points of every dataset in the group by a vector", NewModifier::Displace),
+                ("Element quality", "Measure how good the elements of every dataset in the group are", NewModifier::Quality),
+                ("Face orientation", "Triangles seen from the front green, from behind red", NewModifier::FaceOrientation),
+                ("Glyphs", "Arrows for a vector attribute", NewModifier::Glyphs),
+                ("Iso-surface", "The surface where an attribute has one value, in every volume mesh of the group", NewModifier::Isosurface),
+                ("Mirror", "A mirror image of every dataset of the group in a plane", NewModifier::Mirror),
+                ("Outliers", "Mark the points that look wrong, in every point cloud of the group", NewModifier::Outliers),
                 ("Pathlines", "The paths of some particles of every sequence in the group", NewModifier::Pathlines),
+                ("Size", "Measure every dataset of the group", NewModifier::Size),
+                ("Slice", "Draw the line where a plane cuts the surface, in every dataset of the group", NewModifier::Slice),
                 ("Streaklines", "Lines for the points that pass through a box, in every sequence of the group", NewModifier::Streaklines),
                 ("Streamlines", "Lines that follow a vector through every volume mesh of the group", NewModifier::Streamlines),
-                ("Outliers", "Mark the points that look wrong, in every point cloud of the group", NewModifier::Outliers),
-                ("Compare", "Set an attribute against the same one of another sequence of particles, in every sequence of the group", NewModifier::Compare),
+                ("Threshold", "Keep only what has an attribute value in a range, in every dataset of the group", NewModifier::Threshold),
+                ("Transform", "Translate, rotate and scale every dataset of the group together", NewModifier::Transform),
             ] {
                 if !offered.contains(&which) { continue; }
                 if menu_item(ui, modifier_icon(which), label).on_hover_text(hint).clicked() {
