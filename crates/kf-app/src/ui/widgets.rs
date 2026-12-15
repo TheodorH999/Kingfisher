@@ -289,34 +289,39 @@ impl PickWindow {
                 *cursor = (*cursor).min(n - 1);
             }
             let moved = down || up;
-            for (row, &i) in matches.iter().enumerate() {
-                let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), egui::Sense::click());
-                if resp.hovered() && ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
-                    *cursor = row;
-                }
-                if row == *cursor {
-                    ui.painter().rect_filled(rect, 4.0, ui.visuals().selection.bg_fill);
-                    if moved {
-                        resp.scroll_to_me(None);
+            // Long lists scroll within what is left of the screen.
+            let max_height = (ctx.content_rect().bottom() - ui.cursor().top() - 40.0).clamp(120.0, 600.0);
+            egui::ScrollArea::vertical().max_height(max_height).auto_shrink([false, true]).show(ui, |ui| {
+                for (row, &i) in matches.iter().enumerate() {
+                    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), egui::Sense::click());
+                    if resp.hovered() && ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
+                        *cursor = row;
+                    }
+                    if row == *cursor {
+                        ui.painter().rect_filled(rect, 4.0, ui.visuals().selection.bg_fill);
+                        if moved {
+                            resp.scroll_to_me(None);
+                        }
+                    }
+                    let mut line = ui.new_child(
+                        egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(2.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)),
+                    );
+                    icon(&mut line, items[i].icon);
+                    // (The text must not take the click from the row, as a selectable label would.)
+                    line.add(
+                        egui::Label::new(egui::RichText::new(&items[i].label).color(if row == *cursor {
+                            ui.visuals().strong_text_color()
+                        } else {
+                            ui.visuals().text_color()
+                        }))
+                        .selectable(false)
+                        .sense(egui::Sense::hover()),
+                    );
+                    if resp.on_hover_text(&items[i].hint).clicked() {
+                        pick = Some(i);
                     }
                 }
-                let mut line =
-                    ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(2.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
-                icon(&mut line, items[i].icon);
-                // (The text must not take the click from the row, as a selectable label would.)
-                line.add(
-                    egui::Label::new(egui::RichText::new(&items[i].label).color(if row == *cursor {
-                        ui.visuals().strong_text_color()
-                    } else {
-                        ui.visuals().text_color()
-                    }))
-                    .selectable(false)
-                    .sense(egui::Sense::hover()),
-                );
-                if resp.on_hover_text(&items[i].hint).clicked() {
-                    pick = Some(i);
-                }
-            }
+            });
             if matches.is_empty() {
                 ui.weak("Nothing matches.");
             }
