@@ -497,36 +497,6 @@ impl App {
                 if render_button(ui, self.shot_open).on_hover_text("Save pictures and videos, with text on them if you like").clicked() {
                     self.shot_open = !self.shot_open;
                 }
-                ui.menu_button("Layout", |ui| {
-                    for (pane, name) in [(Pane::Datasets, "Datasets"), (Pane::Plot, "Over time"), (Pane::Timeline, "Timeline")] {
-                        let Some(i) = pane.hide_index() else { continue };
-                        let mut shown = !self.layout.hidden[i];
-                        if ui.checkbox(&mut shown, name).changed() {
-                            self.layout.hidden[i] = !shown;
-                        }
-                    }
-                    ui.separator();
-                    if ui
-                        .button("Add a 3D view")
-                        .on_hover_text("Another view of the scene beside this one: drag its tab to an edge of a view to split there")
-                        .clicked()
-                    {
-                        self.add_view = true;
-                        ui.close();
-                    }
-                    for v in &self.extra_views {
-                        if ui.button(format!("Close view {}", v.number())).clicked() {
-                            self.close_view = Some(v.number());
-                            ui.close();
-                        }
-                    }
-                    ui.checkbox(&mut self.edit_layout, "Edit the layout")
-                        .on_hover_text("Show the tabs of the tiles: drag one to an edge of a tile to split there, onto a tile to stack with it");
-                    if ui.button("Reset the layout").clicked() {
-                        self.reset_layout();
-                        ui.close();
-                    }
-                });
                 if ui.selectable_label(self.settings_open, "Settings").on_hover_text("Settings of Kingfisher itself").clicked() {
                     self.settings_open = !self.settings_open;
                 }
@@ -592,6 +562,33 @@ impl App {
                         .on_hover_text(format!("{name} is up: the view turns around it, and the floor and the light follow"));
                 }
             });
+            ui.separator();
+            ui.label("Layout");
+            for (pane, name) in [(Pane::Datasets, "Datasets"), (Pane::Plot, "Over time"), (Pane::Timeline, "Timeline")] {
+                let Some(i) = pane.hide_index() else { continue };
+                let mut shown = !self.layout.hidden[i];
+                if ui.checkbox(&mut shown, name).changed() {
+                    self.layout.hidden[i] = !shown;
+                }
+            }
+            if ui
+                .button("Add a 3D view")
+                .on_hover_text("Another view of the scene beside this one: drag its tab to an edge of a view to split there")
+                .clicked()
+            {
+                self.add_view = true;
+            }
+            let numbers: Vec<u32> = self.extra_views.iter().map(|v| v.number()).collect();
+            for n in numbers {
+                if ui.button(format!("Close view {n}")).clicked() {
+                    self.close_view = Some(n);
+                }
+            }
+            ui.checkbox(&mut self.edit_layout, "Edit the layout")
+                .on_hover_text("Show the tabs of the tiles: drag one to an edge of a tile to split there, onto a tile to stack with it");
+            if ui.button("Reset the layout").clicked() {
+                self.reset_layout();
+            }
             ui.separator();
             if ui
                 .button("Reset Kingfisher")
