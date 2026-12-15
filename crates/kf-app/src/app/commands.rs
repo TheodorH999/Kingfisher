@@ -55,6 +55,24 @@ pub(crate) enum Command {
     AddProtractor,
     AddGroup,
     ClearProbe,
+    OpenRecent,
+    /// Every dataset and ruler in the list.
+    SelectAll,
+    /// Remove the selected datasets and rulers.
+    DeleteSelection,
+    GroupSelection,
+    ShowAll,
+    HideAll,
+    CopyModifier,
+    PasteModifier,
+    RemoveModifier,
+    /// Color the selected dataset by the n-th of its choices (see [`App::color_choices`]).
+    ColorBy(u16),
+    Isometric,
+    /// The playback starts or ends at the frame shown; or plays everything again.
+    RangeStart,
+    RangeEnd,
+    RangeClear,
 }
 
 fn representation_name(r: Representation) -> &'static str {
@@ -118,8 +136,8 @@ impl Command {
             Command::PreviousFrame => "Previous frame".into(),
             Command::ToggleLoop => if app.session.timeline.looping { "Stop looping the playback" } else { "Loop the playback" }.into(),
             Command::ToggleVisible => {
-                let shown = app.selected_object().is_some_and(|o| o.style.visible);
-                on(shown, "the selected dataset")
+                let shown = app.selected_object().is_some_and(|o| o.style.visible) || app.selected_rows().iter().any(|r| app.row_shown(r));
+                on(shown, "the selection")
             }
             Command::Background => "Background color".into(),
             Command::History => "Show the history of edits".into(),
@@ -127,6 +145,20 @@ impl Command {
             Command::AddProtractor => "Add a protractor".into(),
             Command::AddGroup => "Add a group".into(),
             Command::ClearProbe => "Let go of the probed particle".into(),
+            Command::OpenRecent => "Open recent".into(),
+            Command::SelectAll => "Select all datasets and rulers".into(),
+            Command::DeleteSelection => "Delete the selection".into(),
+            Command::GroupSelection => "Group the selection".into(),
+            Command::ShowAll => "Show all datasets".into(),
+            Command::HideAll => "Hide all datasets".into(),
+            Command::CopyModifier => "Copy the selected modifier".into(),
+            Command::PasteModifier => format!("Paste {}", app.session.copied_modifier.as_ref().map_or("the copied modifier", |c| c.name())),
+            Command::RemoveModifier => "Remove the selected modifier".into(),
+            Command::ColorBy(i) => format!("Color by: {}", app.color_choices().get(i as usize).map_or("", |c| c.0.as_str())),
+            Command::Isometric => "Isometric view".into(),
+            Command::RangeStart => "Start the playback at this frame".into(),
+            Command::RangeEnd => "End the playback at this frame".into(),
+            Command::RangeClear => "Play all frames".into(),
         }
     }
 
@@ -166,13 +198,27 @@ impl Command {
             Command::NextFrame => ("One frame on in the sequence", "Right"),
             Command::PreviousFrame => ("One frame back in the sequence", "Left"),
             Command::ToggleLoop => ("Start again from the first frame when the playback reaches the end, or stop there", ""),
-            Command::ToggleVisible => ("Show or hide the selected dataset in the views", ""),
+            Command::ToggleVisible => ("Show or hide the selected datasets and rulers in the views", "H"),
             Command::Background => ("The color of the background of the views", ""),
             Command::History => ("The list of edits that can be undone", ""),
             Command::AddRuler => ("A line between two points you can drag, with its length", "A"),
             Command::AddProtractor => ("Two lines from a corner you can drag, with the angle between them", "A"),
             Command::AddGroup => ("A group in the list of datasets, to hold datasets and modifiers together", ""),
             Command::ClearProbe => ("Stop showing the values of the picked particle or cell", "Esc"),
+            Command::OpenRecent => ("Pick one of the files and folders opened before", ""),
+            Command::SelectAll => ("Select every dataset and ruler in the list, to move, hide or delete them together", ""),
+            Command::DeleteSelection => ("Remove the selected datasets and rulers", "X"),
+            Command::GroupSelection => ("Put the selected datasets and rulers into a new group", ""),
+            Command::ShowAll => ("Make every dataset visible", ""),
+            Command::HideAll => ("Hide every dataset", ""),
+            Command::CopyModifier => ("Copy the selected modifier, to paste onto another dataset or group", "Cmd/Ctrl+C"),
+            Command::PasteModifier => ("Add the copied modifier to the selected dataset or group", "Cmd/Ctrl+V"),
+            Command::RemoveModifier => ("Take the selected modifier (and those working on it) away", "X"),
+            Command::ColorBy(_) => ("What the selected dataset is colored by: a solid color, a coordinate, or an attribute", ""),
+            Command::Isometric => ("Look at the scene from a corner, with no perspective", ""),
+            Command::RangeStart => ("The first frame that plays, like Start in the timeline", ""),
+            Command::RangeEnd => ("The last frame that plays, like End in the timeline", ""),
+            Command::RangeClear => ("Play from the first to the last frame again", ""),
         };
         let key = match self {
             Command::LookAlong(0) => "3",
@@ -188,6 +234,7 @@ impl Command {
             Command::Open | Command::OpenSession => Icon::File,
             Command::OpenFolder => Icon::Folder,
             Command::PlotOverTime => Icon::Plot,
+            Command::OpenRecent => Icon::RecentFile,
             Command::AddRuler => Icon::Ruler,
             Command::AddProtractor => Icon::Protractor,
             Command::AddModifier(w) => modifier_icon(w),
@@ -244,15 +291,40 @@ impl Command {
             }
         }
         list.extend([Command::ToggleOutline, Command::ToggleRuler, Command::ToggleStats, Command::ToggleGrid, Command::ToggleOrtho]);
-        list.extend([Command::LookAlong(2), Command::LookAlong(1), Command::LookAlong(0), Command::FitView]);
+        list.extend([Command::LookAlong(2), Command::LookAlong(1), Command::LookAlong(0), Command::Isometric, Command::FitView]);
         if dataset.is_some() {
-            list.extend([Command::FocusSelection, Command::ToggleVisible]);
+            list.push(Command::FocusSelection);
+        }
+        if !app.selected_rows().is_empty() {
+            list.extend([Command::ToggleVisible, Command::DeleteSelection, Command::GroupSelection]);
+        }
+        if !session.datasets.is_empty() || !session.rulers.is_empty() {
+            list.push(Command::SelectAll);
+        }
+        if !session.datasets.is_empty() {
+            list.extend([Command::ShowAll, Command::HideAll]);
+        }
+        if !app.recent.is_empty() {
+            list.push(Command::OpenRecent);
+        }
+        list.extend((0..app.color_choices().len() as u16).map(Command::ColorBy));
+        if let Some((owner, m)) = app.selected_mod
+            && session.modifiers_of(owner).is_some_and(|ms| ms.iter().any(|x| x.id == m))
+        {
+            list.extend([Command::CopyModifier, Command::RemoveModifier]);
+        }
+        if session.copied_modifier.is_some() && app.modifier_target().0.is_some() {
+            list.push(Command::PasteModifier);
         }
         if session.probe.is_some() {
             list.push(Command::ClearProbe);
         }
         if session.timeline.times.len() > 1 {
             list.extend([Command::PlayPause, Command::NextFrame, Command::PreviousFrame, Command::FirstFrame, Command::LastFrame, Command::ToggleLoop]);
+            list.extend([Command::RangeStart, Command::RangeEnd]);
+            if session.timeline.start.is_some() || session.timeline.end.is_some() {
+                list.push(Command::RangeClear);
+            }
         }
         if dataset.is_some_and(|d| d.is_animated()) && loaded {
             list.push(Command::PlotOverTime);
@@ -328,13 +400,7 @@ impl Command {
             Command::NextFrame => app.session.timeline.step(1),
             Command::PreviousFrame => app.session.timeline.step(-1),
             Command::ToggleLoop => app.session.timeline.looping = !app.session.timeline.looping,
-            Command::ToggleVisible => {
-                if let Some(o) = app.selected.and_then(|id| app.session.datasets.iter().find(|d| d.id == id)).and_then(|d| d.object)
-                    && let Some(o) = app.session.renderer.object_mut(o)
-                {
-                    o.style.visible = !o.style.visible;
-                }
-            }
+            Command::ToggleVisible => app.toggle_selection_visible(),
             Command::Background => app.bg_open = true,
             Command::History => app.history_open = true,
             Command::AddRuler => app.add_measure(false),
@@ -344,11 +410,119 @@ impl Command {
                 app.session.selected_group = Some(id);
             }
             Command::ClearProbe => app.session.probe = None,
+            Command::OpenRecent => {
+                app.add_pick.toggle(ctx);
+                app.add_pick.opened_at = Some(ctx.content_rect().center() - egui::vec2(170.0, 160.0));
+                app.add_recent = true;
+            }
+            Command::SelectAll => {
+                let rows: Vec<ListRow> = app.list_order.iter().copied().filter(|r| matches!(r, ListRow::Dataset(_) | ListRow::Ruler(_))).collect();
+                app.select_all(&rows);
+            }
+            Command::DeleteSelection => app.delete_selection(),
+            Command::GroupSelection => {
+                let rows = app.selected_rows();
+                let group = app.session.new_group();
+                for row in rows {
+                    match row {
+                        ListRow::Dataset(id) => app.session.assign_group(id, Some(group)),
+                        ListRow::Ruler(id) => app.session.assign_ruler_group(id, Some(group)),
+                        _ => {}
+                    }
+                }
+                (app.selected, app.selected_ruler, app.selected_mod, app.session.selected_group) = (None, None, None, Some(group));
+            }
+            Command::ShowAll | Command::HideAll => {
+                let show = self == Command::ShowAll;
+                for o in app.session.datasets.iter().filter_map(|d| d.object).collect::<Vec<_>>() {
+                    if let Some(o) = app.session.renderer.object_mut(o) {
+                        o.style.visible = show;
+                    }
+                }
+            }
+            Command::CopyModifier => {
+                if let Some((owner, m)) = app.selected_mod
+                    && app.session.copy_modifier(owner, m)
+                {
+                    ctx.copy_text(format!("Kingfisher modifier: {}", app.session.copied_modifier.as_ref().map_or("", |c| c.name())));
+                }
+            }
+            Command::PasteModifier => {
+                if let (Some(owner), _) = app.modifier_target()
+                    && let Some(m) = app.session.paste_modifier(owner)
+                {
+                    app.session.selected_group = None;
+                    app.selected_mod = Some((owner, m));
+                    if let ModOwner::Dataset(ds) = owner {
+                        app.selected = Some(ds);
+                    }
+                }
+            }
+            Command::RemoveModifier => {
+                if let Some((owner, m)) = app.selected_mod {
+                    app.session.remove_modifier(owner, m);
+                    app.selected_mod = None;
+                }
+            }
+            Command::ColorBy(i) => {
+                if let Some((_, by)) = app.color_choices().into_iter().nth(i as usize)
+                    && let Some(d) = app.selected.and_then(|id| app.session.datasets.iter_mut().find(|d| d.id == id))
+                {
+                    d.color_by = by;
+                }
+            }
+            Command::Isometric => app.look_from(Vec3::new(1.0, -1.0, 1.0).normalize()),
+            Command::RangeStart | Command::RangeEnd => {
+                let tl = &mut app.session.timeline;
+                if let Some(&t) = tl.times.get(tl.cur) {
+                    if self == Command::RangeStart {
+                        tl.start = Some(t);
+                    } else {
+                        tl.end = Some(t);
+                    }
+                }
+            }
+            Command::RangeClear => (app.session.timeline.start, app.session.timeline.end) = (None, None),
         }
     }
 }
 
 impl App {
+    /// Whether a dataset or ruler row is shown now.
+    fn row_shown(&self, row: &ListRow) -> bool {
+        match row {
+            ListRow::Dataset(id) => self
+                .session
+                .datasets
+                .iter()
+                .find(|d| d.id == *id)
+                .and_then(|d| d.object)
+                .and_then(|o| self.session.renderer.object(o))
+                .is_some_and(|o| o.style.visible),
+            ListRow::Ruler(id) => self.session.rulers.iter().any(|r| r.id == *id && r.visible),
+            _ => false,
+        }
+    }
+
+    /// What the selected dataset can be colored by, other than as it is now: a solid color, file colors, a coordinate,
+    /// a vector (by its length) or a scalar attribute.
+    pub(crate) fn color_choices(&self) -> Vec<(String, ColorBy)> {
+        let Some(d) = self.selected.and_then(|id| self.session.datasets.iter().find(|d| d.id == id)) else { return vec![] };
+        let Some(o) = d.object.and_then(|o| self.session.renderer.object(o)) else { return vec![] };
+        let groups = kf_core::vector_groups(&d.attr_names);
+        let grouped: Vec<usize> = groups.iter().flat_map(|(_, idx)| idx.iter().copied()).collect();
+        let mut all = vec![("Solid color".to_string(), ColorBy::Solid)];
+        if o.has_colors {
+            all.push(("File colors".into(), ColorBy::FileColors));
+        }
+        all.extend(Axis::ALL.iter().map(|a| (format!("{} coordinate", a.name()), ColorBy::Coordinate(*a))));
+        all.extend(groups.iter().map(|(g, _)| (g.clone(), ColorBy::Attribute(kf_core::magnitude_name(g)))));
+        all.extend(d.attr_names.iter().enumerate().filter(|(i, _)| !grouped.contains(i)).map(|(_, n)| (n.clone(), ColorBy::Attribute(n.clone()))));
+        all.extend(d.size_attr_names().into_iter().map(|n| (n.clone(), ColorBy::Attribute(n))));
+        all.retain(|(_, by)| *by != d.color_by);
+        all
+    }
+
     /// The renderer's object of the selected dataset.
     fn selected_object(&self) -> Option<&kf_render::SceneObject> {
         let o = self.selected.and_then(|id| self.session.datasets.iter().find(|d| d.id == id))?.object?;
@@ -380,9 +554,12 @@ impl App {
         let items: Vec<PickItem> = commands.iter().map(|c| c.item(self)).collect();
         if let Some(i) = self.command_pick.show(ctx, header, None, &items) {
             self.command_pick.open = false;
-            self.recent_commands.retain(|c| *c != commands[i]);
-            self.recent_commands.insert(0, commands[i]);
-            self.recent_commands.truncate(12);
+            // (What a color choice means depends on the dataset, so it is not remembered.)
+            if !matches!(commands[i], Command::ColorBy(_)) {
+                self.recent_commands.retain(|c| *c != commands[i]);
+                self.recent_commands.insert(0, commands[i]);
+                self.recent_commands.truncate(12);
+            }
             commands[i].run(self, ctx, rs);
         }
     }
@@ -432,6 +609,20 @@ mod tests {
             Command::AddProtractor,
             Command::AddGroup,
             Command::ClearProbe,
+            Command::OpenRecent,
+            Command::SelectAll,
+            Command::DeleteSelection,
+            Command::GroupSelection,
+            Command::ShowAll,
+            Command::HideAll,
+            Command::CopyModifier,
+            Command::PasteModifier,
+            Command::RemoveModifier,
+            Command::ColorBy(0),
+            Command::Isometric,
+            Command::RangeStart,
+            Command::RangeEnd,
+            Command::RangeClear,
         ];
         all.extend((0..3).map(Command::LookAlong));
         all.extend((0..3).map(Command::Panel));

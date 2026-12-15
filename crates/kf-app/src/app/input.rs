@@ -327,6 +327,15 @@ impl App {
         }
     }
 
+    /// Select every row of `rows` (datasets and rulers).
+    pub(crate) fn select_all(&mut self, rows: &[ListRow]) {
+        let Some(&first) = rows.first() else { return };
+        self.select_row(Some(first));
+        self.marked = rows[1..].to_vec();
+        self.marked_for = Some(first);
+        self.range_end = None;
+    }
+
     /// H: hide all that is selected (datasets and rulers); when all of it is hidden already, show it.
     pub(crate) fn toggle_selection_visible(&mut self) {
         let rows = self.selected_rows();
