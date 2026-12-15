@@ -145,7 +145,7 @@ pub(crate) fn shortcut_table() -> Vec<(&'static str, Vec<(String, &'static str)>
             "Editing",
             vec![
                 row("Up, Down", "Select the previous or next row of the list"),
-                row("A", "Add data, a ruler or a protractor"),
+                row("A", "Add data, a plot over time, a ruler or a protractor"),
                 row("R", "Reload: changed files, new frames and new files in opened folders"),
                 row("M", "Add a modifier"),
                 row("H", "Hide or show the selection"),
