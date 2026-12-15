@@ -1887,7 +1887,7 @@ dependencies = [
 
 [[package]]
 name = "kf-app"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "ab_glyph",
  "bytemuck",
@@ -1908,7 +1908,7 @@ dependencies = [
 
 [[package]]
 name = "kf-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "glam",
  "rustc-hash 2.1.3",
@@ -1916,7 +1916,7 @@ dependencies = [
 
 [[package]]
 name = "kf-io"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "glam",
  "kf-core",
@@ -1927,7 +1927,7 @@ dependencies = [
 
 [[package]]
 name = "kf-render"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "bytemuck",
  "eframe",

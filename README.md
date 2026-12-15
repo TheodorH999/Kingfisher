@@ -55,6 +55,7 @@ Use release builds: debug builds are much slower with large data.
 - Several datasets at once, arranged in groups
 - Copy the display settings of one dataset and paste them on others
 - Timeline with playback for sequences
+- A layout of tiles: extra 3D views, plot over time can be dragged, split, stacked and resized. Sessions keep the layout
 
 **Modifiers** (press `M`; only those that fit the selected data are offered. On a group, what fits any member is offered, and it acts on the members that can use it. They can be copied and pasted on other datasets and groups)
 
@@ -68,7 +69,7 @@ Use release builds: debug builds are much slower with large data.
 | Displace | Moves points by a vector times a factor, e.g. a structural displacement |
 | Iso-surface | The surface inside a volume mesh where an attribute (also a calculated one, such as `q_criterion`) has a value, for up to 16 levels at once, each with its own opacity. It carries the mesh's data, so it can be colored by any of it |
 | Streamlines | Lines that follow a vector (a velocity, say) through a volume mesh, from seed points spread through a box, forward and optionally backward. They end at the walls and where the flow stops, and can be colored by the mesh's data or by the vector's magnitude |
-| Threshold | Keeps only what has an attribute value in a range |
+| Threshold | Keeps only what has an attribute value in a range, or what lies outside it |
 | Glyphs | Arrows for a vector attribute |
 | Calculator | New attributes from expressions such as ``sqrt(vx^2 + vy^2)`` or `` `v magnitude` * 2 ``, with `von_mises(stress)` and `q_criterion(grad_u)` for tensors |
 | Element quality | How good the elements are: edge ratio, smallest and largest angle, and the scaled Jacobian (below 0: turned inside out). Volume meshes get them for every cell as data to color or threshold by; a surface mesh gets the worst value of the triangles at each vertex. A summary is shown, with the number of inverted elements |
@@ -94,6 +95,7 @@ Use release builds: debug builds are much slower with large data.
 - Reload (`R`) files that were written again (settings and modifiers stay), pick up the new frames of sequences and new files in opened folders
 - Sessions: save and reopen the whole setup; the last session is saved automatically
 - Undo and redo of changes to datasets, groups and modifiers, with a history list to jump to any step
+- A command palette (`Cmd/Ctrl+Shift+P`) for nearly everythin all functionalities in the app
 - Recently opened files
 
 ## Controls
@@ -111,12 +113,12 @@ Floating windows (Render, shortcuts, background, history, the add menus) close o
 
 | Key | |
 | --- | --- |
-| `↑` `↓` | Select the previous or next row of the list |
-| `Cmd/Ctrl+Shift+P` | Command palette: type to search every action (representation, view mode, camera, layout, modifiers, session, ...) and run it |
+| `↑` `↓` | Select the previous or next row of the list (with `Shift`: extend the selection) |
+| `Cmd/Ctrl+Shift+P` | Command palette: lists the commands used so far; type to search every action (representation, color, view mode, camera, layout, modifiers and their settings, session, ...) and run it |
 | `A` | Add data, a plot over time, a 3D view, a ruler or a protractor |
 | `R` | Reload everything that changed on disk |
 | `M` | Add a modifier |
-| `H` | Hide or show the selection |
+| `H` | Hide or show the selected rows |
 | `X`, `Delete` | Remove the selection |
 | `Space` | Play or pause |
 | `←` `→` | Previous or next frame (with `Shift`: first or last) |
