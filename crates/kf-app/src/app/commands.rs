@@ -85,7 +85,7 @@ pub(crate) enum Command {
     ColorRange,
     /// Back to the range of what is shown.
     AutoRange,
-    /// Switch the selected modifier on or off.
+    /// Hide or show the selected modifier (switch it off or on).
     ToggleModifier,
     /// The selected clip's shape: 0 plane, 1 box.
     ClipShape(u8),
@@ -211,7 +211,7 @@ impl Command {
             Command::AutoRange => "Color range: automatic".into(),
             Command::ToggleModifier => {
                 let enabled = app.selected_modifier().is_some_and(|m| m.enabled);
-                format!("{} the selected modifier", if enabled { "Switch off" } else { "Switch on" })
+                format!("{} the selected modifier", if enabled { "Hide" } else { "Show" })
             }
             Command::ClipShape(s) => format!("Clip shape: {}", ["Plane", "Box"][s.min(1) as usize]),
             Command::ClipNormal(a) => format!("Clip normal: {}", AXES[a as usize]),
@@ -220,7 +220,10 @@ impl Command {
             Command::ClipOffset => "Clip: offset of the plane".into(),
             Command::ClipCenter => "Clip: center on the dataset".into(),
             Command::ClipCrinkle => on(app.selected_clip().is_some_and(|c| c.crinkle), "crinkle clip").replace("Hide", "Stop").replace("Show", "Use"),
-            Command::ClipShowWidget => on(app.selected_clip().is_some_and(|c| c.show_widget), "the clip in the viewport"),
+            Command::ClipShowWidget => {
+                let boxed = app.selected_clip().is_some_and(|c| matches!(c.shape, session::ClipShape::Box { .. }));
+                on(app.selected_clip().is_some_and(|c| c.show_widget), if boxed { "clip box in the viewport" } else { "clip plane in the viewport" })
+            }
             Command::ThresholdAttribute(i) => format!("Threshold by: {}", app.threshold_choices().get(i as usize).map_or("", |c| c.0.as_str())),
             Command::ThresholdInvert => "Threshold: keep what is outside the range".into(),
             Command::ThresholdLog => "Threshold: logarithmic histogram".into(),
@@ -294,7 +297,7 @@ impl Command {
             Command::LockRange => ("Keep one color range and bounds for all frames of the sequence", ""),
             Command::ColorRange => ("Type the lowest and highest value of the colormap", ""),
             Command::AutoRange => ("Back to the color range of what is shown", ""),
-            Command::ToggleModifier => ("Switch the selected modifier on or off, without removing it", ""),
+            Command::ToggleModifier => ("Hide or show the selected modifier: its eye in the list, which switches it off or on without removing it", ""),
             Command::ClipShape(_) => ("What the selected clip cuts with: a plane or a box", ""),
             Command::ClipNormal(_) => ("Put the clip plane perpendicular to an axis", ""),
             Command::ClipNormalView => ("Put the clip plane across the view direction, keeping what is nearer to the camera", ""),
