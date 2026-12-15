@@ -438,6 +438,9 @@ impl App {
         if clicked_away(ctx, "keys", None) {
             self.keys_open = false;
         }
+        if clicked_away(ctx, "modifier edit", None) {
+            self.mod_edit_open = false;
+        }
         if clicked_away(ctx, "color range", None) {
             self.range_open = false;
         }

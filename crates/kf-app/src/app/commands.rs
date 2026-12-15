@@ -85,6 +85,34 @@ pub(crate) enum Command {
     ColorRange,
     /// Back to the range of what is shown.
     AutoRange,
+    /// Switch the selected modifier on or off.
+    ToggleModifier,
+    /// The selected clip's shape: 0 plane, 1 box.
+    ClipShape(u8),
+    /// A plane perpendicular to the X, Y or Z axis (0, 1, 2).
+    ClipNormal(u8),
+    ClipNormalView,
+    ClipFlip,
+    /// The window to set how far along its normal the plane is.
+    ClipOffset,
+    ClipCenter,
+    ClipCrinkle,
+    ClipShowWidget,
+    /// The selected threshold looks at the n-th of its choices (see [`App::threshold_choices`]).
+    ThresholdAttribute(u16),
+    ThresholdInvert,
+    ThresholdLog,
+    ThresholdWhole,
+    /// The window to type the range that passes into.
+    ThresholdRange,
+}
+
+/// What the small window of a modifier's number is about.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub(crate) enum ModEdit {
+    #[default]
+    ClipOffset,
+    ThresholdRange,
 }
 
 fn representation_name(r: Representation) -> &'static str {
@@ -181,6 +209,23 @@ impl Command {
             Command::LockRange => "Color range of the whole sequence".into(),
             Command::ColorRange => "Color range: set minimum and maximum".into(),
             Command::AutoRange => "Color range: automatic".into(),
+            Command::ToggleModifier => {
+                let enabled = app.selected_modifier().is_some_and(|m| m.enabled);
+                format!("{} the selected modifier", if enabled { "Switch off" } else { "Switch on" })
+            }
+            Command::ClipShape(s) => format!("Clip shape: {}", ["Plane", "Box"][s.min(1) as usize]),
+            Command::ClipNormal(a) => format!("Clip normal: {}", AXES[a as usize]),
+            Command::ClipNormalView => "Clip normal: along the view".into(),
+            Command::ClipFlip => "Clip: flip (keep the other side)".into(),
+            Command::ClipOffset => "Clip: offset of the plane".into(),
+            Command::ClipCenter => "Clip: center on the dataset".into(),
+            Command::ClipCrinkle => on(app.selected_clip().is_some_and(|c| c.crinkle), "crinkle clip").replace("Hide", "Stop").replace("Show", "Use"),
+            Command::ClipShowWidget => on(app.selected_clip().is_some_and(|c| c.show_widget), "the clip in the viewport"),
+            Command::ThresholdAttribute(i) => format!("Threshold by: {}", app.threshold_choices().get(i as usize).map_or("", |c| c.0.as_str())),
+            Command::ThresholdInvert => "Threshold: keep what is outside the range".into(),
+            Command::ThresholdLog => "Threshold: logarithmic histogram".into(),
+            Command::ThresholdWhole => "Threshold: the whole range".into(),
+            Command::ThresholdRange => "Threshold: set from and to".into(),
         }
     }
 
@@ -249,6 +294,20 @@ impl Command {
             Command::LockRange => ("Keep one color range and bounds for all frames of the sequence", ""),
             Command::ColorRange => ("Type the lowest and highest value of the colormap", ""),
             Command::AutoRange => ("Back to the color range of what is shown", ""),
+            Command::ToggleModifier => ("Switch the selected modifier on or off, without removing it", ""),
+            Command::ClipShape(_) => ("What the selected clip cuts with: a plane or a box", ""),
+            Command::ClipNormal(_) => ("Put the clip plane perpendicular to an axis", ""),
+            Command::ClipNormalView => ("Put the clip plane across the view direction, keeping what is nearer to the camera", ""),
+            Command::ClipFlip => ("Keep the other side of the clip plane", ""),
+            Command::ClipOffset => ("Slide the clip plane along its normal over the extent of the data", ""),
+            Command::ClipCenter => ("Move the clip plane (or box) to the middle of the dataset", ""),
+            Command::ClipCrinkle => ("Volume meshes: keep every cell the plane touches whole, with a stepped surface", ""),
+            Command::ClipShowWidget => ("Draw the clip plane or box in the viewport, with its handles", ""),
+            Command::ThresholdAttribute(_) => ("The attribute the selected threshold filters by", ""),
+            Command::ThresholdInvert => ("Keep what lies outside the range instead of inside it", ""),
+            Command::ThresholdLog => ("Spread the histogram and its handles over the orders of magnitude", ""),
+            Command::ThresholdWhole => ("Let everything pass: from the lowest to the highest value", ""),
+            Command::ThresholdRange => ("Type the lowest and highest value that passes", ""),
         };
         let key = match self {
             Command::LookAlong(0) => "3",
@@ -357,6 +416,34 @@ impl Command {
             && session.modifiers_of(owner).is_some_and(|ms| ms.iter().any(|x| x.id == m))
         {
             list.extend([Command::CopyModifier, Command::RemoveModifier]);
+        }
+        if app.selected_modifier().is_some() {
+            list.push(Command::ToggleModifier);
+        }
+        if let Some(clip) = app.selected_clip() {
+            let is_clip = matches!(app.selected_modifier().map(|m| &m.kind), Some(ModifierKind::ClipPlane(_)));
+            let boxed = matches!(clip.shape, session::ClipShape::Box { .. });
+            let plane = matches!(clip.shape, session::ClipShape::Plane);
+            if is_clip {
+                list.extend((0..2).filter(|s| (*s == 0) != plane).map(Command::ClipShape));
+            }
+            if plane || !is_clip {
+                list.extend([Command::ClipNormal(0), Command::ClipNormal(1), Command::ClipNormal(2), Command::ClipNormalView]);
+                if is_clip {
+                    list.push(Command::ClipFlip);
+                }
+                list.push(Command::ClipOffset);
+            }
+            if plane || boxed || !is_clip {
+                list.extend([Command::ClipCenter, Command::ClipShowWidget]);
+            }
+            if is_clip && plane && dataset.is_some_and(|d| d.has_cells()) {
+                list.push(Command::ClipCrinkle);
+            }
+        }
+        if app.selected_threshold().is_some() {
+            list.extend((0..app.threshold_choices().len() as u16).map(Command::ThresholdAttribute));
+            list.extend([Command::ThresholdInvert, Command::ThresholdLog, Command::ThresholdWhole, Command::ThresholdRange]);
         }
         if session.copied_modifier.is_some() && app.modifier_target().0.is_some() {
             list.push(Command::PasteModifier);
@@ -560,6 +647,85 @@ impl Command {
                 }
             }
             Command::ColorRange => app.range_open = true,
+            Command::ToggleModifier => {
+                if let Some(m) = app.selected_modifier_mut() {
+                    m.enabled = !m.enabled;
+                }
+            }
+            Command::ClipShape(s) => {
+                let bounds = app.selected_mod.and_then(|(owner, _)| app.session.owner_bounds(owner));
+                if let Some(c) = app.selected_clip_mut() {
+                    c.shape = if s == 1 {
+                        let (center, size) = bounds.map_or((c.origin, Vec3::ONE), |b| (b.center(), b.max - b.min));
+                        session::ClipShape::Box { center, size }
+                    } else {
+                        session::ClipShape::Plane
+                    };
+                }
+            }
+            Command::ClipNormal(a) => {
+                if let Some(c) = app.selected_clip_mut() {
+                    c.normal = [Vec3::X, Vec3::Y, Vec3::Z][a as usize];
+                }
+            }
+            Command::ClipNormalView => {
+                let view = (app.camera.target - app.camera.eye()).normalize_or(Vec3::X);
+                if let Some(c) = app.selected_clip_mut() {
+                    c.normal = view;
+                }
+            }
+            Command::ClipFlip => {
+                if let Some(c) = app.selected_clip_mut() {
+                    c.invert = !c.invert;
+                }
+            }
+            Command::ClipCenter => {
+                let bounds = app.selected_mod.and_then(|(owner, _)| app.session.owner_bounds(owner));
+                if let (Some(b), Some(c)) = (bounds, app.selected_clip_mut()) {
+                    match &mut c.shape {
+                        session::ClipShape::Box { center, .. } => *center = b.center(),
+                        _ => c.origin = b.center(),
+                    }
+                }
+            }
+            Command::ClipCrinkle => {
+                if let Some(c) = app.selected_clip_mut() {
+                    c.crinkle = !c.crinkle;
+                }
+            }
+            Command::ClipShowWidget => {
+                if let Some(c) = app.selected_clip_mut() {
+                    c.show_widget = !c.show_widget;
+                }
+            }
+            Command::ClipOffset | Command::ThresholdRange => {
+                app.mod_edit = if self == Command::ClipOffset { ModEdit::ClipOffset } else { ModEdit::ThresholdRange };
+                app.mod_edit_open = true;
+            }
+            Command::ThresholdAttribute(i) => {
+                if let Some((name, range)) = app.threshold_choices().into_iter().nth(i as usize)
+                    && let Some(t) = app.selected_threshold_mut()
+                {
+                    t.attribute = Some(name);
+                    (t.lo, t.hi) = range;
+                }
+            }
+            Command::ThresholdInvert => {
+                if let Some(t) = app.selected_threshold_mut() {
+                    t.invert = !t.invert;
+                }
+            }
+            Command::ThresholdLog => {
+                if let Some(t) = app.selected_threshold_mut() {
+                    t.log = !t.log;
+                }
+            }
+            Command::ThresholdWhole => {
+                let range = app.selected_threshold().and_then(|t| t.attribute.clone()).and_then(|a| app.threshold_range_of(&a));
+                if let (Some(r), Some(t)) = (range, app.selected_threshold_mut()) {
+                    (t.lo, t.hi) = r;
+                }
+            }
         }
     }
 }
@@ -616,6 +782,125 @@ impl App {
     fn selected_object_mut(&mut self) -> Option<&mut kf_render::SceneObject> {
         let o = self.selected.and_then(|id| self.session.datasets.iter().find(|d| d.id == id))?.object?;
         self.session.renderer.object_mut(o)
+    }
+
+    /// The selected modifier, if it still exists.
+    pub(crate) fn selected_modifier(&self) -> Option<&Modifier> {
+        let (owner, id) = self.selected_mod?;
+        self.session.modifiers_of(owner)?.iter().find(|m| m.id == id)
+    }
+
+    fn selected_modifier_mut(&mut self) -> Option<&mut Modifier> {
+        let (owner, id) = self.selected_mod?;
+        self.session.modifiers_of_mut(owner)?.iter_mut().find(|m| m.id == id)
+    }
+
+    /// The selected modifier's plane or box: of a clip, a slice or a mirror.
+    pub(crate) fn selected_clip(&self) -> Option<&session::ClipPlane> {
+        match &self.selected_modifier()?.kind {
+            ModifierKind::ClipPlane(c) | ModifierKind::Slice(c) | ModifierKind::Mirror(c) => Some(c),
+            _ => None,
+        }
+    }
+
+    fn selected_clip_mut(&mut self) -> Option<&mut session::ClipPlane> {
+        match &mut self.selected_modifier_mut()?.kind {
+            ModifierKind::ClipPlane(c) | ModifierKind::Slice(c) | ModifierKind::Mirror(c) => Some(c),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn selected_threshold(&self) -> Option<&session::Threshold> {
+        match &self.selected_modifier()?.kind {
+            ModifierKind::Threshold(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    fn selected_threshold_mut(&mut self) -> Option<&mut session::Threshold> {
+        match &mut self.selected_modifier_mut()?.kind {
+            ModifierKind::Threshold(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// The lowest and highest value of an attribute of what the selected modifier works on.
+    fn threshold_range_of(&self, attribute: &str) -> Option<(f32, f32)> {
+        let (owner, _) = self.selected_mod?;
+        self.session.owner_attributes(owner).into_iter().find(|(n, _)| n == attribute).map(|a| a.1)
+    }
+
+    /// The attributes the selected threshold could filter by instead of the one it has, with their ranges.
+    pub(crate) fn threshold_choices(&self) -> Vec<(String, (f32, f32))> {
+        let Some((owner, _)) = self.selected_mod else { return vec![] };
+        let current = self.selected_threshold().and_then(|t| t.attribute.clone());
+        self.session.owner_attributes(owner).into_iter().filter(|(n, _)| Some(n) != current.as_ref()).collect()
+    }
+
+    /// The small window of a clip's offset or a threshold's range.
+    pub(crate) fn modifier_edit_window(&mut self, ctx: &egui::Context) {
+        if !self.mod_edit_open {
+            return;
+        }
+        let Some((owner, id)) = self.selected_mod else {
+            self.mod_edit_open = false;
+            return;
+        };
+        let bounds = self.session.owner_bounds(owner);
+        let limits = match self.mod_edit {
+            ModEdit::ThresholdRange => self.selected_threshold().and_then(|t| t.attribute.clone()).and_then(|a| self.threshold_range_of(&a)),
+            ModEdit::ClipOffset => None,
+        };
+        let edit = self.mod_edit;
+        let Some(m) = self.session.modifiers_of_mut(owner).and_then(|ms| ms.iter_mut().find(|m| m.id == id)) else {
+            self.mod_edit_open = false;
+            return;
+        };
+        let mut open = true;
+        let title = if edit == ModEdit::ClipOffset { "Clip offset" } else { "Threshold range" };
+        let shown = egui::Window::new(title).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| match &mut m.kind {
+            ModifierKind::ClipPlane(c) | ModifierKind::Slice(c) | ModifierKind::Mirror(c) => {
+                let n = c.normal.try_normalize().unwrap_or(Vec3::X);
+                let Some(b) = bounds else {
+                    ui.label("There is nothing to measure against yet.");
+                    return;
+                };
+                let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+                for i in 0..8 {
+                    let corner = Vec3::new(
+                        if i & 1 == 0 { b.min.x } else { b.max.x },
+                        if i & 2 == 0 { b.min.y } else { b.max.y },
+                        if i & 4 == 0 { b.min.z } else { b.max.z },
+                    );
+                    lo = lo.min(n.dot(corner));
+                    hi = hi.max(n.dot(corner));
+                }
+                if hi > lo {
+                    let before = n.dot(c.origin);
+                    let mut at = before;
+                    if ui.add(egui::Slider::new(&mut at, lo..=hi).text("offset")).changed() {
+                        c.origin += n * (at - before);
+                    }
+                }
+            }
+            ModifierKind::Threshold(t) => {
+                let speed = limits.map_or(0.01, |(a, b)| ((b - a) * 0.01).max(1e-6));
+                ui.horizontal(|ui| {
+                    committed_drag(ui, &mut t.lo, speed, "from ");
+                    committed_drag(ui, &mut t.hi, speed, "to ");
+                    if let Some(r) = limits
+                        && ui.small_button("Whole range").clicked()
+                    {
+                        (t.lo, t.hi) = r;
+                    }
+                });
+            }
+            _ => {}
+        });
+        if let Some(w) = shown {
+            note_window(ctx, "modifier edit", w.response.rect);
+        }
+        self.mod_edit_open = open;
     }
 
     /// The window to type the color range into.
@@ -765,8 +1050,22 @@ mod tests {
             Command::LockRange,
             Command::ColorRange,
             Command::AutoRange,
+            Command::ToggleModifier,
+            Command::ClipShape(1),
+            Command::ClipNormalView,
+            Command::ClipFlip,
+            Command::ClipOffset,
+            Command::ClipCenter,
+            Command::ClipCrinkle,
+            Command::ClipShowWidget,
+            Command::ThresholdAttribute(0),
+            Command::ThresholdInvert,
+            Command::ThresholdLog,
+            Command::ThresholdWhole,
+            Command::ThresholdRange,
         ];
         all.extend((0..3).map(Command::LookAlong));
+        all.extend((0..3).map(Command::ClipNormal));
         all.extend((0..3).map(Command::Panel));
         all.extend(MODIFIERS.iter().map(|w| Command::AddModifier(*w)));
         for c in &all {

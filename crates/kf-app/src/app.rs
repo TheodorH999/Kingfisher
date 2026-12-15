@@ -122,6 +122,9 @@ pub(crate) struct App {
     pub(crate) settings_open: bool,
     /// The window for the minimum and maximum of the color range.
     pub(crate) range_open: bool,
+    /// The window for a clip's offset or a threshold's range, and which of them.
+    pub(crate) mod_edit_open: bool,
+    pub(crate) mod_edit: commands::ModEdit,
     /// Where the Settings button is, so that a click on it is not a click away from the window.
     pub(crate) settings_button: egui::Rect,
     pub(crate) shot: capture::ShotSettings,
@@ -178,6 +181,7 @@ impl eframe::App for App {
         self.add_window(&ctx);
         self.command_window(&ctx, &rs);
         self.range_window(&ctx);
+        self.modifier_edit_window(&ctx);
         self.welcome_window(&ctx);
         self.colormap_maker_window(&ctx, &rs);
         self.delete_asked_colormap(&ctx);
@@ -289,6 +293,8 @@ impl App {
             cmap_maker: Default::default(),
             settings_open: false,
             range_open: false,
+            mod_edit_open: false,
+            mod_edit: commands::ModEdit::default(),
             settings_button: egui::Rect::NOTHING,
             shot: Default::default(),
             export: None,
