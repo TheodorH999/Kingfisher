@@ -596,7 +596,7 @@ impl App {
                     self.close_view = Some(n);
                 }
             }
-            ui.checkbox(&mut self.edit_layout, "Edit the layout")
+            ui.checkbox(&mut self.edit_layout, "Edit window layout")
                 .on_hover_text("Show the tabs of the tiles: drag one to an edge of a tile to split there, onto a tile to stack with it");
             if ui.button("Reset the layout").clicked() {
                 self.reset_layout();
