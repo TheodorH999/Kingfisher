@@ -256,6 +256,8 @@ pub struct Dataset {
     pub(in crate::session) volume: Option<Arc<Volume>>,
     /// The same cells with the size of each cell as data (while a size modifier is on).
     pub(in crate::session) sized_volume: Option<Arc<Volume>>,
+    /// The transform the sizes of `sized_volume` were measured with.
+    pub(in crate::session) sized_model: glam::Mat4,
     /// The grid of the cells while the dataset is shown as a volume.
     pub(in crate::session) volume_view: Option<VolumeView>,
     /// What a size modifier found out, and for which frame.
@@ -345,6 +347,7 @@ impl Dataset {
             keep_range: false,
             hist_cache: None,
             sized_volume: None,
+            sized_model: glam::Mat4::IDENTITY,
             volume_view: None,
             size_report: None,
             quality_report: None,
@@ -400,9 +403,9 @@ impl Dataset {
         self.sized_volume.clone().or_else(|| self.volume.clone())
     }
 
-    /// What a size modifier measured (if it is on and has run), with the scale the dataset is shown at.
-    pub fn size_report(&self) -> Option<(Arc<kf_core::SizeReport>, f32)> {
-        self.size_report.as_ref().map(|(_, r)| (r.clone(), self.model.transform_vector3(Vec3::X).length()))
+    /// What a size modifier measured (if it is on and has run), of the data as it is shown (transformed).
+    pub fn size_report(&self) -> Option<Arc<kf_core::SizeReport>> {
+        self.size_report.as_ref().map(|(_, r)| r.clone())
     }
 
     /// What an element quality modifier measured, if it is on and has run.

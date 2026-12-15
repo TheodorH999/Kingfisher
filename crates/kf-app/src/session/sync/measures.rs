@@ -24,9 +24,14 @@ pub(in crate::session) fn sync_size(renderer: &Renderer, device: &wgpu::Device, 
     // The cells hold what is asked for: the sizes, the quality, or both.
     let holds = |d: &Dataset, name: &str| d.sized_volume.as_ref().is_some_and(|v| v.cell_attrs.iter().any(|a| a.name == name));
     if let Some(v) = d.volume.clone()
-        && (d.sized_volume.is_none() || holds(d, kf_core::CELL_VOLUME) != sizes || holds(d, kf_core::EDGE_RATIO) != quality)
+        && (d.sized_volume.is_none()
+            || holds(d, kf_core::CELL_VOLUME) != sizes
+            || holds(d, kf_core::EDGE_RATIO) != quality
+            || (sizes && d.sized_model != d.model))
     {
-        let mut measured = if sizes { v.with_sizes() } else { (*v).clone() };
+        // (The sizes are those of the cells as they are shown, so with the transform.)
+        let mut measured = if sizes { with_sizes_shown(&v, &d.model) } else { (*v).clone() };
+        d.sized_model = d.model;
         d.quality_report = quality.then(|| (0, Arc::new(measured.add_quality())));
         // (Colored by what is gone, it is not any more.)
         if let ColorBy::Attribute(n) = &d.color_by
@@ -41,19 +46,53 @@ pub(in crate::session) fn sync_size(renderer: &Renderer, device: &wgpu::Device, 
     if !sizes {
         return;
     }
-    let key = d.shown.map_or(0, |f| f as u64 + 1);
+    // (The frame and the transform the measures are of.)
+    let key = d
+        .model
+        .to_cols_array()
+        .iter()
+        .fold(d.shown.map_or(0, |f| f as u64 + 1), |h, v| h.rotate_left(7) ^ u64::from(v.to_bits()).wrapping_mul(0x9E37_79B9_7F4A_7C15));
     if d.size_report.as_ref().is_some_and(|(k, _)| *k == key) {
         return;
     }
     let positions: Option<Vec<Vec3>> = if d.is_animated() { d.frame_positions().cloned() } else { renderer.read_positions(device, queue, parent) };
     let Some(positions) = positions else { return };
     let indices = d.topology.as_ref().and_then(|t| t.indices.clone());
+    // The data as it is shown: with the transform, which may scale one axis more than another.
+    let positions = shown_positions(positions, &d.model);
     let report = match (&d.volume, &indices) {
-        (Some(v), Some(i)) => v.report((&positions, i)),
+        (Some(v), Some(i)) => shown_volume(v, &d.model).report((&positions, i)),
         (None, Some(i)) => kf_core::surface_report(&positions, i),
         _ => kf_core::points_report(&positions),
     };
     d.size_report = Some((key, Arc::new(report)));
+}
+
+fn shown_positions(mut positions: Vec<Vec3>, model: &glam::Mat4) -> Vec<Vec3> {
+    if *model != glam::Mat4::IDENTITY {
+        positions.iter_mut().for_each(|p| *p = model.transform_point3(*p));
+    }
+    positions
+}
+
+/// The cells with their points moved by the transform they are shown with.
+fn shown_volume(v: &Volume, model: &glam::Mat4) -> Volume {
+    let mut shown = v.clone();
+    if *model != glam::Mat4::IDENTITY {
+        shown.positions = Arc::new(v.positions.iter().map(|p| model.transform_point3(*p)).collect());
+    }
+    shown
+}
+
+/// The cells (as they are, to be drawn) with the sizes the cells have once the transform is applied.
+fn with_sizes_shown(v: &Volume, model: &glam::Mat4) -> Volume {
+    if *model == glam::Mat4::IDENTITY {
+        return v.with_sizes();
+    }
+    let sized = shown_volume(v, model).with_sizes();
+    let mut out = v.clone();
+    out.cell_attrs = sized.cell_attrs;
+    out
 }
 
 /// The dataset's calculator attributes for a derived surface.
@@ -366,7 +405,12 @@ pub(in crate::session) fn sync_quality(renderer: &Renderer, device: &wgpu::Devic
         return;
     }
     let Some(indices) = d.topology.as_ref().and_then(|t| t.indices.clone()) else { return };
-    let key = d.shown.map_or(0, |f| f as u64 + 1);
+    // (The frame and the transform the measures are of.)
+    let key = d
+        .model
+        .to_cols_array()
+        .iter()
+        .fold(d.shown.map_or(0, |f| f as u64 + 1), |h, v| h.rotate_left(7) ^ u64::from(v.to_bits()).wrapping_mul(0x9E37_79B9_7F4A_7C15));
     if d.quality_report.as_ref().is_some_and(|(k, _)| *k == key) {
         return;
     }

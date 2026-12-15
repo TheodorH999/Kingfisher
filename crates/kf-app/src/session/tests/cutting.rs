@@ -328,8 +328,8 @@ fn a_size_modifier_measures_the_data_and_gives_cells_their_sizes_as_data() {
     assert!(s.datasets[0].size_report().is_none() && s.datasets[0].size_attr_names().is_empty(), "nothing is measured until asked for");
     let size = s.add_modifier(ds, None, NewModifier::Size).unwrap();
     s.update(&ctx, &dev, &q, 0.0);
-    let (r, scale) = s.datasets[0].size_report().expect("measured");
-    assert_eq!((r.kind, r.count, scale), (kf_core::SizeKind::Cells, 2, 1.0));
+    let r = s.datasets[0].size_report().expect("measured");
+    assert_eq!((r.kind, r.count), (kf_core::SizeKind::Cells, 2));
     assert!((r.volume.unwrap() - 3.0).abs() < 1e-4, "{r:?}");
     assert!((r.area - 14.0).abs() < 1e-3, "the outside of a box of 3 x 1 x 1: {}", r.area);
     let v = r.cell_volume.unwrap();
@@ -368,7 +368,20 @@ fn a_size_modifier_measures_the_data_and_gives_cells_their_sizes_as_data() {
     let tr = s.add_modifier(ds, None, NewModifier::Transform).unwrap();
     s.edit_transform(ds, tr, |t| t.scale = Vec3::splat(2.0));
     s.update(&ctx, &dev, &q, 0.0);
-    assert_eq!(s.datasets[0].size_report().unwrap().1, 2.0);
+    let r = s.datasets[0].size_report().unwrap();
+    assert!((r.volume.unwrap() - 24.0).abs() < 1e-3 && (r.area - 56.0).abs() < 1e-2 && (r.extent.x - 6.0).abs() < 1e-4, "{r:?}");
+    assert_eq!(s.datasets[0].attribute_ranges().iter().find(|(n, _)| n == "cell volume").map(|a| a.1), Some((8.0, 16.0)), "the cells too");
+    // One axis alone: the volume follows the product, the area what the faces become.
+    s.edit_transform(ds, tr, |t| {
+        t.uniform = false;
+        t.scale = Vec3::new(1.0, 2.0, 3.0);
+    });
+    s.update(&ctx, &dev, &q, 0.0);
+    s.update(&ctx, &dev, &q, 0.0);
+    let r = s.datasets[0].size_report().unwrap();
+    assert!((r.volume.unwrap() - 18.0).abs() < 1e-3, "3 x 1 x 1 scaled by 1, 2 and 3: {r:?}");
+    assert!((r.area - 2.0 * (3.0 * 2.0 + 3.0 * 3.0 + 2.0 * 3.0)).abs() < 1e-2, "{}", r.area);
+    assert!((r.extent.x - 3.0).abs() < 1e-4 && (r.extent.y - 2.0).abs() < 1e-4 && (r.extent.z - 3.0).abs() < 1e-4, "{r:?}");
     // Without the modifier the data goes back to what it was.
     for m in s.modifiers_of_mut(ds.into()).unwrap() {
         if m.id == size {

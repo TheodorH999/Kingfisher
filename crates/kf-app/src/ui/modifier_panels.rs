@@ -261,9 +261,8 @@ pub(crate) fn calculator_panel(
 }
 
 /// Properties of a face orientation modifier.
-/// What a size modifier found: totals and the sizes of single elements. `scale` is how much the data is shown
-/// larger than it was loaded (a transform), which lengths follow, areas square and volumes cube.
-pub(crate) fn size_panel(ui: &mut egui::Ui, enabled: &mut bool, size: Option<(std::sync::Arc<kf_core::SizeReport>, f32)>) {
+/// What a size modifier found: totals and the sizes of single elements, of the data as it is shown (transformed).
+pub(crate) fn size_panel(ui: &mut egui::Ui, enabled: &mut bool, size: Option<std::sync::Arc<kf_core::SizeReport>>) {
     use kf_core::SizeKind;
     enabled_row(
         ui,
@@ -271,19 +270,18 @@ pub(crate) fn size_panel(ui: &mut egui::Ui, enabled: &mut bool, size: Option<(st
         enabled,
         "Measures the data: its bounding box (extent, corners and center), surface area and (for a closed surface or a volume mesh) volume, and the sizes of the single elements. Volume meshes also get the volume and the shortest and longest edge of every cell as data: color by them, or threshold on them. Measured in the units of the coordinates.",
     );
-    let Some((r, k)) = size else {
+    let Some(r) = size else {
         ui.weak("Nothing measured yet.");
         return;
     };
-    let (len, area, vol) = (k, k * k, k * k * k);
     let row = |ui: &mut egui::Ui, name: &str, value: String| {
         ui.horizontal(|ui| {
             ui.label(name);
             ui.strong(value);
         });
     };
-    let vector = |v: glam::Vec3| format!("({}, {}, {}) {UNIT}", fmt_value(v.x * len), fmt_value(v.y * len), fmt_value(v.z * len));
-    row(ui, "Extent", format!("{} × {} × {} {UNIT}", fmt_value(r.extent.x * len), fmt_value(r.extent.y * len), fmt_value(r.extent.z * len)));
+    let vector = |v: glam::Vec3| format!("({}, {}, {}) {UNIT}", fmt_value(v.x), fmt_value(v.y), fmt_value(v.z));
+    row(ui, "Extent", format!("{} × {} × {} {UNIT}", fmt_value(r.extent.x), fmt_value(r.extent.y), fmt_value(r.extent.z)));
     row(ui, "Box min", vector(r.min));
     row(ui, "Box max", vector(r.max));
     row(ui, "Box center", vector((r.min + r.max) * 0.5));
@@ -291,9 +289,9 @@ pub(crate) fn size_panel(ui: &mut egui::Ui, enabled: &mut bool, size: Option<(st
         SizeKind::Points => row(ui, "Points", r.count.to_string()),
         SizeKind::Surface { closed } => {
             row(ui, "Triangles", r.count.to_string());
-            row(ui, "Surface area", area_text(r.area * area));
+            row(ui, "Surface area", area_text(r.area));
             match r.volume {
-                Some(v) if closed => row(ui, "Volume", volume_text(v * vol)),
+                Some(v) if closed => row(ui, "Volume", volume_text(v)),
                 _ => {
                     ui.weak("Open surface: it encloses no volume.");
                 }
@@ -301,22 +299,22 @@ pub(crate) fn size_panel(ui: &mut egui::Ui, enabled: &mut bool, size: Option<(st
         }
         SizeKind::Cells => {
             row(ui, "Cells", r.count.to_string());
-            row(ui, "Surface area", area_text(r.area * area));
+            row(ui, "Surface area", area_text(r.area));
             if let Some(v) = r.volume {
-                row(ui, "Volume", volume_text(v * vol));
+                row(ui, "Volume", volume_text(v));
             }
         }
     }
     if let Some(s) = r.cell_volume {
-        row(ui, "Cell volume", format!("{} / {} / {} {UNIT}³", fmt_value(s.min * vol), fmt_value(s.mean * vol), fmt_value(s.max * vol)));
+        row(ui, "Cell volume", format!("{} / {} / {} {UNIT}³", fmt_value(s.min), fmt_value(s.mean), fmt_value(s.max)));
         ui.weak("smallest / average / largest");
     }
     if let Some(s) = r.triangle_area {
-        row(ui, "Triangle area", format!("{} / {} / {} {UNIT}²", fmt_value(s.min * area), fmt_value(s.mean * area), fmt_value(s.max * area)));
+        row(ui, "Triangle area", format!("{} / {} / {} {UNIT}²", fmt_value(s.min), fmt_value(s.mean), fmt_value(s.max)));
         ui.weak("smallest / average / largest");
     }
     if let (Some(lo), Some(hi)) = (r.shortest_edge, r.longest_edge) {
-        row(ui, "Edge length", format!("{} … {} {UNIT}", fmt_value(lo * len), fmt_value(hi * len)));
+        row(ui, "Edge length", format!("{} … {} {UNIT}", fmt_value(lo), fmt_value(hi)));
         ui.weak("shortest to longest of all");
     }
     if r.kind == SizeKind::Cells {
@@ -933,7 +931,7 @@ pub(crate) struct PanelEnv {
     /// There is a mesh in the data (so surface normals can be shown).
     pub(crate) has_mesh: bool,
     /// What a size modifier measured, and the scale the data is shown at.
-    pub(crate) size: Option<(std::sync::Arc<kf_core::SizeReport>, f32)>,
+    pub(crate) size: Option<std::sync::Arc<kf_core::SizeReport>>,
     /// What an element quality modifier measured.
     pub(crate) quality: Option<std::sync::Arc<kf_core::QualityReport>>,
     /// The other datasets a clip can cut with: closed meshes, as (id, name).
