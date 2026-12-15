@@ -179,7 +179,13 @@ impl Session {
                     modifiers: g.modifiers.iter().map(|m| self.saved_modifier(m)).collect(),
                 })
                 .collect(),
-            datasets: self.datasets.iter().filter(|d| !d.frames.is_empty()).map(|d| self.saved_dataset(d, false)).collect(),
+            datasets: self
+                .datasets
+                .iter()
+                .filter(|d| !d.frames.is_empty())
+                // (One that undo brought back and that is still loading is as it is to look.)
+                .map(|d| self.reviving.get(&d.id).filter(|_| d.object.is_none()).cloned().unwrap_or_else(|| self.saved_dataset(d, false)))
+                .collect(),
         }
     }
 
@@ -187,7 +193,7 @@ impl Session {
     /// dataset is not something undo can take back, so the history starts over when this changes.
     pub fn shape_key(&self) -> Vec<(u64, bool)> {
         // (Their order in the list is an edit like any other, so it does not count here.)
-        let mut key: Vec<(u64, bool)> = self.datasets.iter().map(|d| (d.id, d.object.is_some())).collect();
+        let mut key: Vec<(u64, bool)> = self.datasets.iter().map(|d| (d.id, d.object.is_some() || self.reviving.contains_key(&d.id))).collect();
         key.sort_unstable();
         key
     }
@@ -211,6 +217,35 @@ impl Session {
             self.next_modifier = self.next_modifier.max(m.id + 1);
         }
         self.next_group = self.next_group.max(st.groups.iter().map(|g| g.id + 1).max().unwrap_or(1));
+        // Datasets that the state does not have are gone again (a removal that is redone).
+        for id in self.datasets.iter().filter(|d| !d.frames.is_empty() && !st.datasets.iter().any(|s| s.id == d.id)).map(|d| d.id).collect::<Vec<_>>() {
+            self.remove(id);
+        }
+        // And the ones it has that were removed are opened again, as they were.
+        if let Some(ctx) = self.ctx.clone() {
+            for sd in &st.datasets {
+                if self.datasets.iter().any(|d| d.id == sd.id) {
+                    continue;
+                }
+                let Some(files) = self.trash.get(&sd.id).map(|f| f.iter().filter(|p| p.exists()).cloned().collect::<Vec<_>>()).filter(|f| !f.is_empty()) else {
+                    continue;
+                };
+                let before = self.datasets.len();
+                self.force_id = Some(sd.id);
+                self.open(&ctx, files);
+                self.force_id = None;
+                for d in self.datasets.iter_mut().skip(before).filter(|d| d.id == sd.id) {
+                    if !sd.name.trim().is_empty() {
+                        d.name = sd.name.clone();
+                    }
+                    d.group = sd.group;
+                    if let Some(first) = d.frames.first() {
+                        self.pending_restore.push((first.path.clone(), sd.clone()));
+                    }
+                    self.reviving.insert(sd.id, sd.clone());
+                }
+            }
+        }
         self.datasets.sort_by_key(|d| st.datasets.iter().position(|s| s.id == d.id).unwrap_or(usize::MAX));
         for sd in &st.datasets {
             let Some(d) = self.datasets.iter_mut().find(|d| d.id == sd.id) else { continue };
@@ -234,6 +269,10 @@ impl Session {
         }
         self.groups.clear();
         self.pending_restore.clear();
+        // (What a session replaces cannot be taken back.)
+        self.removed.clear();
+        self.trash.clear();
+        self.reviving.clear();
         self.pending_colormaps = saved.custom_colormaps.clone();
         let mut group_ids = HashMap::new();
         for g in &saved.groups {

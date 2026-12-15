@@ -13,6 +13,25 @@ impl Session {
             return format!("Removed {}", g.name);
         }
 
+        // A dataset taken away or brought back is one step on its own.
+        let name_of = |d: &crate::persist::SavedDataset| {
+            if !d.name.trim().is_empty() {
+                d.name.clone()
+            } else {
+                self.trash
+                    .get(&d.id)
+                    .and_then(|f| f.first())
+                    .and_then(|p| p.file_stem())
+                    .map_or_else(|| "a dataset".to_string(), |s| s.to_string_lossy().into_owned())
+            }
+        };
+        if let Some(d) = before.datasets.iter().find(|d| !after.datasets.iter().any(|a| a.id == d.id)) {
+            return format!("Removed {}", name_of(d));
+        }
+        if let Some(d) = after.datasets.iter().find(|d| !before.datasets.iter().any(|b| b.id == d.id)) {
+            return format!("Added back {}", name_of(d));
+        }
+
         let mut done: Vec<String> = vec![];
         for g in &after.groups {
             let Some(was) = before.groups.iter().find(|b| b.id == g.id) else { continue };

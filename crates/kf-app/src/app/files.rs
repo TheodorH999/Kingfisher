@@ -36,9 +36,18 @@ impl App {
     }
 
     pub(crate) fn apply_history_step(&mut self, target: &session::EditState, status: String) {
+        let before: Vec<u64> = self.session.datasets.iter().map(|d| d.id).collect();
         self.session.apply_edit_state(target);
-        // What was put back is the new baseline, not an edit of its own.
+        // What was put back is the new baseline, not an edit of its own (nor are datasets that were opened again).
+        self.session.removed.clear();
+        self.history_shape = self.session.shape_key();
         self.history.rebase(self.session.edit_state());
+        if let Some(back) = self.session.datasets.iter().map(|d| d.id).find(|id| !before.contains(id)) {
+            self.selected = Some(back);
+        }
+        if self.selected.is_some_and(|s| !self.session.datasets.iter().any(|d| d.id == s)) {
+            self.selected = self.session.datasets.last().map(|d| d.id);
+        }
         // A selected modifier or group may not exist in that state.
         if let Some((owner, m)) = self.selected_mod
             && !self.session.modifiers_of(owner).is_some_and(|ms| ms.iter().any(|x| x.id == m))

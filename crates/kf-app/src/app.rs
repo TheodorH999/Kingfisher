@@ -441,7 +441,17 @@ impl App {
     /// Record edits for undo, once the user lets go of the mouse or leaves a text field.
     fn record_edits(&mut self, ctx: &egui::Context) {
         let shape = self.session.shape_key();
-        if shape != self.history_shape {
+        // Datasets that were removed are a step of the history (undo opens them again), not the end of it.
+        let removed = std::mem::take(&mut self.session.removed);
+        let only_removed = !removed.is_empty() && {
+            let mut was = self.history_shape.clone();
+            was.retain(|(id, _)| !removed.contains(id));
+            was == shape
+        };
+        if only_removed {
+            self.history_shape = shape;
+            self.history.observe(self.session.edit_state(), false);
+        } else if shape != self.history_shape {
             self.history_shape = shape;
             self.history.reset(self.session.edit_state());
         } else {

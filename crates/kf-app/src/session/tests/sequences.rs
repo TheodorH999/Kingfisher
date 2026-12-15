@@ -115,6 +115,35 @@ fn a_long_step_does_not_make_the_playback_jump_over_frames() {
 }
 
 #[test]
+fn a_removed_dataset_comes_back_with_undo_as_it_was() {
+    let Some((dir, dev, q)) = setup() else { return };
+    let ctx = egui::Context::default();
+    let mut s = Session::new(&dev, &q);
+    s.open(&ctx, vec![dir.join("particles")]);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].object.is_some());
+    let (id, with) = (s.datasets[0].id, s.edit_state());
+    s.datasets[0].name = "mine".into();
+    let named = s.edit_state();
+    s.remove(id);
+    assert!(s.datasets.is_empty() && s.removed == [id]);
+    let without = s.edit_state();
+    assert!(without.datasets.is_empty());
+    // Undo: it is there again at once, under its own id, and shows as loaded once it has.
+    s.apply_edit_state(&named);
+    assert_eq!(s.datasets.iter().map(|d| d.id).collect::<Vec<_>>(), [id]);
+    assert_eq!(s.shape_key(), vec![(id, true)], "not a change of the history while it loads");
+    assert_eq!(s.edit_state(), named, "and the state is the same while it loads");
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].object.is_some());
+    assert_eq!((s.datasets[0].name.as_str(), s.shape_key()), ("mine", vec![(id, true)]));
+    assert_eq!(s.edit_state(), named, "and when it has");
+    assert_ne!(with, named);
+    // Redo: gone again.
+    s.apply_edit_state(&without);
+    assert!(s.datasets.is_empty());
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn start_and_end_limit_where_the_timeline_plays_and_jumps() {
     let mut tl = Timeline::new();
     tl.times = vec![10, 20, 30, 40, 50, 60];

@@ -153,6 +153,16 @@ pub struct Session {
     pub hidden_colormaps: Vec<String>,
     /// A restored session from before face orientation was a modifier had it switched on for everything.
     legacy_faces: bool,
+    /// The files of the datasets that were removed, so that undo can open them again.
+    trash: HashMap<u64, Vec<PathBuf>>,
+    /// The datasets removed since the history last looked (they are steps of it, not the end of it).
+    pub(crate) removed: Vec<u64>,
+    /// The datasets that undo has opened again and that are still loading, with how they are to look.
+    reviving: HashMap<u64, SavedDataset>,
+    /// The id the next dataset that is opened gets (a dataset that undo brings back keeps its own).
+    force_id: Option<u64>,
+    /// The context of the window, to start loading from where there is none at hand (taken at each update).
+    ctx: Option<egui::Context>,
 }
 
 impl Session {
@@ -188,12 +198,18 @@ impl Session {
             pending_colormaps: vec![],
             hidden_colormaps: vec![],
             legacy_faces: false,
+            trash: HashMap::new(),
+            removed: vec![],
+            reviving: HashMap::new(),
+            force_id: None,
+            ctx: None,
             tick: 0,
         }
     }
 
     pub fn update(&mut self, ctx: &egui::Context, device: &wgpu::Device, queue: &wgpu::Queue, dt: f32) {
         self.tick += 1;
+        self.ctx = Some(ctx.clone());
         for src in std::mem::take(&mut self.pending_colormaps) {
             if let Err(e) = self.load_colormap(queue, Path::new(&src)) {
                 self.status = format!("Colormap {src}: {e}");

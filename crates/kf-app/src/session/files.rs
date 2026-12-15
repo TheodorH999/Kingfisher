@@ -278,8 +278,10 @@ impl Session {
     }
 
     pub(in crate::session) fn add_dataset(&mut self, ctx: &egui::Context, g: FileGroup) {
-        let id = self.next_id;
-        self.next_id += 1;
+        let id = self.force_id.take().unwrap_or_else(|| {
+            self.next_id += 1;
+            self.next_id - 1
+        });
         let first = g.frames[0].path.clone();
         let mut d = Dataset::blank(id, g);
         d.stamps = stamps_of(&d.frames);
@@ -300,6 +302,12 @@ impl Session {
         }
         if self.datasets.iter().any(|d| d.id == id) {
             self.status = format!("Removed {}", self.owner_name(ModOwner::Dataset(id)));
+        }
+        self.reviving.remove(&id);
+        // Undo can open it again from its files.
+        if let Some(d) = self.datasets.iter().find(|d| d.id == id).filter(|d| !d.frames.is_empty()) {
+            self.trash.insert(id, d.frames.iter().map(|f| f.path.clone()).collect());
+            self.removed.push(id);
         }
         if let Some(d) = self.datasets.iter().find(|d| d.id == id) {
             d.cancel.store(true, Ordering::Relaxed);
@@ -369,6 +377,7 @@ impl Session {
                 d.applied = Some(d.color_by.clone());
                 if let Some(i) = d.frames.first().and_then(|f| self.pending_restore.iter().position(|(p, _)| *p == f.path)) {
                     let (_, saved) = self.pending_restore.remove(i);
+                    self.reviving.remove(&d.id);
                     apply_saved(&mut self.renderer, d, obj, &saved, &mut self.next_modifier, false);
                     if self.legacy_faces
                         && !self.renderer.object(obj).is_some_and(|o| o.is_points)
@@ -390,6 +399,7 @@ impl Session {
             }
             Err(e) => {
                 self.pending_restore.retain(|(p, _)| d.frames.first().is_none_or(|f| f.path != *p));
+                self.reviving.remove(&d.id);
                 self.status = format!("Failed to load {}: {e}", d.name);
                 d.info = "failed".into();
                 d.load_error = Some(e);
