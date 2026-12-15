@@ -313,7 +313,7 @@ pub(crate) fn welcome_contents(ui: &mut egui::Ui, icon: &egui::TextureHandle, re
     ui.columns(2, |cols| {
         cols[0].weak("Start");
         if menu_item(&mut cols[0], Icon::File, "Open")
-            .on_hover_text("Open data files (.stl, .ply, .obj, .vtk, .vtu, .vtp, .vti, .vts, .vtr, .pvtu, .pvd, .msh, .case, .foam)")
+            .on_hover_text("Open data files (.stl, .ply, .obj, .vtk, .vtu, .vtp, .vti, .vts, .vtr, .pvtu, .pvd, .msh, .su2, .case, .foam)")
             .clicked()
         {
             action = Some(Welcome::Open);
@@ -398,7 +398,9 @@ pub(crate) enum AddChoice {
 impl AddChoice {
     pub(crate) fn item(self) -> PickItem {
         let (icon, label, hint) = match self {
-            AddChoice::Open => (Icon::File, "Open", "Open data files (.stl, .ply, .obj, .vtk, .vtu, .vtp, .vti, .vts, .vtr, .pvtu, .pvd, .msh, .case, .foam)"),
+            AddChoice::Open => {
+                (Icon::File, "Open", "Open data files (.stl, .ply, .obj, .vtk, .vtu, .vtp, .vti, .vts, .vtr, .pvtu, .pvd, .msh, .su2, .case, .foam)")
+            }
             AddChoice::Folder => (Icon::Folder, "Open folder", "Open a folder of numbered files as a sequence"),
             AddChoice::Recent => (Icon::RecentFile, "Open recent", "Pick one of the files and folders opened before"),
             AddChoice::Ruler => (Icon::Ruler, "Ruler", "A line between two points you can drag, with its length"),
@@ -706,8 +708,8 @@ impl App {
                         .add_filter(
                             "Geometry",
                             &[
-                                "stl", "ply", "vtk", "vtu", "vtp", "vti", "vts", "vtr", "pvtu", "pvtp", "pvti", "pvts", "pvtr", "pvd", "obj", "msh", "case",
-                                "foam",
+                                "stl", "ply", "vtk", "vtu", "vtp", "vti", "vts", "vtr", "pvtu", "pvtp", "pvti", "pvts", "pvtr", "pvd", "obj", "msh", "su2",
+                                "case", "foam",
                             ],
                         )
                         .pick_files()

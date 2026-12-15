@@ -21,7 +21,7 @@ pub fn is_supported(p: &Path) -> bool {
         || crate::ensight::case_of(p).is_some()
         || matches!(
             p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(),
-            Some("stl" | "ply" | "vtk" | "vtu" | "vtp" | "vti" | "vts" | "vtr" | "pvtu" | "pvtp" | "pvti" | "pvts" | "pvtr" | "pvd" | "obj" | "msh")
+            Some("stl" | "ply" | "vtk" | "vtu" | "vtp" | "vti" | "vts" | "vtr" | "pvtu" | "pvtp" | "pvti" | "pvts" | "pvtr" | "pvd" | "obj" | "msh" | "su2")
         )
 }
 
@@ -191,7 +191,9 @@ mod tests {
 
     #[test]
     fn every_format_that_can_be_read_is_supported() {
-        for f in ["a.stl", "a.ply", "a.obj", "a.vtk", "a.vtu", "a.vtp", "a.vti", "a.vts", "a.vtr", "a.pvtu", "a.pvtp", "a.pvd", "a.msh", "a.case", "a.CASE"] {
+        for f in
+            ["a.stl", "a.ply", "a.obj", "a.vtk", "a.vtu", "a.vtp", "a.vti", "a.vts", "a.vtr", "a.pvtu", "a.pvtp", "a.pvd", "a.msh", "a.su2", "a.case", "a.CASE"]
+        {
             assert!(is_supported(Path::new(f)), "{f}");
         }
         assert!(!is_supported(Path::new("a.txt")));

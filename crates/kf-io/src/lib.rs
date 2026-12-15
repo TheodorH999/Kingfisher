@@ -1,4 +1,4 @@
-//! File loaders (STL, PLY, legacy VTK, VTK XML `.vtu` and `.vtp`, OpenFOAM cases; HDF5 later).
+//! File loaders (STL, PLY, SU2, legacy VTK, VTK XML `.vtu` and `.vtp`, OpenFOAM cases; HDF5 later).
 use kf_core::{FrameData, Geometry, Topology};
 use std::path::Path;
 
@@ -10,6 +10,7 @@ mod obj;
 mod ply;
 mod sequence;
 mod stl;
+mod su2;
 mod vtk;
 mod vtu;
 
@@ -64,6 +65,7 @@ pub fn load_lite(path: &Path) -> Result<Geometry, LoadError> {
             "ply" => ply::load(path),
             "obj" => obj::load(path),
             "msh" => gmsh::load(path),
+            "su2" => su2::load(path),
             "vtk" => vtk::load(path),
             "vtu" | "vtp" | "vti" | "vts" | "vtr" | "pvtu" | "pvtp" | "pvti" | "pvts" | "pvtr" => vtu::load(path),
             _ => Err(LoadError::UnsupportedExtension(ext)),

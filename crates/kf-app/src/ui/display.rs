@@ -111,7 +111,10 @@ impl App {
                     .set_title("File to read instead")
                     .add_filter(
                         "Geometry",
-                        &["stl", "ply", "vtk", "vtu", "vtp", "vti", "vts", "vtr", "pvtu", "pvtp", "pvti", "pvts", "pvtr", "pvd", "obj", "msh", "case", "foam"],
+                        &[
+                            "stl", "ply", "vtk", "vtu", "vtp", "vti", "vts", "vtr", "pvtu", "pvtp", "pvti", "pvts", "pvtr", "pvd", "obj", "msh", "su2", "case",
+                            "foam",
+                        ],
                     )
                     .pick_file()
             };
