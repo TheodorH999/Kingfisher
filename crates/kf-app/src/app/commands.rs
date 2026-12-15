@@ -374,7 +374,75 @@ impl Command {
         if key.is_empty() { what.to_string() } else { format!("{what} (key: {key})") }
     }
 
-    fn icon(self) -> Icon {
+    /// The icon of the commands that act on the selected modifier is that modifier's.
+    fn is_modifier_command(self) -> bool {
+        matches!(
+            self,
+            Command::ToggleModifier
+                | Command::CopyModifier
+                | Command::RemoveModifier
+                | Command::ClipShape(_)
+                | Command::ClipNormal(_)
+                | Command::ClipNormalView
+                | Command::ClipFlip
+                | Command::ClipOffset
+                | Command::ClipCenter
+                | Command::ClipCrinkle
+                | Command::ClipShowWidget
+                | Command::ThresholdAttribute(_)
+                | Command::ThresholdInvert
+                | Command::ThresholdLog
+                | Command::ThresholdWhole
+                | Command::ThresholdRange
+                | Command::IsoAttribute(_)
+                | Command::IsoAddLevel
+                | Command::IsoRemoveLevel
+                | Command::IsoLevels
+                | Command::IsoSmooth
+                | Command::IsoHideData
+                | Command::StreamVector(_)
+                | Command::StreamJittered
+                | Command::StreamReshuffle
+                | Command::StreamBoth
+                | Command::StreamShowSeeds
+                | Command::StreamShowData
+                | Command::StreamCutoff
+                | Command::StreamShowBox
+                | Command::StreamSeeds
+                | Command::DisplaceVector(_)
+                | Command::DisplaceTrueSize
+                | Command::DisplaceExaggerate
+                | Command::DisplaceReverse
+                | Command::DisplaceFactor
+                | Command::GlyphVector(_)
+                | Command::GlyphNormalize
+                | Command::GlyphShowData
+                | Command::GlyphSize
+                | Command::PathSettings
+                | Command::PathShowParticles
+                | Command::StreakSettings
+                | Command::StreakShowParticles
+                | Command::StreakShowBox
+                | Command::StreakBoxFit
+                | Command::OutlierBroken
+                | Command::OutlierFar
+                | Command::OutlierAbove
+                | Command::OutlierBelow
+                | Command::OutlierOutside
+                | Command::OutlierAttribute(_)
+                | Command::OutlierLimits
+                | Command::OutlierShowBox
+                | Command::OutlierBoxFit
+                | Command::OutlierFindFirst
+        )
+    }
+
+    fn icon(self, app: &App) -> Icon {
+        if self.is_modifier_command()
+            && let Some(m) = app.selected_modifier()
+        {
+            return kind_icon(&m.kind);
+        }
         match self {
             Command::Open | Command::OpenSession => Icon::File,
             Command::OpenFolder => Icon::Folder,
@@ -389,7 +457,7 @@ impl Command {
 
     /// The palette's row for it.
     pub(crate) fn item(self, app: &App) -> PickItem {
-        PickItem { icon: self.icon(), label: self.title(app), hint: self.hint() }
+        PickItem { icon: self.icon(app), label: self.title(app), hint: self.hint() }
     }
 
     /// The commands that make sense now, in the order they are listed.

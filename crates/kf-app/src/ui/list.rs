@@ -127,6 +127,30 @@ pub(crate) fn ruler_panel(ui: &mut egui::Ui, r: &mut Ruler) {
     ));
 }
 
+/// The icon a modifier has in the list.
+pub(crate) fn kind_icon(kind: &ModifierKind) -> Icon {
+    match kind {
+        ModifierKind::Axes(_) => Icon::Axes,
+        ModifierKind::ClipPlane(_) => Icon::Plane,
+        ModifierKind::Slice(_) => Icon::Slice,
+        ModifierKind::Mirror(_) => Icon::Mirror,
+        ModifierKind::Isosurface(_) => Icon::Iso,
+        ModifierKind::Quality => Icon::Quality,
+        ModifierKind::Transform(_) => Icon::Move,
+        ModifierKind::Threshold(_) => Icon::Funnel,
+        ModifierKind::Glyphs(_) => Icon::Arrow,
+        ModifierKind::Calculator(_) => Icon::Calc,
+        ModifierKind::FaceOrientation => Icon::Faces,
+        ModifierKind::Size => Icon::Size,
+        ModifierKind::Pathlines(_) => Icon::Path,
+        ModifierKind::Streaklines(_) => Icon::Streak,
+        ModifierKind::Streamlines(_) => Icon::Streamlines,
+        ModifierKind::Outliers(_) => Icon::Outlier,
+        ModifierKind::Displace(_) => Icon::Displace,
+        ModifierKind::Compare(_) => Icon::Compare,
+    }
+}
+
 /// The memory lines of the dataset info: GPU buffers, and what is kept on the CPU side.
 pub(crate) fn memory_lines(d: &Dataset, gpu_bytes: Option<u64>) -> Vec<String> {
     let mut lines = vec![];
@@ -1051,26 +1075,7 @@ pub(crate) fn modifier_row(
             }
         };
         ui.allocate_exact_size(egui::vec2(MODIFIER_INDENT * (depth + 1) as f32 + push, 1.0), egui::Sense::hover());
-        let icon_kind = match m.kind {
-            ModifierKind::Axes(_) => Icon::Axes,
-            ModifierKind::ClipPlane(_) => Icon::Plane,
-            ModifierKind::Slice(_) => Icon::Slice,
-            ModifierKind::Mirror(_) => Icon::Mirror,
-            ModifierKind::Isosurface(_) => Icon::Iso,
-            ModifierKind::Quality => Icon::Quality,
-            ModifierKind::Transform(_) => Icon::Move,
-            ModifierKind::Threshold(_) => Icon::Funnel,
-            ModifierKind::Glyphs(_) => Icon::Arrow,
-            ModifierKind::Calculator(_) => Icon::Calc,
-            ModifierKind::FaceOrientation => Icon::Faces,
-            ModifierKind::Size => Icon::Size,
-            ModifierKind::Pathlines(_) => Icon::Path,
-            ModifierKind::Streaklines(_) => Icon::Streak,
-            ModifierKind::Streamlines(_) => Icon::Streamlines,
-            ModifierKind::Outliers(_) => Icon::Outlier,
-            ModifierKind::Displace(_) => Icon::Displace,
-            ModifierKind::Compare(_) => Icon::Compare,
-        };
+        let icon_kind = kind_icon(&m.kind);
         let symbol = icon(ui, icon_kind).on_hover_text("Modifier");
         let (y, stroke) = (symbol.rect.center().y, ui.visuals().widgets.noninteractive.bg_stroke);
         let x = x0 + MODIFIER_INDENT * depth as f32;
