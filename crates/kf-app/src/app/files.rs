@@ -109,6 +109,7 @@ impl App {
         s.ortho = self.camera.ortho;
         s.up_axis = Some(self.camera.up_axis as u8);
         s.show_axes = self.show_axes;
+        s.layout = Some(self.saved_layout());
         s.overlay = Some(self.shot.text.clone());
         if let Some(v) = &mut s.view {
             v.stats = self.show_stats;
@@ -154,6 +155,7 @@ impl App {
                     ..c
                 });
                 self.show_axes = saved.show_axes;
+                self.pending_layout = saved.layout.clone();
                 self.shot.text = saved.overlay.clone().unwrap_or_default();
                 self.show_stats = saved.view.as_ref().is_some_and(|v| v.stats);
                 self.show_ruler = saved.view.as_ref().is_none_or(|v| v.ruler);

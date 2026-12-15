@@ -19,6 +19,8 @@ pub(crate) struct App {
     pub(crate) close_view: Option<u32>,
     /// Resetting the settings asked to close the extra views and lay the window out as at the start.
     pub(crate) reset_views: bool,
+    /// The layout of a session that was opened, put in place at the next frame (which has the render state).
+    pub(crate) pending_layout: Option<persist::Layout>,
     pub(crate) extra_views: Vec<extra_views::ExtraView>,
     /// How the views are laid out in the middle of the window.
     pub(crate) views: egui_tiles::Tree<Pane>,
@@ -168,6 +170,15 @@ impl eframe::App for App {
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.label(&self.session.status);
         });
+        if let Some(saved) = self.pending_layout.take() {
+            // A session came with its layout: the views are the ones it had.
+            for n in self.extra_views.iter().map(|v| v.number()).collect::<Vec<_>>() {
+                self.forget_view(&rs, n);
+            }
+            self.reset_layout();
+            self.layout.hidden = saved.hidden;
+            self.restore_layout(&rs, saved);
+        }
         egui::CentralPanel::default().show(ui, |ui| self.tiles_ui(ui, &rs));
         if std::mem::take(&mut self.reset_views) {
             for n in self.extra_views.iter().map(|v| v.number()).collect::<Vec<_>>() {
@@ -202,6 +213,7 @@ impl App {
             add_view: false,
             close_view: None,
             reset_views: false,
+            pending_layout: None,
             extra_views: vec![],
             views: default_tree(),
             view_count: 0,
@@ -615,8 +627,8 @@ impl App {
         self.session.status = "Every setting is back to its default".into();
     }
 
-    /// Write the settings, if they are not what was written last.
-    pub(crate) fn save_settings(&mut self) {
+    /// The layout as it is: the tiles, the hidden panels and the extra views with their cameras.
+    pub(crate) fn saved_layout(&self) -> persist::Layout {
         let views = self
             .extra_views
             .iter()
@@ -627,7 +639,12 @@ impl App {
                 up_axis: v.camera().up_axis as u8,
             })
             .collect();
-        let layout = persist::Layout { hidden: self.layout.hidden, tiles: Some(self.views.clone()), views };
+        persist::Layout { hidden: self.layout.hidden, tiles: Some(self.views.clone()), views }
+    }
+
+    /// Write the settings, if they are not what was written last.
+    pub(crate) fn save_settings(&mut self) {
+        let layout = self.saved_layout();
         let settings = persist::Settings { hidden_colormaps: self.session.hidden_colormaps.clone(), layout };
         if self.last_settings.as_ref() != Some(&settings) {
             persist::save_settings(&settings);

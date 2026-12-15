@@ -53,6 +53,10 @@ pub struct SavedSession {
     /// The viewport's view mode (0 normal, 1 wireframe, 2 translucent) and floor grid; `None` in older sessions.
     #[serde(default)]
     pub view: Option<SavedView>,
+    /// How the window is laid out (the tiles and the extra views); `None` in older sessions, which keep the layout
+    /// that is there.
+    #[serde(default, deserialize_with = "lenient")]
+    pub layout: Option<Layout>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -828,6 +832,12 @@ pub struct Layout {
     pub views: Vec<SavedExtraView>,
 }
 
+impl std::fmt::Debug for Layout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Layout").field("hidden", &self.hidden).field("views", &self.views).finish_non_exhaustive()
+    }
+}
+
 fn settings_path() -> Option<PathBuf> {
     Some(session_path()?.parent()?.join("settings.json"))
 }
@@ -1097,6 +1107,7 @@ mod tests {
             start_frame: Some(3),
             end_frame: None,
             show_axes: [true, false, true],
+            layout: None,
             face_orientation: false,
             ortho: true,
             up_axis: Some(1),

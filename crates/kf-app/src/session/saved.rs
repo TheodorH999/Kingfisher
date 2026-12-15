@@ -83,6 +83,7 @@ impl Session {
                 .collect(),
             datasets,
             camera: None,
+            layout: None,
             overlay: None,
             folders: self.folders.iter().map(|f| (f.path.clone(), f.seen.iter().cloned().collect())).collect(),
             frame_number: self.timeline.current_time(),

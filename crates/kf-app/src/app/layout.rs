@@ -296,6 +296,27 @@ mod tests {
         assert!(broken.layout.tiles.is_none() && broken.hidden_colormaps == ["x"]);
     }
 
+    #[test]
+    fn a_session_keeps_its_layout_and_an_older_or_unreadable_one_leaves_the_layout_alone() {
+        let mut tree = default_tree();
+        add_pane(&mut tree, 2);
+        let layout = persist::Layout {
+            hidden: [false, true, false],
+            tiles: Some(tree),
+            views: vec![persist::SavedExtraView { number: 2, camera: [1.0, 2.0, 3.0, 4.0, 0.5, 0.25], ortho: false, up_axis: 2 }],
+        };
+        let session = persist::SavedSession { version: 1, layout: Some(layout), ..Default::default() };
+        let back: persist::SavedSession = serde_json::from_str(&serde_json::to_string(&session).unwrap()).unwrap();
+        let back = back.layout.unwrap();
+        assert!(back.tiles.as_ref().is_some_and(|t| fits(t, &[2])));
+        assert_eq!((back.hidden, back.views.len()), ([false, true, false], 1));
+        let mut value = serde_json::to_value(persist::SavedSession::default()).unwrap();
+        value.as_object_mut().unwrap().remove("layout");
+        assert!(serde_json::from_value::<persist::SavedSession>(value.clone()).unwrap().layout.is_none());
+        value["layout"] = serde_json::json!({"tiles": 5, "hidden": "x"});
+        assert!(serde_json::from_value::<persist::SavedSession>(value).unwrap().layout.is_none());
+    }
+
     struct Dummy;
 
     impl egui_tiles::Behavior<Pane> for Dummy {
