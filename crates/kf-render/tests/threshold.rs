@@ -609,7 +609,7 @@ fn the_outlined_object_gets_a_border_that_hidden_parts_do_not() {
         read_rgba(&sc.device, &sc.queue, &vp).as_chunks::<4>().0.iter().filter(|p| p[0] > 200 && p[1] > 100 && p[1] < 190 && p[2] < 80).count()
     };
     assert_eq!(count_orange(&sc), 0, "no outline unless asked for");
-    sc.renderer.outline = Some(sc.id);
+    sc.renderer.outline = vec![sc.id];
     let outlined = count_orange(&sc);
     assert!(outlined > 100, "the outline surrounds the object ({outlined} px)");
     sc.renderer.object_mut(sc.id).unwrap().style.visible = false;

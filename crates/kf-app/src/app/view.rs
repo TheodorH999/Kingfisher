@@ -117,7 +117,7 @@ impl App {
         }
         self.session.renderer.axes = self.show_axes;
         // The selected dataset is outlined, so one can see what is selected among many objects.
-        self.session.renderer.outline = self.selected.filter(|_| self.show_outline).and_then(|id| self.session.shown_object(id));
+        self.session.renderer.outline = self.selected.filter(|_| self.show_outline).map(|id| self.session.outline_objects(id)).unwrap_or_default();
         self.session.renderer.render(&rs.device, &rs.queue, &self.viewport, &self.camera);
     }
 

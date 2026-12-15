@@ -278,6 +278,9 @@ fn an_iso_surface_is_cut_where_a_value_is_reached_also_of_a_calculated_one() {
     update(&mut s);
     assert_eq!(s.datasets[0].iso.len(), 2);
     assert!(s.modifier_stats().contains("iso ") && s.datasets[0].iso_timing.is_some_and(|t| t.levels == 2));
+    // The selection outline goes round the iso-surfaces too.
+    let outlined = s.outline_objects(s.datasets[0].id);
+    assert!(s.datasets[0].iso.iter().filter_map(|c| c.object).count() == 2 && s.datasets[0].iso.iter().filter_map(|c| c.object).all(|o| outlined.contains(&o)));
     let (o1, o2) = (s.datasets[0].iso[0].object.unwrap(), s.datasets[0].iso[1].object.unwrap());
     assert!(o1 != o2 && s.renderer.object(o1).unwrap().style.opacity == 0.25 && s.renderer.object(o2).unwrap().style.opacity == 1.0);
     if let Some(ModifierKind::Isosurface(i)) = s.modifiers_of_mut(ds.into()).unwrap().iter_mut().find(|x| x.id == m).map(|x| &mut x.kind) {

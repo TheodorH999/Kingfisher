@@ -7,6 +7,9 @@ use glam::Vec3;
 use kf_core::{Bounds, FrameData, Geometry, build_edges};
 
 /// How many clip planes one object can have.
+/// How many objects can be outlined at once.
+pub const MAX_OUTLINED: usize = 8;
+
 pub const MAX_CLIP_PLANES: usize = 8;
 
 /// Voxels along each side of the grid a clip mesh is sampled on, and how many such grids (clip meshes) the
@@ -659,8 +662,8 @@ pub struct Renderer {
     pub highlights: bool,
     /// Viewport background: colour at the top and at the bottom (equal for a flat background).
     pub background: [[f32; 3]; 2],
-    /// The object (an id `add` returned) to draw an outline around, if any.
-    pub outline: Option<u64>,
+    /// The objects (ids `add` returned) to draw an outline around, all together as one (at most [`MAX_OUTLINED`]).
+    pub outline: Vec<u64>,
 }
 
 fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
@@ -1203,7 +1206,7 @@ impl Renderer {
         });
         let outline_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("outline uniform"),
-            size: 32,
+            size: 64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -1428,7 +1431,7 @@ impl Renderer {
             object_colors: ObjectColors::Own,
             highlights: true,
             background: DEFAULT_BACKGROUND,
-            outline: None,
+            outline: vec![],
         }
     }
 
@@ -2273,7 +2276,7 @@ impl Renderer {
     }
 
     /// Outline the object `id` on the resolved picture: draw the ids, then an edge pass over them.
-    fn draw_outline(&self, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, vp: &Viewport, id: u64) {
+    fn draw_outline(&self, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, vp: &Viewport, objects: &[u64]) {
         let size = vp.size();
         let extent = wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 };
         let tex = |label, format, usage| {
@@ -2292,12 +2295,17 @@ impl Renderer {
         let depth = tex("outline depth", DEPTH_FORMAT, wgpu::TextureUsages::RENDER_ATTACHMENT);
         let (ids_view, depth_view) = (ids.create_view(&Default::default()), depth.create_view(&Default::default()));
         self.draw_ids(enc, &ids_view, &depth_view);
-        let mut data = [0u8; 32];
+        // The color, the width and how many ids there are, then the ids (see outline.wgsl).
+        let mut data = [0u8; 64];
         for (i, c) in [1.0f32, 0.62, 0.1, 1.0].iter().enumerate() {
             data[i * 4..i * 4 + 4].copy_from_slice(&c.to_le_bytes());
         }
-        data[16..20].copy_from_slice(&(id as u32).to_le_bytes());
-        data[20..24].copy_from_slice(&2i32.to_le_bytes());
+        let objects = &objects[..objects.len().min(MAX_OUTLINED)];
+        data[16..20].copy_from_slice(&2i32.to_le_bytes());
+        data[20..24].copy_from_slice(&(objects.len() as u32).to_le_bytes());
+        for (i, id) in objects.iter().enumerate() {
+            data[32 + i * 4..36 + i * 4].copy_from_slice(&(*id as u32).to_le_bytes());
+        }
         queue.write_buffer(&self.outline_buf, 0, &data);
         let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("outline bg"),
@@ -2608,8 +2616,9 @@ impl Renderer {
                 pass.draw(0..3, 0..1);
             }
         }
-        if let Some(id) = self.outline.filter(|id| with_outline && self.objects.iter().any(|o| o.id == *id && o.draws_geometry())) {
-            self.draw_outline(device, queue, &mut enc, vp, id);
+        let outlined: Vec<u64> = self.outline.iter().copied().filter(|id| self.objects.iter().any(|o| o.id == *id && o.draws_geometry())).collect();
+        if with_outline && !outlined.is_empty() {
+            self.draw_outline(device, queue, &mut enc, vp, &outlined);
         }
         queue.submit([enc.finish()]);
     }

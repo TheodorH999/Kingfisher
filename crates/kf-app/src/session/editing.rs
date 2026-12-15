@@ -34,6 +34,13 @@ impl Session {
         d.shown()
     }
 
+    /// The renderer objects to outline when dataset `ds` is selected: what stands for it on screen, and the
+    /// iso-surfaces (which show the dataset's data where its own surface may not).
+    pub fn outline_objects(&self, ds: u64) -> Vec<u64> {
+        let Some(d) = self.datasets.iter().find(|d| d.id == ds) else { return vec![] };
+        self.shown_object(ds).into_iter().chain(d.iso.iter().filter_map(|c| c.object)).collect()
+    }
+
     /// Whether to offer a modifier for `owner`: a dataset, or all that is in a group.
     pub fn offers(&self, owner: ModOwner, which: NewModifier) -> bool {
         let groups: Vec<u64> = match owner {
