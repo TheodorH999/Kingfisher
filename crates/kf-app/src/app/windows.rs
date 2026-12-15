@@ -399,7 +399,7 @@ impl AddChoice {
         let (icon, label, hint) = match self {
             AddChoice::Open => (Icon::File, "Open", "Open data files (.stl, .ply, .obj, .vtk, .vtu, .vtp, .vti, .vts, .vtr, .pvtu, .pvd, .msh, .case, .foam)"),
             AddChoice::Folder => (Icon::Folder, "Open folder", "Open a folder of numbered files as a sequence"),
-            AddChoice::Recent => (Icon::File, "Open recent", "Pick one of the files and folders opened before"),
+            AddChoice::Recent => (Icon::RecentFile, "Open recent", "Pick one of the files and folders opened before"),
             AddChoice::Ruler => (Icon::Ruler, "Ruler", "A line between two points you can drag, with its length"),
             AddChoice::Plot => {
                 (Icon::Plot, "Plot over time", "Curves of an attribute over all frames of the selected sequence: min, mean, max or sum, or the probed particle")

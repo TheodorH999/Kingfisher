@@ -445,8 +445,10 @@ pub(crate) enum Icon {
     /// A streaklines modifier (a placeholder drawing).
     Streak,
     Outlier,
-    /// The curves over time.
+    /// The curves over time (a plot with a clock).
     Plot,
+    /// A file from the list of those opened before (a page with a clock).
+    RecentFile,
     /// Not loaded yet, so the kind isn't known.
     Pending,
 }
@@ -574,7 +576,7 @@ pub(crate) fn paint_icon(ui: &egui::Ui, rect: egui::Rect, kind: Icon) {
                 painter.line_segment([at(8.0, y), at(8.0, y + 2.0)], Stroke::new(1.0, Color32::from_gray(190)));
             }
         }
-        Icon::File => {
+        Icon::File | Icon::RecentFile => {
             // A page with a folded corner.
             let grey = Color32::from_rgb(190, 205, 225);
             painter.add(Shape::convex_polygon(
@@ -585,6 +587,9 @@ pub(crate) fn paint_icon(ui: &egui::Ui, rect: egui::Rect, kind: Icon) {
             painter.add(Shape::line(vec![at(9.5, 1.5), at(9.5, 5.0), at(13.0, 5.0)], Stroke::new(1.0, grey)));
             for y in [8.0, 10.5, 13.0] {
                 painter.line_segment([at(5.0, y), at(11.0, y)], Stroke::new(0.9, grey.gamma_multiply(0.7)));
+            }
+            if kind == Icon::RecentFile {
+                clock_badge(painter, ui, at(4.2, 12.2), at(8.0, 12.2).x - at(4.2, 12.2).x);
             }
         }
         // Follows assets/icons/size.svg (24 x 24 there, 16 x 16 here): a ruler with a slide, turned.
@@ -1068,6 +1073,7 @@ pub(crate) fn paint_icon(ui: &egui::Ui, rect: egui::Rect, kind: Icon) {
             let blue = Color32::from_rgb(110, 170, 240);
             let pts: Vec<_> = [(3.5, 11.0), (6.0, 6.0), (8.5, 9.5), (11.0, 3.5), (13.5, 7.0)].iter().map(|&(x, y)| at(x, y)).collect();
             painter.add(egui::Shape::line(pts, Stroke::new(1.5, blue)));
+            clock_badge(painter, ui, at(4.2, 12.2), at(8.0, 12.2).x - at(4.2, 12.2).x);
         }
         Icon::Pending => {
             painter.rect_stroke(
@@ -1078,4 +1084,15 @@ pub(crate) fn paint_icon(ui: &egui::Ui, rect: egui::Rect, kind: Icon) {
             );
         }
     }
+}
+
+/// A small clock face (a ring with two hands on the background) of radius `r` at `c`, put at the corner of an icon to say
+/// "of the time": of the files opened before, of the frames of a sequence.
+fn clock_badge(painter: &egui::Painter, ui: &egui::Ui, c: egui::Pos2, r: f32) {
+    use egui::{Stroke, vec2};
+    let ink = ui.visuals().text_color();
+    painter.circle(c, r + 0.6, ui.visuals().panel_fill, Stroke::new(1.2, ink));
+    let hand = Stroke::new(1.0, ink);
+    painter.line_segment([c, c + vec2(0.0, -r * 0.6)], hand);
+    painter.line_segment([c, c + vec2(r * 0.45, r * 0.25)], hand);
 }
