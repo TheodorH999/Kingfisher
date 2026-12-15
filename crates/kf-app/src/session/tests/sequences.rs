@@ -98,6 +98,23 @@ fn memory_pressure_stops_loading_drops_the_cache_and_pauses_playback() {
 }
 
 #[test]
+fn a_long_step_does_not_make_the_playback_jump_over_frames() {
+    let Some((dir, dev, q)) = setup() else { return };
+    let mut s = Session::new(&dev, &q);
+    s.timeline.times = (0..20).collect();
+    s.timeline.playing = true;
+    s.timeline.fps = 30.0;
+    // A hitch of a quarter of a second is seven frames of time, but every frame is shown in turn.
+    s.advance_time(0.25);
+    assert_eq!(s.timeline.cur, 1);
+    s.advance_time(0.0);
+    assert_eq!(s.timeline.cur, 2, "what is left over is played at the next step");
+    s.advance_time(0.0);
+    assert_eq!(s.timeline.cur, 2, "and no more than one frame of it");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn start_and_end_limit_where_the_timeline_plays_and_jumps() {
     let mut tl = Timeline::new();
     tl.times = vec![10, 20, 30, 40, 50, 60];

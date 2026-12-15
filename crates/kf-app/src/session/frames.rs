@@ -234,37 +234,40 @@ impl Session {
         }
         let tl = &mut self.timeline;
         tl.acc += dt.min(0.25) * tl.fps;
-        while tl.acc >= 1.0 {
-            let (lo, hi) = tl.bounds();
-            let next = if tl.cur < hi {
-                tl.cur + 1
-            } else if tl.looping {
-                lo
-            } else {
-                tl.playing = false;
-                tl.acc = 0.0;
-                break;
-            };
-            // Wait for data instead of skipping frames.
-            let t = tl.times[next];
-            let ready = self.datasets.iter().filter(|d| d.animated_ready()).all(|d| {
-                let i = d.target_frame(t);
-                // Streaklines are made frame by frame: do not run ahead of them.
-                d.streak_run.as_ref().is_none_or(|r| r.caught_up(d.shown)) && (d.shown == Some(i) || d.cache.contains_key(&i) || d.failed.contains_key(&i))
-            });
-            if !ready {
-                // Buffering: drop the accumulated time so playback resumes at normal pace
-                // instead of skipping frames to catch up.
-                tl.acc = 0.0;
-                break;
-            }
-            tl.cur = next;
-            tl.acc -= 1.0;
-            // Streaklines take every frame in turn: one step at a time while there are some.
-            if self.datasets.iter().any(|d| d.animated_ready() && d.streak_run.is_some()) {
-                tl.acc = 0.0;
-                break;
-            }
+        // One frame at a time, however long this step took: a hitch (a big frame going to the GPU) must not make the
+        // playback jump over frames, which the view shows as a stutter and the plot as frames it never saw.
+        if tl.acc < 1.0 {
+            return;
+        }
+        let (lo, hi) = tl.bounds();
+        let next = if tl.cur < hi {
+            tl.cur + 1
+        } else if tl.looping {
+            lo
+        } else {
+            tl.playing = false;
+            tl.acc = 0.0;
+            return;
+        };
+        // Wait for data instead of skipping frames.
+        let t = tl.times[next];
+        let ready = self.datasets.iter().filter(|d| d.animated_ready()).all(|d| {
+            let i = d.target_frame(t);
+            // Streaklines are made frame by frame: do not run ahead of them.
+            d.streak_run.as_ref().is_none_or(|r| r.caught_up(d.shown)) && (d.shown == Some(i) || d.cache.contains_key(&i) || d.failed.contains_key(&i))
+        });
+        if !ready {
+            // Buffering: drop the accumulated time so playback resumes at normal pace
+            // instead of skipping frames to catch up.
+            tl.acc = 0.0;
+            return;
+        }
+        tl.cur = next;
+        // (What is left over is at most one more frame, shown at the next step: no burst to catch up.)
+        tl.acc = (tl.acc - 1.0).min(1.0);
+        // Streaklines take every frame in turn: one step at a time while there are some.
+        if self.datasets.iter().any(|d| d.animated_ready() && d.streak_run.is_some()) {
+            tl.acc = 0.0;
         }
     }
 
