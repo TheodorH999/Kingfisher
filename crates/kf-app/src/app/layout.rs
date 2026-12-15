@@ -29,6 +29,9 @@ fn zone_rect(window: egui::Rect, side: PanelSide) -> egui::Rect {
 impl App {
     /// Show one panel where the layout puts it.
     pub(crate) fn panel(&mut self, ui: &mut egui::Ui, id: PanelId, rs: &eframe::egui_wgpu::RenderState) {
+        if self.layout.hidden[id.index()] {
+            return;
+        }
         let side = self.layout.side(id);
         let key = format!("panel {id:?} {side:?}");
         match side {
@@ -59,7 +62,11 @@ impl App {
                     window = window.current_pos(at);
                     self.panel_drop = None;
                 }
-                window.show(&ctx, |ui| self.panel_contents(ui, id, rs));
+                if let Some(shown) = window.show(&ctx, |ui| self.panel_contents(ui, id, rs)) {
+                    // Where it is now, to be kept when the program ends.
+                    let at = shown.response.rect.min;
+                    self.layout.float_at[id.index()] = Some([at.x, at.y]);
+                }
             }
         }
     }
@@ -183,6 +190,10 @@ mod tests {
         // A settings file from before there was a layout, or with part of one.
         let old: persist::Settings = serde_json::from_str(r#"{"hidden_colormaps":["x"]}"#).unwrap();
         assert_eq!(old.layout, persist::Layout::default());
+        layout.hidden[PanelId::Timeline.index()] = true;
+        layout.float_at[PanelId::Datasets.index()] = Some([10.0, 20.0]);
+        let back: persist::Settings = serde_json::from_str(&serde_json::to_string(&persist::Settings { hidden_colormaps: vec![], layout }).unwrap()).unwrap();
+        assert_eq!((back.layout.hidden, back.layout.float_at[0]), ([false, false, true], Some([10.0, 20.0])));
         let part: persist::Settings = serde_json::from_str(r#"{"layout":{"plot":"Left"}}"#).unwrap();
         assert_eq!((part.layout.plot, part.layout.timeline), (PanelSide::Left, PanelSide::Bottom));
     }

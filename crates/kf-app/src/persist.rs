@@ -808,6 +808,14 @@ pub enum PanelId {
 }
 
 impl PanelId {
+    pub fn index(self) -> usize {
+        match self {
+            PanelId::Datasets => 0,
+            PanelId::Plot => 1,
+            PanelId::Timeline => 2,
+        }
+    }
+
     pub fn title(self) -> &'static str {
         match self {
             PanelId::Datasets => "Datasets",
@@ -818,17 +826,21 @@ impl PanelId {
 }
 
 /// The side of each panel.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 #[serde(default)]
 pub struct Layout {
     pub datasets: PanelSide,
     pub plot: PanelSide,
     pub timeline: PanelSide,
+    /// Where each panel's window was last, for when it floats (in the order of [`PanelId::index`]).
+    pub float_at: [Option<[f32; 2]>; 3],
+    /// The panels the user hid from the Layout menu.
+    pub hidden: [bool; 3],
 }
 
 impl Default for Layout {
     fn default() -> Self {
-        Layout { datasets: PanelSide::Left, plot: PanelSide::Bottom, timeline: PanelSide::Bottom }
+        Layout { datasets: PanelSide::Left, plot: PanelSide::Bottom, timeline: PanelSide::Bottom, float_at: [None; 3], hidden: [false; 3] }
     }
 }
 

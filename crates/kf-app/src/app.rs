@@ -106,6 +106,7 @@ pub(crate) const AUTOSAVE: std::time::Duration = std::time::Duration::from_secs(
 
 impl eframe::App for App {
     fn on_exit(&mut self) {
+        self.save_settings();
         self.save_session();
     }
 
@@ -466,6 +467,14 @@ impl App {
                 }
                 ui.menu_button("Layout", |ui| {
                     ui.label("Drag a panel by its grip (::) to an edge of the window, or right-click the grip.");
+                    for id in [PanelId::Datasets, PanelId::Timeline] {
+                        let mut shown = !self.layout.hidden[id.index()];
+                        if ui.checkbox(&mut shown, id.title()).changed() {
+                            self.layout.hidden[id.index()] = !shown;
+                            self.save_settings();
+                        }
+                    }
+                    ui.separator();
                     if ui.button("Reset the panels").clicked() {
                         self.layout = Default::default();
                         self.save_settings();
