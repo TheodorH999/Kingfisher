@@ -371,9 +371,16 @@ pub enum SavedKind {
         broken: bool,
         far: bool,
         reach: f32,
+        /// Above `limit` (the file says "fast" for what is now any attribute: a vector by its length).
         fast: bool,
+        /// The attribute: a vector (its name without the axis) or a scalar.
         vector: Option<String>,
         limit: f32,
+        /// Below `floor` (older files have none).
+        #[serde(default)]
+        below: bool,
+        #[serde(default)]
+        floor: f32,
         outside: bool,
         center: [f32; 3],
         size: [f32; 3],
@@ -612,9 +619,11 @@ impl SavedModifier {
                     broken: o.broken,
                     far: o.far,
                     reach: o.reach,
-                    fast: o.fast,
-                    vector: o.vector.clone(),
-                    limit: o.limit,
+                    fast: o.above,
+                    vector: o.attribute.clone(),
+                    limit: o.ceiling,
+                    below: o.below,
+                    floor: o.floor,
                     outside: o.outside,
                     center: center.to_array(),
                     size: size.to_array(),
@@ -739,18 +748,22 @@ impl SavedModifier {
                 *color,
                 *show_particles,
             )),
-            SavedKind::Outliers { broken, far, reach, fast, vector, limit, outside, center, size, show_widget } => ModifierKind::Outliers(Outliers::sanitised(
-                *broken,
-                *far,
-                *reach,
-                *fast,
-                vector.clone(),
-                *limit,
-                *outside,
-                Vec3::from(*center),
-                Vec3::from(*size),
-                *show_widget,
-            )),
+            SavedKind::Outliers { broken, far, reach, fast, vector, limit, below, floor, outside, center, size, show_widget } => {
+                ModifierKind::Outliers(Outliers::sanitised(
+                    *broken,
+                    *far,
+                    *reach,
+                    *fast,
+                    *below,
+                    vector.clone(),
+                    *limit,
+                    *floor,
+                    *outside,
+                    Vec3::from(*center),
+                    Vec3::from(*size),
+                    *show_widget,
+                ))
+            }
             SavedKind::Compare { file, attribute, average, reach, name, keep_other, uncovered } => {
                 let uncovered = match uncovered {
                     SavedUncovered::Hide => Uncovered::Hide,
@@ -1080,6 +1093,8 @@ mod tests {
                             fast: true,
                             vector: Some("v".into()),
                             limit: 7.5,
+                            below: true,
+                            floor: -2.5,
                             outside: true,
                             center: [1.0, 2.0, 3.0],
                             size: [4.0, 5.0, 6.0],

@@ -513,10 +513,13 @@ pub struct Outliers {
     /// Points that left the rest, farther than `reach` times the size of where the rest is.
     pub far: bool,
     pub reach: f32,
-    /// Points faster than `limit`, the speed being the length of the vector `vector`.
-    pub fast: bool,
-    pub vector: Option<String>,
-    pub limit: f32,
+    /// Points whose value of `attribute` is above `ceiling` (for a vector: its length, so faster than it) ...
+    pub above: bool,
+    /// ... or below `floor`. The attribute is a scalar or a vector.
+    pub below: bool,
+    pub attribute: Option<String>,
+    pub ceiling: f32,
+    pub floor: f32,
     /// Points outside the box `region`.
     pub outside: bool,
     pub region: ClipPlane,
@@ -536,9 +539,11 @@ impl Outliers {
             broken: true,
             far: true,
             reach: 0.5,
-            fast: vector.is_some(),
-            vector,
-            limit: 10.0,
+            above: vector.is_some(),
+            below: false,
+            attribute: vector,
+            ceiling: 10.0,
+            floor: 0.0,
             outside: false,
             region: ClipPlane { shape: ClipShape::Box { center, size }, ..ClipPlane::plane(center, Vec3::X) },
         }
@@ -550,9 +555,11 @@ impl Outliers {
         broken: bool,
         far: bool,
         reach: f32,
-        fast: bool,
-        vector: Option<String>,
-        limit: f32,
+        above: bool,
+        below: bool,
+        attribute: Option<String>,
+        ceiling: f32,
+        floor: f32,
         outside: bool,
         center: Vec3,
         size: Vec3,
@@ -560,14 +567,18 @@ impl Outliers {
     ) -> Self {
         let (center, size) = if center.is_finite() && size.is_finite() { (center, size.abs()) } else { (Vec3::ZERO, Vec3::ONE) };
         let reach = if reach.is_finite() { reach.clamp(0.0, 1000.0) } else { 0.5 };
-        let limit = if limit.is_finite() { limit.max(0.0) } else { 10.0 };
+        // (A scalar can be negative, so the limits can be too.)
+        let ceiling = if ceiling.is_finite() { ceiling } else { 10.0 };
+        let floor = if floor.is_finite() { floor } else { 0.0 };
         Self {
             broken,
             far,
             reach,
-            fast,
-            vector,
-            limit,
+            above,
+            below,
+            attribute,
+            ceiling,
+            floor,
             outside,
             region: ClipPlane { show_widget, shape: ClipShape::Box { center, size }, ..ClipPlane::plane(center, Vec3::X) },
         }
@@ -579,7 +590,8 @@ impl Outliers {
             broken: self.broken,
             far: self.far.then_some(self.reach),
             outside: self.outside.then(|| self.region.equations().into_iter().map(|p| plane_to_object(p, model)).collect()),
-            fast: self.vector.as_ref().filter(|_| self.fast).map(|v| (kf_core::magnitude_name(v), self.limit)),
+            above: self.attribute.as_ref().filter(|_| self.above).map(|a| (a.clone(), self.ceiling)),
+            below: self.attribute.as_ref().filter(|_| self.below).map(|a| (a.clone(), self.floor)),
         }
     }
 }

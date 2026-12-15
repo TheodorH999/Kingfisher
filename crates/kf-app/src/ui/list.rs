@@ -752,7 +752,7 @@ pub(crate) fn dataset_row(
                         ui.close();
                     }
                     if fits(NewModifier::Outliers)
-                        && menu_item(ui, Icon::Outlier, "Outliers").on_hover_text("Mark the points with broken values, far from the rest or too fast").clicked()
+                        && menu_item(ui, Icon::Outlier, "Outliers").on_hover_text("Mark the points with broken values, far from the rest or with a value too high or too low").clicked()
                     {
                         act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Outliers));
                         ui.close();

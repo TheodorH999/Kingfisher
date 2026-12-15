@@ -76,7 +76,7 @@ Use release builds: debug builds are much slower with large data.
 | Size | Bounding box, area, volume and element sizes |
 | Pathlines | The recent paths of some particles |
 | Streaklines | Lines for the particles that pass through a box |
-| Outliers | Marks broken values, stray particles and particles moving unrealistically fast |
+| Outliers | Marks broken values, stray particles and values (a speed, a pressure, any attribute) that are too high or too low |
 | Compare | Compares an attribute with the same attribute of another dataset: two sequences frame by frame (same frame numbers), or two single files. Works on particles and surfaces. The difference (and optionally the other dataset's values) become new attributes. The other dataset's values are mapped onto this one's points by a smooth average of nearby particles, by interpolation on the surface under the point, or by the nearest point. Points with no match within reach can be hidden, colored, or given a difference of 0 |
 
 **Analysis**

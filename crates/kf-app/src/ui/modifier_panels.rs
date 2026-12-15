@@ -492,17 +492,33 @@ pub(crate) fn outliers_panel(ui: &mut egui::Ui, enabled: &mut bool, o: &mut Outl
         ui.checkbox(&mut o.far, "Far from the rest").on_hover_text("Where the rest is: the box around all but the outermost 0.5 % along each axis. It is found anew in every frame, so a spreading flow takes it along.");
         ui.add_enabled(o.far, egui::DragValue::new(&mut o.reach).range(0.0..=1000.0).speed(0.01).suffix(" x its size")).on_hover_text("How far away a point has to be, in longest sides of that box");
     });
+    // What can be looked at: the vectors (by their length) and the scalars (not the parts of a vector, and not the
+    // lengths that are made of them).
     let names: Vec<String> = attrs.iter().map(|a| a.0.clone()).collect();
-    let vectors: Vec<String> = kf_core::vector_groups(&names).into_iter().map(|g| g.0).collect();
-    ui.add_enabled_ui(!vectors.is_empty(), |ui| {
+    let groups = kf_core::vector_groups(&names);
+    let vectors: Vec<String> = groups.iter().map(|g| g.0.clone()).collect();
+    let scalars: Vec<String> = names
+        .iter()
+        .enumerate()
+        .filter(|(i, n)| !groups.iter().any(|g| g.1.contains(i)) && !vectors.iter().any(|v| **n == kf_core::magnitude_name(v)))
+        .map(|(_, n)| n.clone())
+        .collect();
+    let is_vector = o.attribute.as_ref().is_some_and(|a| vectors.contains(a));
+    ui.add_enabled_ui(!vectors.is_empty() || !scalars.is_empty(), |ui| {
         ui.horizontal(|ui| {
-            ui.checkbox(&mut o.fast, "Faster than").on_hover_text("The length of a vector attribute is above a limit");
-            ui.add_enabled(o.fast, egui::DragValue::new(&mut o.limit).range(0.0..=f32::MAX).speed(0.1));
+            ui.checkbox(&mut o.above, if is_vector { "Faster than" } else { "Above" })
+                .on_hover_text("The value of the attribute (for a vector: its length) is above a limit");
+            ui.add_enabled(o.above, egui::DragValue::new(&mut o.ceiling).speed(0.1));
         });
-        if o.fast {
-            egui::ComboBox::from_label("speed").selected_text(o.vector.clone().unwrap_or_else(|| "(choose)".into())).show_ui(ui, |ui| {
-                for v in &vectors {
-                    ui.selectable_value(&mut o.vector, Some(v.clone()), v);
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut o.below, "Below").on_hover_text("The value of the attribute is below a limit");
+            ui.add_enabled(o.below, egui::DragValue::new(&mut o.floor).speed(0.1));
+        });
+        if o.above || o.below {
+            egui::ComboBox::from_label("attribute").selected_text(o.attribute.clone().unwrap_or_else(|| "(choose)".into())).show_ui(ui, |ui| {
+                for v in vectors.iter().chain(&scalars) {
+                    let text = if vectors.contains(v) { format!("{v} (length)") } else { v.clone() };
+                    ui.selectable_value(&mut o.attribute, Some(v.clone()), text);
                 }
             });
         }
@@ -539,7 +555,7 @@ pub(crate) fn outlier_results(ui: &mut egui::Ui, info: &session::OutlierInfo, na
     } else {
         ui.colored_label(egui::Color32::from_rgb(240, 110, 100), format!("{} outlier(s) in this frame", r.total));
     }
-    let counts: Vec<String> = [(r.broken, "not a number"), (r.far, "far away"), (r.outside, "outside the box"), (r.fast, "too fast")]
+    let counts: Vec<String> = [(r.broken, "not a number"), (r.far, "far away"), (r.outside, "outside the box"), (r.high, "too high"), (r.low, "too low")]
         .iter()
         .filter(|c| c.0 > 0)
         .map(|c| format!("{} {}", c.0, c.1))
@@ -547,8 +563,8 @@ pub(crate) fn outlier_results(ui: &mut egui::Ui, info: &session::OutlierInfo, na
     if !counts.is_empty() {
         ui.weak(counts.join(", "));
     }
-    if let Some(v) = r.fastest {
-        ui.weak(format!("fastest: {}", fmt_value(v)));
+    if let (Some(hi), Some(lo)) = (r.highest, r.lowest) {
+        ui.weak(format!("highest: {}, lowest: {}", fmt_value(hi), fmt_value(lo)));
     }
     for f in r.found.iter().take(LISTED_OUTLIERS) {
         if ui.link(format!("#{}  {}", f.index, outliers::reasons(f.why))).on_hover_text("Probe this point").clicked() {
@@ -910,7 +926,7 @@ pub(crate) fn modifier_text(which: NewModifier) -> (&'static str, &'static str) 
         NewModifier::Displace => ("Displace", "Move the points by a vector, such as a displacement"),
         NewModifier::Streaklines => ("Streaklines", "Lines for the points that pass through a box"),
         NewModifier::Streamlines => ("Streamlines", "Lines that follow a vector, such as a velocity, through a volume mesh"),
-        NewModifier::Outliers => ("Outliers", "Mark the points with broken values, far from the rest or too fast"),
+        NewModifier::Outliers => ("Outliers", "Mark the points with broken values, far from the rest or with a value too high or too low"),
         NewModifier::Compare => ("Compare", "Set an attribute against the same one of another sequence of points or of a surface"),
     }
 }

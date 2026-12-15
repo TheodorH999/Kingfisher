@@ -21,18 +21,18 @@ fn outliers_are_marked_in_the_frame_shown_and_the_first_frame_with_some_is_found
     let ds = s.datasets[0].id;
     let m = s.add_modifier(ds, None, NewModifier::Outliers).unwrap();
     let ModifierKind::Outliers(o) = &s.modifiers_of(ds.into()).unwrap()[0].kind else { panic!() };
-    assert_eq!((o.vector.as_deref(), o.fast), (Some("v"), true));
+    assert_eq!((o.attribute.as_deref(), o.above), (Some("v"), true));
     s.update(&ctx, &dev, &q, 0.0);
     let info = &s.outlier_info(Some(ds.into()))[0];
-    assert_eq!((info.report.total, info.report.fastest), (0, Some(1.0)));
+    assert_eq!((info.report.total, info.report.highest), (0, Some(1.0)));
     s.find_first_outlier(&ctx, ds);
     pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].shown == Some(6) && s.outlier_info(None)[0].report.total == 1);
     let info = &s.outlier_info(None)[0];
     assert_eq!(info.searched.as_deref(), Some("First in frame 6: 1 point(s)"));
-    assert_eq!((info.report.found[0].index, info.report.found[0].why), (4, outliers::FAST));
+    assert_eq!((info.report.found[0].index, info.report.found[0].why), (4, outliers::HIGH));
     // Other rules: the old search is forgotten, and a higher limit finds nothing anywhere.
     let ModifierKind::Outliers(o) = &mut s.modifiers_of_mut(ds.into()).unwrap()[0].kind else { panic!() };
-    o.limit = 100.0;
+    o.ceiling = 100.0;
     s.update(&ctx, &dev, &q, 0.0);
     assert!(s.outlier_info(None)[0].searched.is_none());
     s.find_first_outlier(&ctx, ds);
@@ -41,6 +41,31 @@ fn outliers_are_marked_in_the_frame_shown_and_the_first_frame_with_some_is_found
     s.remove_modifier(ds, m);
     s.update(&ctx, &dev, &q, 0.0);
     assert!(s.outlier_info(None).is_empty());
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn outliers_can_look_at_a_scalar_for_values_that_are_too_high_or_too_low() {
+    let Some((dev, q)) = gpu() else { return };
+    let dir = std::env::temp_dir().join(format!("kf-scalar-outliers-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cloud = "ply\nformat ascii 1.0\nelement vertex 4\nproperty float x\nproperty float y\nproperty float z\nproperty float pressure\nend_header\n0 0 0 1\n1 0 0 500\n0 1 0 -500\n1 1 0 2\n";
+    std::fs::write(dir.join("p.ply"), cloud).unwrap();
+    let ctx = egui::Context::default();
+    let mut s = Session::new(&dev, &q);
+    s.open(&ctx, vec![dir.join("p.ply")]);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].object.is_some());
+    let ds = s.datasets[0].id;
+    s.add_modifier(ds, None, NewModifier::Outliers).unwrap();
+    // Without a vector there is nothing to look at until a scalar is chosen.
+    let ModifierKind::Outliers(o) = &s.modifiers_of(ds.into()).unwrap()[0].kind else { panic!() };
+    assert_eq!((o.attribute.as_deref(), o.above, o.below), (None, false, false));
+    let ModifierKind::Outliers(o) = &mut s.modifiers_of_mut(ds.into()).unwrap()[0].kind else { panic!() };
+    (o.attribute, o.above, o.ceiling, o.below, o.floor) = (Some("pressure".into()), true, 100.0, true, -100.0);
+    s.update(&ctx, &dev, &q, 0.0);
+    let info = &s.outlier_info(Some(ds.into()))[0];
+    assert_eq!((info.report.total, info.report.high, info.report.low), (2, 1, 1));
+    assert_eq!((info.report.highest, info.report.lowest), (Some(500.0), Some(-500.0)));
     std::fs::remove_dir_all(dir).ok();
 }
 
