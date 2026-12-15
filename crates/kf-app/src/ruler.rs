@@ -61,14 +61,15 @@ pub fn show(ui: &egui::Ui, camera: &Camera, area: Rect, r: &mut Ruler, selected:
     // Drawn from the places this frame ended up with.
     let Some(at) = places(camera, area, r) else { return grabbed };
     let painter = ui.painter_at(area);
-    let colour = if selected { Color32::from_rgb(255, 176, 64) } else { Color32::from_rgb(235, 235, 240) };
+    let colour = Color32::from_rgb(r.color[0], r.color[1], r.color[2]);
+    let ring = if selected { Color32::from_rgb(255, 176, 64) } else { Color32::from_black_alpha(190) };
     let (pa, pb) = (at[0], at[1]);
     let lines: Vec<[Pos2; 2]> = match at.get(2) {
         Some(&c) => vec![[c, pa], [c, pb]],
         None => vec![[pa, pb]],
     };
     let curve: Vec<Pos2> = r.corner.map(|c| arc(c, r.a, r.b)).unwrap_or_default().into_iter().filter_map(|p| crate::to_screen(camera, area, p)).collect();
-    for (width, stroke) in [(3.5, Color32::from_black_alpha(160)), (1.6, colour)] {
+    for (width, stroke) in [(if selected { 4.5 } else { 3.5 }, if selected { Color32::WHITE } else { Color32::from_black_alpha(160) }), (1.6, colour)] {
         for line in &lines {
             painter.line_segment(*line, Stroke::new(width, stroke));
         }
@@ -78,7 +79,7 @@ pub fn show(ui: &egui::Ui, camera: &Camera, area: Rect, r: &mut Ruler, selected:
     }
     for (i, &p) in at.iter().enumerate() {
         crate::dot(&painter, p, HANDLE, if hot[i] { Color32::WHITE } else { colour });
-        painter.circle_stroke(p, HANDLE, Stroke::new(1.5, Color32::from_black_alpha(190)));
+        painter.circle_stroke(p, HANDLE, Stroke::new(if selected { 2.0 } else { 1.5 }, ring));
     }
     let galley = painter.layout_no_wrap(text.to_owned(), FontId::monospace(12.0), Color32::WHITE);
     let centre = match at.get(2) {
@@ -119,14 +120,14 @@ mod tests {
 
     #[test]
     fn the_length_is_the_distance_between_the_ends() {
-        let r = Ruler { id: 1, name: "r".into(), a: Vec3::new(1.0, 2.0, 3.0), b: Vec3::new(4.0, 6.0, 3.0), corner: None, visible: true };
+        let r = Ruler { id: 1, name: "r".into(), a: Vec3::new(1.0, 2.0, 3.0), b: Vec3::new(4.0, 6.0, 3.0), corner: None, visible: true, color: [255; 3] };
         assert_eq!(r.length(), 5.0);
     }
 
     #[test]
     fn a_protractor_has_the_angle_between_its_arms_and_an_arc_from_one_to_the_other() {
         let corner = Vec3::new(1.0, 1.0, 1.0);
-        let with = |a: Vec3, b: Vec3| Ruler { id: 1, name: "p".into(), a: corner + a, b: corner + b, corner: Some(corner), visible: true };
+        let with = |a: Vec3, b: Vec3| Ruler { id: 1, name: "p".into(), a: corner + a, b: corner + b, corner: Some(corner), visible: true, color: [255; 3] };
         for (b, degrees) in [(Vec3::Y, 90.0), (Vec3::new(1.0, 1.0, 0.0), 45.0), (Vec3::X * 5.0, 0.0), (-Vec3::X, 180.0)] {
             let r = with(Vec3::X * 3.0, b);
             assert!((r.angle().unwrap() - degrees).abs() < 1e-3, "{degrees}: {:?}", r.angle());
@@ -138,5 +139,16 @@ mod tests {
         // An arm of no length has no angle.
         assert_eq!(with(Vec3::ZERO, Vec3::Y).angle(), None);
         assert!(arc(corner, corner, corner + Vec3::Y).is_empty());
+    }
+
+    #[test]
+    fn rulers_get_colors_that_differ_from_each_other() {
+        let colors: Vec<[u8; 3]> = (1..=8).map(crate::session::ruler_color).collect();
+        for (i, a) in colors.iter().enumerate() {
+            for b in &colors[i + 1..] {
+                let d: i32 = a.iter().zip(b).map(|(x, y)| (*x as i32 - *y as i32).abs()).sum();
+                assert!(d > 40, "{a:?} and {b:?} are too close");
+            }
+        }
     }
 }

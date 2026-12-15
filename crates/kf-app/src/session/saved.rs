@@ -106,6 +106,7 @@ impl Session {
                     b: r.b.to_array(),
                     corner: r.corner.map(|c| c.to_array()),
                     visible: r.visible,
+                    color: Some(r.color),
                 })
                 .collect(),
             view: Some(crate::persist::SavedView {
@@ -343,6 +344,9 @@ impl Session {
                 if let Some(x) = self.rulers.iter_mut().find(|x| x.id == id) {
                     x.name = r.name.clone();
                     x.visible = r.visible;
+                    if let Some(c) = r.color {
+                        x.color = c;
+                    }
                 }
             }
         }

@@ -36,6 +36,14 @@ pub struct Ruler {
     pub b: Vec3,
     pub corner: Option<Vec3>,
     pub visible: bool,
+    /// The color it is drawn in (sRGB).
+    pub color: [u8; 3],
+}
+
+/// A color for the n-th ruler: the hues are spread by the golden angle, so that each differs from those before.
+pub fn ruler_color(n: u64) -> [u8; 3] {
+    let hue = (0.08 + n as f32 * 0.618_034).fract();
+    egui::ecolor::Hsva::new(hue, 0.7, 1.0, 1.0).to_srgb()
 }
 
 impl Ruler {
@@ -72,7 +80,7 @@ impl Session {
     pub(in crate::session) fn add_measure(&mut self, corner: Option<Vec3>, a: Vec3, b: Vec3) -> u64 {
         let id = self.next_ruler;
         self.next_ruler += 1;
-        let mut r = Ruler { id, name: String::new(), a, b, corner, visible: true };
+        let mut r = Ruler { id, name: String::new(), a, b, corner, visible: true, color: ruler_color(id) };
         r.name = format!("{} {id}", r.kind());
         self.status = format!("Added {}", r.name);
         self.rulers.push(r);

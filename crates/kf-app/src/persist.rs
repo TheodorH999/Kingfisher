@@ -68,6 +68,9 @@ pub struct SavedRuler {
     #[serde(default)]
     pub corner: Option<[f32; 3]>,
     pub visible: bool,
+    /// Its color; older sessions have none, and the ruler gets a new one.
+    #[serde(default)]
+    pub color: Option<[u8; 3]>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -1129,7 +1132,14 @@ mod tests {
             up_axis: Some(1),
             background: Some([[0.2, 0.3, 0.4], [0.0, 0.1, 0.2]]),
             custom_colormaps: vec![],
-            rulers: vec![SavedRuler { name: "Ruler 1".into(), a: [0.0, 1.0, 2.0], b: [3.0, 1.0, 2.0], corner: Some([0.0, 0.0, 2.0]), visible: false }],
+            rulers: vec![SavedRuler {
+                name: "Ruler 1".into(),
+                a: [0.0, 1.0, 2.0],
+                b: [3.0, 1.0, 2.0],
+                corner: Some([0.0, 0.0, 2.0]),
+                visible: false,
+                color: Some([10, 200, 30]),
+            }],
             view: Some(SavedView {
                 mode: 2,
                 grid: true,

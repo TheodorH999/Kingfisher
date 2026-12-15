@@ -21,6 +21,9 @@ pub(crate) fn ruler_rows(ui: &mut egui::Ui, rulers: &mut [Ruler], selected: Opti
             });
             // (Like the datasets that are in no group: close to the eye.)
             icon(ui, if r.corner.is_some() { Icon::Protractor } else { Icon::Ruler }).on_hover_text(r.kind());
+            // Its color, as in the views.
+            let (swatch, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+            ui.painter().circle_filled(swatch.center(), 4.0, egui::Color32::from_rgb(r.color[0], r.color[1], r.color[2]));
             let name = ui.add(egui::Button::selectable(selected == Some(r.id), if r.name.trim().is_empty() { r.kind() } else { r.name.as_str() }));
             if name.clicked() {
                 clicked = Some(r.id);
@@ -40,6 +43,10 @@ pub(crate) fn ruler_panel(ui: &mut egui::Ui, r: &mut Ruler) {
         ui.text_edit_singleline(&mut r.name);
     });
     ui.checkbox(&mut r.visible, "Visible");
+    ui.horizontal(|ui| {
+        ui.label("Color");
+        ui.color_edit_button_srgb(&mut r.color);
+    });
     let protractor = r.corner.is_some();
     let ends = if protractor { ["End of arm 1", "End of arm 2"] } else { ["Start", "End"] };
     for (label, p) in [("Corner", r.corner.as_mut()), (ends[0], Some(&mut r.a)), (ends[1], Some(&mut r.b))] {
