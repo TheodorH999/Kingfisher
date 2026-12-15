@@ -208,7 +208,7 @@ impl App {
                 tree.tiles.set_visible(id, there[i] && !self.layout.hidden[i]);
             }
         }
-        let wanted: Vec<(Pane, f32)> = [(1, Pane::Plot, 230.0), (2, Pane::Timeline, 90.0)]
+        let wanted: Vec<(Pane, f32)> = [(1, Pane::Plot, 230.0), (2, Pane::Timeline, 56.0)]
             .into_iter()
             .filter(|&(i, ..)| there[i] && !self.layout.hidden[i])
             .map(|(_, p, px)| (p, px))
@@ -326,12 +326,12 @@ mod tests {
             };
             frame(&mut tree);
             frame(&mut tree);
-            assert!(fit_share(&mut tree, &[(Pane::Timeline, 90.0)]));
+            assert!(fit_share(&mut tree, &[(Pane::Timeline, 56.0)]));
             frame(&mut tree);
             let timeline = tree.tiles.find_pane(&Pane::Timeline).unwrap();
             let held = tree.tiles.parent_of(timeline).unwrap();
             let h = tree.tiles.rect(held).unwrap().height();
-            assert!((70.0..115.0).contains(&h), "{h} points high in a window {height} high");
+            assert!((45.0..75.0).contains(&h), "{h} points high in a window {height} high");
         }
     }
 }
