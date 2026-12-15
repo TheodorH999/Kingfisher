@@ -32,7 +32,36 @@ impl Session {
             return format!("Added back {}", name_of(d));
         }
 
+        // A ruler or protractor made or taken away is a step on its own.
+        if let Some((_, r)) = after.rulers.iter().find(|(id, _)| !before.rulers.iter().any(|(b, _)| b == id)) {
+            return format!("Added {}", r.name);
+        }
+        if let Some((_, r)) = before.rulers.iter().find(|(id, _)| !after.rulers.iter().any(|(a, _)| a == id)) {
+            return format!("Removed {}", r.name);
+        }
+
         let mut done: Vec<String> = vec![];
+        for (id, r) in &after.rulers {
+            let Some((_, was)) = before.rulers.iter().find(|(b, _)| b == id) else { continue };
+            if was.name != r.name {
+                done.push(format!("Renamed {} to {}", was.name, r.name));
+            }
+            if was.visible != r.visible {
+                done.push(format!("{} {}", if r.visible { "Showed" } else { "Hid" }, r.name));
+            }
+            if was.color != r.color {
+                done.push(format!("Colored {}", r.name));
+            }
+            if (was.a, was.b, was.corner) != (r.a, r.b, r.corner) {
+                done.push(format!("Moved the points of {}", r.name));
+            }
+            if (was.group, was.at_top, was.after) != (r.group, r.at_top, r.after) {
+                done.push(format!("Moved {} in the list", r.name));
+            }
+        }
+        if before.rulers.iter().map(|(id, _)| id).ne(after.rulers.iter().map(|(id, _)| id)) && done.is_empty() {
+            done.push("Reordered the rulers".into());
+        }
         for g in &after.groups {
             let Some(was) = before.groups.iter().find(|b| b.id == g.id) else { continue };
             if was.name != g.name {

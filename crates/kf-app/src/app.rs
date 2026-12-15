@@ -72,6 +72,8 @@ pub(crate) struct App {
     /// dropped when the selected row changes by anything but a click that adds to them (`marked_for`).
     pub(crate) marked: Vec<ListRow>,
     pub(crate) marked_for: Option<ListRow>,
+    /// The end of the range that Shift with the arrow keys moves (the selected row is the other end).
+    pub(crate) range_end: Option<ListRow>,
     /// A handle of a transform being dragged: whose, which, and where the pointer was last.
     pub(crate) gizmo_drag: Option<(ModOwner, u64, transform_gizmo::Handle, egui::Pos2)>,
     /// When the session was last written, and what was written (to skip writes that change nothing).
@@ -263,6 +265,7 @@ impl App {
             selected_ruler: None,
             marked: vec![],
             marked_for: None,
+            range_end: None,
             welcome: false,
             welcome_icon: None,
             gizmo_drag: None,

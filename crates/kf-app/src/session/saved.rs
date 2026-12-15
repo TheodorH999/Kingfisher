@@ -6,6 +6,8 @@ use super::*;
 pub struct EditState {
     pub(in crate::session) groups: Vec<SavedGroup>,
     pub(in crate::session) datasets: Vec<SavedDataset>,
+    /// The rulers and protractors, each with its id.
+    pub(in crate::session) rulers: Vec<(u64, crate::persist::SavedRuler)>,
 }
 
 /// Give a freshly loaded dataset the look it had in a saved session.
@@ -97,24 +99,7 @@ impl Session {
             face_orientation: false,
             background: Some(self.renderer.background),
             custom_colormaps: self.renderer.custom_colormaps().into_iter().map(|(_, _, src)| src.to_string()).collect(),
-            rulers: self
-                .rulers
-                .iter()
-                .map(|r| crate::persist::SavedRuler {
-                    name: r.name.clone(),
-                    a: r.a.to_array(),
-                    b: r.b.to_array(),
-                    corner: r.corner.map(|c| c.to_array()),
-                    visible: r.visible,
-                    color: Some(r.color),
-                    group: r.group,
-                    at_top: self.ruler_place(r) == Place::Top,
-                    after: match self.ruler_place(r) {
-                        Place::After(d) => Some(d),
-                        _ => None,
-                    },
-                })
-                .collect(),
+            rulers: self.rulers.iter().map(|r| self.saved_ruler(r)).collect(),
             view: Some(crate::persist::SavedView {
                 mode: self.renderer.view_mode as u8,
                 grid: self.renderer.grid.show,
@@ -170,6 +155,23 @@ impl Session {
         }
     }
 
+    fn saved_ruler(&self, r: &Ruler) -> crate::persist::SavedRuler {
+        crate::persist::SavedRuler {
+            name: r.name.clone(),
+            a: r.a.to_array(),
+            b: r.b.to_array(),
+            corner: r.corner.map(|c| c.to_array()),
+            visible: r.visible,
+            color: Some(r.color),
+            group: r.group,
+            at_top: self.ruler_place(r) == Place::Top,
+            after: match self.ruler_place(r) {
+                Place::After(d) => Some(d),
+                _ => None,
+            },
+        }
+    }
+
     /// Everything undo and redo work on: the groups and how each dataset is set up (look, modifiers,
     /// calculator, arrows), but not the files and not what is only about the UI (folded groups).
     pub fn edit_state(&self) -> EditState {
@@ -193,6 +195,7 @@ impl Session {
                 // (One that undo brought back and that is still loading is as it is to look.)
                 .map(|d| self.reviving.get(&d.id).filter(|_| d.object.is_none()).cloned().unwrap_or_else(|| self.saved_dataset(d, false)))
                 .collect(),
+            rulers: self.rulers.iter().map(|r| (r.id, self.saved_ruler(r))).collect(),
         }
     }
 
@@ -254,6 +257,26 @@ impl Session {
             }
         }
         self.datasets.sort_by_key(|d| st.datasets.iter().position(|s| s.id == d.id).unwrap_or(usize::MAX));
+        self.rulers = st
+            .rulers
+            .iter()
+            .map(|(id, r)| Ruler {
+                id: *id,
+                name: r.name.clone(),
+                a: Vec3::from(r.a),
+                b: Vec3::from(r.b),
+                corner: r.corner.map(Vec3::from),
+                visible: r.visible,
+                color: r.color.unwrap_or_else(|| ruler_color(*id)),
+                group: r.group,
+                place: match (r.at_top, r.after) {
+                    (_, Some(d)) => Place::After(d),
+                    (true, None) => Place::Top,
+                    _ => Place::End,
+                },
+            })
+            .collect();
+        self.next_ruler = self.next_ruler.max(st.rulers.iter().map(|(id, _)| id + 1).max().unwrap_or(1));
         for sd in &st.datasets {
             let Some(d) = self.datasets.iter_mut().find(|d| d.id == sd.id) else { continue };
             d.name = sd.name.clone();

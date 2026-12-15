@@ -48,6 +48,11 @@ impl App {
         if self.selected.is_some_and(|s| !self.session.datasets.iter().any(|d| d.id == s)) {
             self.selected = self.session.datasets.last().map(|d| d.id);
         }
+        // Nor may the selected rulers.
+        let rulers = &self.session.rulers;
+        if self.selected_ruler.is_some_and(|r| !rulers.iter().any(|x| x.id == r)) {
+            self.selected_ruler = None;
+        }
         // A selected modifier or group may not exist in that state.
         if let Some((owner, m)) = self.selected_mod
             && !self.session.modifiers_of(owner).is_some_and(|ms| ms.iter().any(|x| x.id == m))

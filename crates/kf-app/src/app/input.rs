@@ -124,6 +124,12 @@ impl App {
         }
         // Up and down walk through the list. (Not while a menu or a window that is steered by keys is open.)
         if !ctx.text_edit_focused() && !popup && !self.modifier_pick.open && !self.add_pick.open && !self.command_pick.open {
+            // With Shift the selection grows or shrinks by a row, from the selected row.
+            let (shift_up, shift_down) =
+                ctx.input_mut(|i| (i.consume_key(egui::Modifiers::SHIFT, egui::Key::ArrowUp), i.consume_key(egui::Modifiers::SHIFT, egui::Key::ArrowDown)));
+            if shift_up || shift_down {
+                self.extend_selection(shift_down);
+            }
             let (up, down) =
                 ctx.input_mut(|i| (i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp), i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)));
             if up || down {
@@ -140,6 +146,25 @@ impl App {
         if !ctx.text_edit_focused() && ctx.input(|i| i.key_pressed(egui::Key::Questionmark) || i.key_pressed(egui::Key::F1)) {
             self.keys_open = !self.keys_open;
         }
+    }
+
+    /// Shift with an arrow key: select the rows from the selected one to the row above or below the end of the range
+    /// (stopping at the ends of the list). Groups and modifiers are passed over.
+    fn extend_selection(&mut self, down: bool) {
+        let Some(anchor) = self.primary_row() else {
+            // Nothing selected: this is where it starts, as an arrow key does.
+            self.step_selection(down);
+            return;
+        };
+        let rows: Vec<ListRow> = self.list_order.iter().copied().filter(|r| matches!(r, ListRow::Dataset(_) | ListRow::Ruler(_))).collect();
+        let end = self.range_end.filter(|e| self.marked_for == Some(anchor) && rows.contains(e)).unwrap_or(anchor);
+        let Some(at) = rows.iter().position(|r| *r == end) else { return };
+        let next = if down { rows.get(at + 1) } else { at.checked_sub(1).and_then(|i| rows.get(i)) };
+        let Some(&next) = next else { return };
+        let (_, others) = pick_rows(Some(anchor), &[], &rows, next, Pick::Range);
+        self.marked = others;
+        self.marked_for = Some(anchor);
+        self.range_end = Some(next);
     }
 
     /// Select the row of the list below the selected one, or the one above.
@@ -262,6 +287,7 @@ impl App {
         self.select_row(new_primary);
         self.marked = all.into_iter().filter(|r| Some(*r) != new_primary).collect();
         self.marked_for = new_primary;
+        self.range_end = None;
     }
 
     /// Dragging one of the selected rows drags all of them: onto a group, or next to another row. (The row that was

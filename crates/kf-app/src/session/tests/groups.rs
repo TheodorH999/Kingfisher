@@ -366,3 +366,29 @@ fn an_axes_modifier_boxes_its_data_while_it_is_on_and_shown() {
     assert!(s.axes_widgets().is_empty());
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn rulers_are_part_of_undo_made_moved_and_removed() {
+    let Some((dev, q)) = gpu() else { return };
+    let mut s = Session::new(&dev, &q);
+    let start = s.edit_state();
+    let r = s.add_ruler(Vec3::ZERO, Vec3::X);
+    let made = s.edit_state();
+    assert_eq!(s.describe_step(&start, &made), "Added Ruler 1");
+    s.rulers[0].b = Vec3::new(2.0, 1.0, 0.0);
+    let moved = s.edit_state();
+    assert_eq!(s.describe_step(&made, &moved), "Moved the points of Ruler 1");
+    s.remove_ruler(r);
+    let removed = s.edit_state();
+    assert_eq!(s.describe_step(&moved, &removed), "Removed Ruler 1");
+    // Back through the steps, and forward again.
+    s.apply_edit_state(&moved);
+    assert_eq!((s.rulers.len(), s.rulers[0].b), (1, Vec3::new(2.0, 1.0, 0.0)));
+    s.apply_edit_state(&made);
+    assert_eq!(s.rulers[0].b, Vec3::X);
+    s.apply_edit_state(&start);
+    assert!(s.rulers.is_empty());
+    s.apply_edit_state(&moved);
+    assert_eq!(s.rulers[0].id, r);
+    assert_eq!(s.add_ruler(Vec3::ZERO, Vec3::Y), r + 1, "a ruler made after undo gets a new id");
+}
