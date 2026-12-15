@@ -58,28 +58,52 @@ pub(crate) fn default_tree() -> Tree<Pane> {
     Tree::new(tree_id(), root, tiles)
 }
 
-/// Give a panel that shows for the first time the height of `px` points, if it sits in a column and nothing has sized it
-/// yet. Returns whether it is done or of no use (not whether the size changed).
-fn fit_share(tree: &mut Tree<Pane>, pane: Pane, px: f32) -> bool {
-    let Some(tile) = tree.tiles.find_pane(&pane) else { return true };
-    let held = match tree.tiles.parent_of(tile) {
-        Some(p) if matches!(tree.tiles.get(p), Some(Tile::Container(Container::Tabs(_)))) => p,
-        _ => tile,
-    };
-    let Some(parent) = tree.tiles.parent_of(held) else { return true };
-    let Some(Tile::Container(Container::Linear(l))) = tree.tiles.get(parent) else { return true };
-    if l.dir != egui_tiles::LinearDir::Vertical || l.shares.iter().any(|(id, _)| *id == held) {
-        return true;
+/// Give the panels that show for the first time the heights in `wanted` (points), if they sit in a column and nothing
+/// has sized them yet. All of a column are sized together, so that each gets its own height whatever the others take.
+/// Returns whether it is done or of no use (not whether a size changed).
+fn fit_share(tree: &mut Tree<Pane>, wanted: &[(Pane, f32)]) -> bool {
+    // The tile that holds each pane that is to be sized, with its column.
+    let mut pending: Vec<(TileId, TileId, f32)> = Vec::new();
+    let mut done = true;
+    for &(pane, px) in wanted {
+        let Some(tile) = tree.tiles.find_pane(&pane) else { continue };
+        let held = match tree.tiles.parent_of(tile) {
+            Some(p) if matches!(tree.tiles.get(p), Some(Tile::Container(Container::Tabs(_)))) => p,
+            _ => tile,
+        };
+        let Some(parent) = tree.tiles.parent_of(held) else { continue };
+        let Some(Tile::Container(Container::Linear(l))) = tree.tiles.get(parent) else { continue };
+        if l.dir != egui_tiles::LinearDir::Vertical || l.shares.iter().any(|(id, _)| *id == held) {
+            continue;
+        }
+        pending.push((held, parent, px));
     }
-    // (Not known yet where the column is on the screen: later.)
-    let Some(rect) = tree.tiles.rect(parent) else { return false };
-    let others: f32 = l.children.iter().filter(|&&c| c != held && tree.tiles.is_visible_in_layout(c)).map(|&c| l.shares[c]).sum();
-    let f = (px / rect.height().max(1.0)).clamp(0.02, 0.6);
-    let share = f / (1.0 - f) * others.max(0.01);
-    if let Some(Tile::Container(Container::Linear(l))) = tree.tiles.get_mut(parent) {
-        l.shares.set_share(held, share);
+    let columns: Vec<TileId> = pending.iter().map(|p| p.1).fold(Vec::new(), |mut v, c| {
+        if !v.contains(&c) {
+            v.push(c);
+        }
+        v
+    });
+    for column in columns {
+        // (Not known yet where the column is on the screen: later.)
+        let Some(rect) = tree.tiles.rect(column) else {
+            done = false;
+            continue;
+        };
+        let mine: Vec<(TileId, f32)> = pending.iter().filter(|p| p.1 == column).map(|p| (p.0, p.2)).collect();
+        let Some(Tile::Container(Container::Linear(l))) = tree.tiles.get(column) else { continue };
+        let others: f32 = l.children.iter().filter(|&&c| !mine.iter().any(|m| m.0 == c) && tree.tiles.is_visible_in_layout(c)).map(|&c| l.shares[c]).sum();
+        // The panels take `fixed` points, the rest (with the shares `others`) is shared by the other tiles.
+        let fixed: f32 = mine.iter().map(|m| m.1).sum();
+        let free = (rect.height() - fixed).max(rect.height() * 0.3).max(1.0);
+        let shares: Vec<(TileId, f32)> = mine.iter().map(|&(id, px)| (id, px / free * others.max(0.01))).collect();
+        if let Some(Tile::Container(Container::Linear(l))) = tree.tiles.get_mut(column) {
+            for (id, share) in shares {
+                l.shares.set_share(id, share);
+            }
+        }
     }
-    true
+    done
 }
 
 /// Put the view `number` beside the main view: the main view's tile (with its tab) becomes a row of it and the new one.
@@ -184,11 +208,12 @@ impl App {
                 tree.tiles.set_visible(id, there[i] && !self.layout.hidden[i]);
             }
         }
-        for (i, pane, px) in [(1, Pane::Plot, 230.0), (2, Pane::Timeline, 90.0)] {
-            if there[i] && !self.layout.hidden[i] {
-                fit_share(&mut tree, pane, px);
-            }
-        }
+        let wanted: Vec<(Pane, f32)> = [(1, Pane::Plot, 230.0), (2, Pane::Timeline, 90.0)]
+            .into_iter()
+            .filter(|&(i, ..)| there[i] && !self.layout.hidden[i])
+            .map(|(_, p, px)| (p, px))
+            .collect();
+        fit_share(&mut tree, &wanted);
         let stacked = tree.tiles.iter().any(|(_, t)| matches!(t, Tile::Container(Container::Tabs(tabs)) if tabs.children.len() > 1));
         let tabs = self.edit_layout || stacked;
         tree.ui(&mut Tiled { app: self, tabs, rs }, ui);
@@ -301,7 +326,7 @@ mod tests {
             };
             frame(&mut tree);
             frame(&mut tree);
-            assert!(fit_share(&mut tree, Pane::Timeline, 90.0));
+            assert!(fit_share(&mut tree, &[(Pane::Timeline, 90.0)]));
             frame(&mut tree);
             let timeline = tree.tiles.find_pane(&Pane::Timeline).unwrap();
             let held = tree.tiles.parent_of(timeline).unwrap();
