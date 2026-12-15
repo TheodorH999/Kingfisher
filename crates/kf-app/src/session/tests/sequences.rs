@@ -140,7 +140,7 @@ fn a_removed_dataset_comes_back_with_undo_as_it_was() {
     // Redo: gone again.
     s.apply_edit_state(&without);
     assert!(s.datasets.is_empty());
-    std::fs::remove_dir_all(dir).ok();
+    let _ = dir; // (the shared test data stays)
 }
 
 #[test]
