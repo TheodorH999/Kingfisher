@@ -17,6 +17,8 @@ pub(crate) struct App {
     pub(crate) add_view: bool,
     /// A view the Layout menu asked to close.
     pub(crate) close_view: Option<u32>,
+    /// Resetting the settings asked to close the extra views and lay the window out as at the start.
+    pub(crate) reset_views: bool,
     pub(crate) extra_views: Vec<extra_views::ExtraView>,
     /// How the views are laid out in the middle of the window.
     pub(crate) views: egui_tiles::Tree<Pane>,
@@ -167,6 +169,12 @@ impl eframe::App for App {
             ui.label(&self.session.status);
         });
         egui::CentralPanel::default().show(ui, |ui| self.tiles_ui(ui, &rs));
+        if std::mem::take(&mut self.reset_views) {
+            for n in self.extra_views.iter().map(|v| v.number()).collect::<Vec<_>>() {
+                self.forget_view(&rs, n);
+            }
+            self.reset_layout();
+        }
         if let Some(n) = self.close_view.take() {
             if let Some(tile) = self.views.tiles.find_pane(&Pane::View(n)) {
                 self.views.remove_recursively(tile);
@@ -193,6 +201,7 @@ impl App {
         let mut app = Self {
             add_view: false,
             close_view: None,
+            reset_views: false,
             extra_views: vec![],
             views: default_tree(),
             view_count: 0,
@@ -605,6 +614,7 @@ impl App {
         (self.show_axes, self.show_stats, self.show_ruler, self.show_outline) = (DEFAULT_SHOW_AXES, false, true, true);
         (self.colorbar_at, self.colorbar_size) = (DEFAULT_COLORBAR_AT, COLORBAR_SIZE);
         self.shot = Default::default();
+        self.reset_views = true;
         self.session.status = "Every setting is back to its default".into();
     }
 

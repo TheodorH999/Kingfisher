@@ -120,7 +120,8 @@ impl egui_tiles::Behavior<Pane> for Tiled<'_> {
     }
 
     fn tab_title_for_pane(&mut self, pane: &Pane) -> egui::WidgetText {
-        pane.title().into()
+        // (Without the tab bar there is no room for the title, which would be drawn over the tile.)
+        if self.tabs { pane.title().into() } else { String::new().into() }
     }
 
     fn is_tab_closable(&self, tiles: &Tiles<Pane>, tile: TileId) -> bool {
