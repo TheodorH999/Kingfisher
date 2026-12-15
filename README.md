@@ -112,7 +112,7 @@ Floating windows (Render, shortcuts, background, history, the add menus) close o
 | Key | |
 | --- | --- |
 | `↑` `↓` | Select the previous or next row of the list |
-| `A` | Add data, a plot over time, a ruler or a protractor |
+| `A` | Add data, a plot over time, a 3D view, a ruler or a protractor |
 | `R` | Reload everything that changed on disk |
 | `M` | Add a modifier |
 | `H` | Hide or show the selection |

@@ -145,7 +145,7 @@ pub(crate) fn shortcut_table() -> Vec<(&'static str, Vec<(String, &'static str)>
             "Editing",
             vec![
                 row("Up, Down", "Select the previous or next row of the list"),
-                row("A", "Add data, a plot over time, a ruler or a protractor"),
+                row("A", "Add data, a plot over time, a 3D view, a ruler or a protractor"),
                 row("R", "Reload: changed files, new frames and new files in opened folders"),
                 row("M", "Add a modifier"),
                 row("H", "Hide or show the selection"),
@@ -390,6 +390,8 @@ pub(crate) enum AddChoice {
     Protractor,
     /// The curves over time of the selected sequence.
     Plot,
+    /// Another 3D view beside the main one.
+    View,
 }
 
 impl AddChoice {
@@ -402,6 +404,11 @@ impl AddChoice {
             AddChoice::Plot => {
                 (Icon::Plot, "Plot over time", "Curves of an attribute over all frames of the selected sequence: min, mean, max or sum, or the probed particle")
             }
+            AddChoice::View => (
+                Icon::Mesh,
+                "3D view",
+                "Another view of the scene beside this one: drag its tab (Settings: Edit window layout) to an edge of a view to split there",
+            ),
             AddChoice::Protractor => (Icon::Protractor, "Protractor", "Two lines from a corner you can drag, with the angle between them"),
         };
         PickItem { icon, label: label.into(), hint: hint.into() }
@@ -411,7 +418,7 @@ impl AddChoice {
 /// The choices in the order they are listed; "Open recent" only if something was opened before, "Plot over time" only
 /// when a sequence is selected.
 pub(crate) fn add_choices(has_recent: bool, can_plot: bool) -> Vec<AddChoice> {
-    [AddChoice::Open, AddChoice::Folder, AddChoice::Recent, AddChoice::Plot, AddChoice::Ruler, AddChoice::Protractor]
+    [AddChoice::Open, AddChoice::Folder, AddChoice::Recent, AddChoice::Plot, AddChoice::View, AddChoice::Ruler, AddChoice::Protractor]
         .into_iter()
         .filter(|c| (has_recent || *c != AddChoice::Recent) && (can_plot || *c != AddChoice::Plot))
         .collect()
@@ -761,6 +768,7 @@ impl App {
                 }
             }
             AddChoice::Recent => {}
+            AddChoice::View => self.add_view = true,
             AddChoice::Plot => {
                 if let Some(id) = plottable {
                     self.session.open_plot(id, self.session.probes_particle(id));

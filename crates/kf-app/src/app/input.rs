@@ -46,7 +46,7 @@ impl App {
         if self.session.probe.is_some() && !popup && !ctx.text_edit_focused() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             self.session.probe = None;
         }
-        // M: add a modifier to what is selected. A: add data, a plot over time, a ruler or a protractor.
+        // M: add a modifier to what is selected. A: add data, a plot over time, a 3D view, a ruler or a protractor.
         // (Only typing in a text field blocks the letter shortcuts: a button or a list row that was clicked keeps the focus.)
         if !ctx.text_edit_focused() {
             if ctx.input(|i| i.key_pressed(egui::Key::M) && !i.modifiers.any()) {
