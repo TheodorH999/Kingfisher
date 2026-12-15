@@ -368,7 +368,7 @@ fn arrows_follow_a_threshold_by_carrying_the_value_it_judges_by() {
     // A threshold on speed: the arrows are made again, carrying the speeds.
     let t = s.add_modifier(ds, None, NewModifier::Threshold).unwrap();
     let ModifierKind::Threshold(th) = &mut s.datasets[0].modifiers.iter_mut().find(|m| m.id == t).unwrap().kind else { panic!() };
-    *th = Threshold { attribute: Some("speed".into()), lo: 4.0, hi: 10.0, log: false };
+    *th = Threshold { attribute: Some("speed".into()), lo: 4.0, hi: 10.0, log: false, invert: false };
     s.update(&ctx, &dev, &q, 0.0);
     assert_eq!(s.datasets[0].glyph_key.as_ref().map(|k| k.5[0].1.clone()), Some(Some("speed".to_string())));
     let o = s.renderer.object(s.datasets[0].object.unwrap()).unwrap();
@@ -398,7 +398,7 @@ fn arrows_of_a_sequence_carry_the_threshold_values_of_the_shown_frame() {
     assert!(s.datasets[0].attr_names.contains(&"v magnitude".to_string()), "{:?}", s.datasets[0].attr_names);
     let t = s.add_modifier(ds, None, NewModifier::Threshold).unwrap();
     let ModifierKind::Threshold(th) = &mut s.datasets[0].modifiers.iter_mut().find(|m| m.id == t).unwrap().kind else { panic!() };
-    *th = Threshold { attribute: Some("v magnitude".into()), lo: 0.0, hi: 4.0, log: false };
+    *th = Threshold { attribute: Some("v magnitude".into()), lo: 0.0, hi: 4.0, log: false, invert: false };
     let g = s.add_modifier(ds, None, NewModifier::Glyphs).unwrap();
     let ModifierKind::Glyphs(gl) = &mut s.datasets[0].modifiers.iter_mut().find(|m| m.id == g).unwrap().kind else { panic!() };
     gl.vector = Some("v".into());

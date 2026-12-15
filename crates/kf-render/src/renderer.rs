@@ -328,6 +328,7 @@ struct ObjectUniform {
     clip_count: u32,
     edge_color: [f32; 3],
     threshold: [f32; 2],
+    /// bit 0: a threshold is on, bit 1: it keeps what is outside the range
     threshold_on: u32,
     /// bit 0: colormap reversed, bit 1: logarithmic
     cmap_flags: u32,
@@ -537,6 +538,8 @@ pub struct SceneObject {
     pub active_scalar: Option<String>,
     /// Keep only what has a filter value inside this range (see [`Renderer::set_filter`]).
     pub threshold: Option<[f32; 2]>,
+    /// Keep what lies outside the range instead (the threshold inverted).
+    pub threshold_invert: bool,
     /// Name of the attribute currently uploaded to the GPU filter buffer.
     pub active_filter: Option<String>,
     /// Arrow instances drawn at the object's vertices or points (see [`Renderer::set_glyphs`]).
@@ -1876,6 +1879,7 @@ impl Renderer {
             has_edges,
             active_scalar: None,
             threshold: None,
+            threshold_invert: false,
             active_filter: None,
             glyphs: None,
             volume: None,
@@ -2029,6 +2033,7 @@ impl Renderer {
         if let Some(o) = self.objects.iter_mut().find(|o| o.id == id) {
             o.active_filter = None;
             o.threshold = None;
+            o.threshold_invert = false;
         }
     }
 
@@ -2221,7 +2226,7 @@ impl Renderer {
                 clip_count: o.clip_planes.len().min(MAX_CLIP_PLANES) as u32,
                 edge_color: o.style.edge_color,
                 threshold: o.threshold.unwrap_or([0.0; 2]),
-                threshold_on: o.threshold.is_some() as u32,
+                threshold_on: o.threshold.is_some() as u32 | ((o.threshold_invert as u32) << 1),
                 cmap_flags: o.style.reverse_map as u32 | ((o.style.is_log() as u32) << 1),
                 opacity: self.opacity_of(o),
                 face_orient: o.style.face_orientation as u32,

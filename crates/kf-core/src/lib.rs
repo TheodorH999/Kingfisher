@@ -92,6 +92,12 @@ impl Attribute {
 /// `force.x force.y force.z` and so on. Returns each group's name (the common prefix without a
 /// trailing separator) and the indices of its x, y and z components in `names`. Groups come in
 /// the order of their x component.
+/// Whether a threshold with the range `lo..=hi` takes the value `v` out: it lies outside the range, or inside it if the
+/// threshold is `invert`ed. (A value that is no number is never outside a range.)
+pub fn filtered_out(v: f32, lo: f32, hi: f32, invert: bool) -> bool {
+    (v < lo || v > hi) != invert
+}
+
 pub fn vector_groups(names: &[String]) -> Vec<(String, [usize; 3])> {
     let split = |n: &str| -> Option<(String, usize)> {
         let last = n.chars().last()?.to_ascii_lowercase();

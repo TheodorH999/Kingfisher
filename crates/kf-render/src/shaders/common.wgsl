@@ -102,7 +102,7 @@ fn clipped(p: vec3<f32>) -> bool {
     return false;
 }
 
-// True if a threshold is active and `v` lies outside its range.
+// True if a threshold is active and `v` is not what it keeps: outside its range, or inside it if it is inverted.
 fn filtered(v: f32) -> bool {
-    return o.thr_on != 0u && (v < o.thr_lo || v > o.thr_hi);
+    return (o.thr_on & 1u) != 0u && ((v < o.thr_lo || v > o.thr_hi) != ((o.thr_on & 2u) != 0u));
 }

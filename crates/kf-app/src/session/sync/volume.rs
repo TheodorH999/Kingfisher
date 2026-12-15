@@ -17,7 +17,7 @@ pub(in crate::session) fn sync_volume(renderer: &mut Renderer, device: &wgpu::De
     let threshold = active
         .iter()
         .find_map(|m| match &m.kind {
-            ModifierKind::Threshold(t) => t.attribute.clone().map(|n| (n, t.lo.min(t.hi), t.lo.max(t.hi))),
+            ModifierKind::Threshold(t) => t.attribute.clone().map(|n| (n, t.lo.min(t.hi), t.lo.max(t.hi), t.invert)),
             _ => None,
         })
         .filter(|(n, ..)| volume.point_attrs.iter().chain(&volume.cell_attrs).any(|a| a.name == *n));
@@ -43,7 +43,10 @@ pub(in crate::session) fn sync_volume(renderer: &mut Renderer, device: &wgpu::De
         }
         if threshold.is_some() || !crinkle.is_empty() || sized {
             // The cells that pass the threshold, and that a crinkle clip keeps.
-            let mut mask = threshold.as_ref().and_then(|(name, lo, hi)| volume.cell_mask(name, *lo, *hi)).unwrap_or_else(|| vec![true; volume.cell_count()]);
+            let mut mask = threshold
+                .as_ref()
+                .and_then(|(name, lo, hi, invert)| volume.cell_mask(name, *lo, *hi, *invert))
+                .unwrap_or_else(|| vec![true; volume.cell_count()]);
             if !crinkle.is_empty() {
                 for (m, k) in mask.iter_mut().zip(volume.crinkle_mask(&crinkle)) {
                     *m &= k;
@@ -125,6 +128,9 @@ pub(in crate::session) fn sync_volume(renderer: &mut Renderer, device: &wgpu::De
                     renderer.set_filter(queue, obj, name, &a.values, range);
                 } else {
                     renderer.clear_filter(obj);
+                }
+                if let Some(o) = renderer.object_mut(obj) {
+                    o.threshold_invert = t.invert && o.threshold.is_some();
                 }
             }
             None => renderer.clear_filter(obj),
@@ -312,7 +318,7 @@ pub(in crate::session) fn sync_iso(renderer: &mut Renderer, device: &wgpu::Devic
     let key_of = |level: f32| DerivedKey {
         planes: vec![],
         crinkle: vec![],
-        threshold: Some((name.clone(), level, 0.0)),
+        threshold: Some((name.clone(), level, 0.0, false)),
         calcs: calcs.clone(),
         all: vec![],
         chains: vec![],
@@ -513,7 +519,7 @@ pub(in crate::session) fn sync_threshold(renderer: &mut Renderer, device: &wgpu:
     let implicit = || {
         active.iter().find_map(|m| match &m.kind {
             ModifierKind::Compare(c) if c.uncovered == Uncovered::Hide && c.attribute.is_some() => {
-                Some(Threshold { attribute: Some(c.difference_name()), lo: f32::MIN, hi: f32::MAX, log: false })
+                Some(Threshold { attribute: Some(c.difference_name()), lo: f32::MIN, hi: f32::MAX, log: false, invert: false })
             }
             _ => None,
         })
@@ -539,5 +545,8 @@ pub(in crate::session) fn sync_threshold(renderer: &mut Renderer, device: &wgpu:
         }
     } else {
         renderer.clear_filter(obj); // the attribute isn't there (yet): show everything
+    }
+    if let Some(o) = renderer.object_mut(obj) {
+        o.threshold_invert = t.invert && o.threshold.is_some();
     }
 }

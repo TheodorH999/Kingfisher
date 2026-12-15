@@ -280,7 +280,8 @@ fn a_copied_modifier_goes_on_another_dataset_with_its_settings() {
     assert!(s.paste_modifier(on_b).is_none(), "nothing copied yet");
 
     let thr = s.add_modifier(a, None, NewModifier::Threshold).unwrap();
-    s.modifiers_of_mut(on_a).unwrap()[0].kind = ModifierKind::Threshold(Threshold { attribute: Some("speed".into()), lo: 1.5, hi: 2.5, log: true });
+    s.modifiers_of_mut(on_a).unwrap()[0].kind =
+        ModifierKind::Threshold(Threshold { attribute: Some("speed".into()), lo: 1.5, hi: 2.5, log: true, invert: false });
     assert!(s.copy_modifier(on_a, thr));
     // Changing the original afterwards does not change the copy.
     s.modifiers_of_mut(on_a).unwrap()[0].enabled = false;

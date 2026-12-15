@@ -57,7 +57,8 @@ pub struct Cut {
     /// Clip planes in the world: points on the negative side of one are gone.
     pub planes: Vec<[f32; 4]>,
     /// An attribute (or coordinate) and the range of it that is kept.
-    pub threshold: Option<(String, f32, f32)>,
+    /// (attribute, low, high, whether it keeps what is outside)
+    pub threshold: Option<(String, f32, f32, bool)>,
     /// A clip by a mesh: which mesh, as it is placed, and whether its inside is kept.
     pub mesh: Option<(u64, [u32; 16], bool)>,
     /// The grid that mesh was sampled on: from the world into it, and what it holds.
@@ -82,15 +83,14 @@ impl Cut {
         let moved = (!self.displace.is_empty()).then(|| crate::displace::apply(positions, attrs, &self.displace));
         let positions = moved.as_deref().unwrap_or(positions);
         // What the threshold judges by: an attribute, else a coordinate of the data. Without either all stay.
-        let judge = self
-            .threshold
-            .as_ref()
-            .map(|(name, lo, hi)| (attrs.iter().find(|a| a.name == *name), crate::session::COORDINATES.iter().position(|c| c == name), *lo, *hi));
+        let judge = self.threshold.as_ref().map(|(name, lo, hi, invert)| {
+            (attrs.iter().find(|a| a.name == *name), crate::session::COORDINATES.iter().position(|c| c == name), *lo, *hi, *invert)
+        });
         let kept: Vec<usize> = (0..positions.len())
             .filter(|&i| {
-                if let Some((attribute, axis, lo, hi)) = judge
+                if let Some((attribute, axis, lo, hi, invert)) = judge
                     && let Some(v) = attribute.and_then(|a| a.values.get(i).copied()).or_else(|| axis.map(|k| positions[i][k]))
-                    && (v < lo || v > hi)
+                    && kf_core::filtered_out(v, lo, hi, invert)
                 {
                     return false;
                 }
@@ -507,9 +507,11 @@ mod tests {
         assert_eq!(spread(&Cut { model, ..Cut::default() }), [0.0, 50.0, 100.0, 105.0]);
         // A clip in the world that keeps x <= 103, and a threshold on p.
         assert_eq!(spread(&Cut { model, planes: vec![[-1.0, 0.0, 0.0, 103.0]], ..Cut::default() }), [0.0, 30.0, 100.0, 103.0]);
-        assert_eq!(spread(&Cut { threshold: Some(("p".into(), 15.0, 45.0)), ..Cut::default() }), [20.0, 40.0, 2.0, 4.0]);
-        assert_eq!(spread(&Cut { threshold: Some(("x".into(), 4.5, 9.0)), ..Cut::default() }), [50.0, 50.0, 5.0, 5.0]);
-        assert!(spread(&Cut { threshold: Some(("p".into(), 900.0, 901.0)), ..Cut::default() })[0].is_nan(), "nothing left");
+        assert_eq!(spread(&Cut { threshold: Some(("p".into(), 15.0, 45.0, false)), ..Cut::default() }), [20.0, 40.0, 2.0, 4.0]);
+        assert_eq!(spread(&Cut { threshold: Some(("x".into(), 4.5, 9.0, false)), ..Cut::default() }), [50.0, 50.0, 5.0, 5.0]);
+        // Inverted, what lies outside the range is what stays.
+        assert_eq!(spread(&Cut { threshold: Some(("p".into(), 15.0, 45.0, true)), ..Cut::default() }), [0.0, 50.0, 0.0, 5.0]);
+        assert!(spread(&Cut { threshold: Some(("p".into(), 900.0, 901.0, false)), ..Cut::default() })[0].is_nan(), "nothing left");
         // A mesh clip: a grid whose lower half in x counts as inside, over x from 0 to 6.
         let n = kf_render::CLIP_VOLUME_RES;
         let data: Vec<u8> = (0..n * n * n).map(|i| if i % n < n / 2 { 255 } else { 0 }).collect();

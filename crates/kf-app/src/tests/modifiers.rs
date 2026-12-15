@@ -264,6 +264,15 @@ fn a_threshold_filters_by_an_attribute_and_follows_its_switches() {
     set(&mut h, lo, mid);
     assert_eq!(h.session.renderer.object(obj).unwrap().threshold, Some([lo, mid]), "the range changes without reloading");
 
+    let ModifierKind::Threshold(th) = &mut h.session.datasets[0].modifiers[0].kind else { panic!() };
+    th.invert = true;
+    h.frame(vec![]);
+    assert!(h.session.renderer.object(obj).unwrap().threshold_invert, "inverted: what is outside the range stays");
+    let ModifierKind::Threshold(th) = &mut h.session.datasets[0].modifiers[0].kind else { panic!() };
+    th.invert = false;
+    h.frame(vec![]);
+    assert!(!h.session.renderer.object(obj).unwrap().threshold_invert);
+
     h.session.datasets[0].modifiers[0].enabled = false;
     h.frame(vec![]);
     assert_eq!(h.session.renderer.object(obj).unwrap().threshold, None, "switched off: everything shows");

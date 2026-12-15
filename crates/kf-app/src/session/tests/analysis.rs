@@ -139,7 +139,7 @@ fn curves_over_time_are_read_for_the_whole_sequence_and_for_the_probed_particle(
     // A threshold changes what the dataset is: everything is measured anew, by what is left.
     let thr = s.add_modifier(ds, None, NewModifier::Threshold).unwrap();
     s.modifiers_of_mut(ds.into()).unwrap().iter_mut().find(|m| m.id == thr).unwrap().kind =
-        ModifierKind::Threshold(Threshold { attribute: Some("id".into()), lo: 42.0, hi: 42.0, log: false });
+        ModifierKind::Threshold(Threshold { attribute: Some("id".into()), lo: 42.0, hi: 42.0, log: false, invert: false });
     s.update(&ctx, &dev, &q, 0.0);
     s.update(&ctx, &dev, &q, 0.0);
     s.calculate_plot(&ctx);

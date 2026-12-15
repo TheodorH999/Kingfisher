@@ -202,6 +202,9 @@ pub(in crate::session) fn sync_paths(renderer: &mut Renderer, device: &wgpu::Dev
             } else if let Some(a) = paths.attrs.iter().find(|a| a.name == name) {
                 renderer.set_filter(queue, obj, name, &a.values, range);
             }
+            if let Some(o) = renderer.object_mut(obj) {
+                o.threshold_invert = t.invert && o.threshold.is_some();
+            }
         }
         // Colored like the dataset (by an attribute as it was along the path, or by position); a plain
         // colored dataset, or one whose values are not known along the path, gets the color chosen.

@@ -106,6 +106,7 @@ impl Session {
             .as_deref()
             .zip(o.threshold)
             .map(|(name, range)| (d.shown_attr(name).map(|a| &a.values[..]), COORDINATES.iter().position(|c| *c == name), range));
+        let invert = o.threshold_invert;
         let volume = o.clip_volume.map(|v| (v, &self.clip_grid_data[v.slot]));
         let view = probe::View {
             camera,
@@ -120,7 +121,7 @@ impl Session {
             }
             if let Some((values, axis, [lo, hi])) = filter
                 && let Some(v) = values.and_then(|v| v.get(i).copied()).or_else(|| axis.map(|k| positions[i][k]))
-                && (v < lo || v > hi)
+                && kf_core::filtered_out(v, lo, hi, invert)
             {
                 return false;
             }
@@ -224,6 +225,7 @@ impl Session {
             .as_deref()
             .zip(o.threshold)
             .map(|(name, range)| (d.shown_attr(name).map(|a| &a.values[..]), COORDINATES.iter().position(|c| *c == name), range));
+        let invert = o.threshold_invert;
         let grid = o.clip_volume.map(|v| (v, &self.clip_grid_data[v.slot]));
         let mut best: Option<(f32, usize, Vec3)> = None;
         for (i, tri) in indices.as_chunks::<3>().0.iter().enumerate() {
@@ -243,7 +245,7 @@ impl Session {
                 let value = |k: usize| values.and_then(|v| v.get(tri[k] as usize).copied()).or_else(|| axis.map(|a| corners[k][a]));
                 if let (Some(a), Some(b), Some(c)) = (value(0), value(1), value(2)) {
                     let v = a * weights[0] + b * weights[1] + c * weights[2];
-                    if v < lo || v > hi {
+                    if kf_core::filtered_out(v, lo, hi, invert) {
                         continue;
                     }
                 }

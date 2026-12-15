@@ -1176,7 +1176,7 @@ pub(crate) fn threshold_panel(
         ui,
         "Threshold",
         enabled,
-        "Keeps only what has an attribute value inside the range; on surfaces the cut follows the values between vertices. Only the first active threshold of a dataset is applied.",
+        "Keeps only what has an attribute value inside the range (outside it, if inverted); on surfaces the cut follows the values between vertices. Only the first active threshold of a dataset is applied.",
     );
     if attrs.is_empty() {
         ui.label("This dataset has no attributes to filter by.");
@@ -1232,6 +1232,7 @@ pub(crate) fn threshold_panel(
                 (t.lo, t.hi) = (*lo, *hi);
             }
         });
+        ui.checkbox(&mut t.invert, "Invert").on_hover_text("Keep what lies outside the range instead of inside it");
         // Only where there is a histogram to stretch, and something above zero to put on it.
         if hist.is_some() {
             ui.add_enabled(*hi > 0.0, egui::Checkbox::new(&mut t.log, "Log scale"))

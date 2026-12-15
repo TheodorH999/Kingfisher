@@ -39,7 +39,8 @@ pub(in crate::session) struct DerivedKey {
     pub(in crate::session) planes: Vec<[f32; 4]>,
     /// Planes of crinkle clips.
     pub(in crate::session) crinkle: Vec<[f32; 4]>,
-    pub(in crate::session) threshold: Option<(String, f32, f32)>,
+    /// (name, low, high, whether it keeps what is outside)
+    pub(in crate::session) threshold: Option<(String, f32, f32, bool)>,
     pub(in crate::session) calcs: Vec<(String, String)>,
     /// Slice line only: every clip plane in force, and the object or frame the lines were cut from.
     pub(in crate::session) all: Vec<[f32; 4]>,
@@ -613,6 +614,7 @@ impl Dataset {
                 _ => &[],
             };
             let axis = if let ColorBy::Coordinate(a) = &self.color_by { Some(*a as usize) } else { None };
+            let invert = obj.threshold_invert;
             let filter = obj.active_filter.as_deref().zip(obj.threshold).and_then(|(f, t)| self.shown_attr(f).map(|a| (&a.values, t)));
             let count = if axis.is_some() { positions?.len() } else { values.len() };
             #[allow(clippy::needless_range_loop)]
@@ -623,7 +625,7 @@ impl Dataset {
                         continue;
                     }
                 }
-                if filter.is_some_and(|(f, t)| f.get(i).is_some_and(|v| *v < t[0] || *v > t[1])) {
+                if filter.is_some_and(|(f, t)| f.get(i).is_some_and(|v| kf_core::filtered_out(*v, t[0], t[1], invert))) {
                     continue;
                 }
                 out.push(match axis {

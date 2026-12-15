@@ -126,7 +126,7 @@ impl Session {
             displace: d.displaced.as_ref().map(|x| x.key.0.clone()).unwrap_or_default(),
             model: d.model,
             planes: o.clip_planes.clone(),
-            threshold: o.active_filter.clone().zip(o.threshold).map(|(n, [lo, hi])| (n, lo, hi)),
+            threshold: o.active_filter.clone().zip(o.threshold).map(|(n, [lo, hi])| (n, lo, hi, o.threshold_invert)),
             mesh: mesh.as_ref().map(|m| m.0),
             grid: mesh.map(|m| m.1),
         }

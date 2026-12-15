@@ -118,7 +118,7 @@ fn a_click_on_a_surface_tells_about_the_triangle_and_a_threshold_on_a_coordinate
     // A threshold on a coordinate: a histogram of where the vertices are, and clicks go by it.
     let threshold = s.add_modifier(ds, None, NewModifier::Threshold).unwrap();
     let m = s.modifiers_of_mut(ds.into()).unwrap().iter_mut().find(|m| m.id == threshold).unwrap();
-    m.kind = ModifierKind::Threshold(Threshold { attribute: Some("x".into()), lo: 0.0, hi: 1.0, log: false });
+    m.kind = ModifierKind::Threshold(Threshold { attribute: Some("x".into()), lo: 0.0, hi: 1.0, log: false, invert: false });
     s.update(&ctx, &dev, &q, 0.0);
     let h = s.threshold_histogram(&dev, &q, ds, "x", [0.0, 2.0], false).unwrap();
     assert_eq!((h.counts.iter().sum::<u32>(), h.counts[0], h.counts[h.counts.len() - 1]), (4, 2, 2));
@@ -169,7 +169,7 @@ fn a_probed_particle_is_followed_by_its_id_and_cut_away_ones_cannot_be_picked() 
     // A threshold that leaves it out: a click there finds nothing.
     let thr = s.add_modifier(ds, None, NewModifier::Threshold).unwrap();
     s.modifiers_of_mut(ds.into()).unwrap().iter_mut().find(|m| m.id == thr).unwrap().kind =
-        ModifierKind::Threshold(Threshold { attribute: Some("pressure".into()), lo: 0.0, hi: 18.0, log: false });
+        ModifierKind::Threshold(Threshold { attribute: Some("pressure".into()), lo: 0.0, hi: 18.0, log: false, invert: false });
     s.update(&ctx, &dev, &q, 0.0);
     assert!(!s.probe_at(&dev, &q, ds, &camera, [400, 400], pixel(Vec3::new(4.0, 0.0, 0.0)), 6.0));
     assert!(s.probe.is_none() && s.probe_focus(&dev, &q).is_none(), "nothing picked, nowhere to go");

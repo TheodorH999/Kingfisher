@@ -90,6 +90,8 @@ pub struct Threshold {
     pub hi: f32,
     /// The histogram and its handles run logarithmically (what passes is not changed by it).
     pub log: bool,
+    /// Keep what lies outside the range, not inside it.
+    pub invert: bool,
 }
 
 /// Moves, turns and scales what it works on: first the scale and the rotation about `pivot`, then the

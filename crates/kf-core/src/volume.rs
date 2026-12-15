@@ -126,11 +126,12 @@ impl Volume {
     }
 
     /// Which cells have a value of the attribute `name` inside `lo..=hi`: for data on the cells, the
-    /// cell's value, for data at the points, the values at all of its points. `None` if there is no such attribute.
-    pub fn cell_mask(&self, name: &str, lo: f32, hi: f32) -> Option<Vec<bool>> {
+    /// cell's value, for data at the points, the values at all of its points. With `invert`, the other cells (so a
+    /// cell with only some of its points inside is kept). `None` if there is no such attribute.
+    pub fn cell_mask(&self, name: &str, lo: f32, hi: f32, invert: bool) -> Option<Vec<bool>> {
         let inside = |v: f32| v >= lo && v <= hi;
         if let Some(a) = self.cell_attrs.iter().find(|a| a.name == name) {
-            return Some(a.values.iter().map(|&v| inside(v)).collect());
+            return Some(a.values.iter().map(|&v| inside(v) != invert).collect());
         }
         let a = self.point_attrs.iter().find(|a| a.name == name)?;
         let mut at = 0;
@@ -139,7 +140,7 @@ impl Volume {
                 .iter()
                 .map(|&ty| {
                     let n = nodes_of(ty).unwrap_or(0);
-                    let ok = self.conn[at..at + n].iter().all(|&p| inside(a.values[p as usize]));
+                    let ok = self.conn[at..at + n].iter().all(|&p| inside(a.values[p as usize])) != invert;
                     at += n;
                     ok
                 })
@@ -512,9 +513,12 @@ mod tests {
         let first = v.surface(Some(&[true, false]));
         assert_eq!(first.indices.len() / 3, 4);
         assert_eq!(first.attrs.iter().find(|a| a.name == "id").unwrap().values, vec![1.0; 4]);
-        assert_eq!(v.cell_mask("id", 2.0, 3.0), Some(vec![false, true]));
-        assert_eq!(v.cell_mask("t", 0.0, 1.0), Some(vec![true, false]), "all points of the cell must be inside");
-        assert_eq!(v.cell_mask("nope", 0.0, 1.0), None);
+        assert_eq!(v.cell_mask("id", 2.0, 3.0, false), Some(vec![false, true]));
+        assert_eq!(v.cell_mask("t", 0.0, 1.0, false), Some(vec![true, false]), "all points of the cell must be inside");
+        assert_eq!(v.cell_mask("nope", 0.0, 1.0, false), None);
+        // Inverted, the others: the cells with a value outside, and those with only some of their points inside.
+        assert_eq!(v.cell_mask("id", 2.0, 3.0, true), Some(vec![true, false]));
+        assert_eq!(v.cell_mask("t", 0.0, 1.0, true), Some(vec![false, true]));
         // Both reach z = 1.
         assert_eq!(v.crinkle_mask(&[[0.0, 0.0, 1.0, -0.9]]), vec![true, true]);
         assert_eq!(v.crinkle_mask(&[[1.0, 1.0, 1.0, -2.5]]), vec![false, true], "only the second has a point past x+y+z = 2.5");

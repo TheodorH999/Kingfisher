@@ -304,6 +304,8 @@ pub enum SavedKind {
         hi: f32,
         #[serde(default)]
         log: bool,
+        #[serde(default)]
+        invert: bool,
     },
     Glyphs {
         vector: Option<String>,
@@ -552,7 +554,7 @@ impl SavedModifier {
                 smooth: i.smooth,
             },
             ModifierKind::Mirror(c) => SavedKind::Mirror { origin: c.origin.to_array(), normal: c.normal.to_array(), show_widget: c.show_widget },
-            ModifierKind::Threshold(t) => SavedKind::Threshold { attribute: t.attribute.clone(), lo: t.lo, hi: t.hi, log: t.log },
+            ModifierKind::Threshold(t) => SavedKind::Threshold { attribute: t.attribute.clone(), lo: t.lo, hi: t.hi, log: t.log, invert: t.invert },
             ModifierKind::Calculator(c) => SavedKind::Calculator { name: c.name.clone(), expr: c.expr.clone() },
             ModifierKind::FaceOrientation => SavedKind::FaceOrientation,
             ModifierKind::Size => SavedKind::Size,
@@ -688,7 +690,9 @@ impl SavedModifier {
                 crinkle: false,
                 shape: ClipShape::Plane,
             }),
-            SavedKind::Threshold { attribute, lo, hi, log } => ModifierKind::Threshold(Threshold { attribute: attribute.clone(), lo: *lo, hi: *hi, log: *log }),
+            SavedKind::Threshold { attribute, lo, hi, log, invert } => {
+                ModifierKind::Threshold(Threshold { attribute: attribute.clone(), lo: *lo, hi: *hi, log: *log, invert: *invert })
+            }
             SavedKind::Calculator { name, expr } => ModifierKind::Calculator(Calculator { name: name.clone(), expr: expr.clone() }),
             SavedKind::FaceOrientation => ModifierKind::FaceOrientation,
             SavedKind::Size => ModifierKind::Size,
@@ -977,7 +981,7 @@ mod tests {
                         id: 2,
                         parent: Some(1),
                         enabled: false,
-                        kind: SavedKind::Threshold { attribute: Some("speed".into()), lo: 0.5, hi: 1.5, log: true },
+                        kind: SavedKind::Threshold { attribute: Some("speed".into()), lo: 0.5, hi: 1.5, log: true, invert: true },
                     },
                     SavedModifier { id: 4, parent: None, enabled: true, kind: SavedKind::FaceOrientation },
                     SavedModifier {

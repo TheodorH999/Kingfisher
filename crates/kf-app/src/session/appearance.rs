@@ -199,12 +199,13 @@ pub(in crate::session) fn sync_shown(renderer: &Renderer, device: &wgpu::Device,
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     format!(
-        "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
+        "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
         d.shown,
         d.color_by,
         o.clip_planes,
         o.active_filter,
         o.threshold,
+        o.threshold_invert,
         d.model,
         d.shell.as_ref().map(|c| (&c.key, c.object)),
         d.cap.as_ref().map(|c| (&c.key, c.object)),

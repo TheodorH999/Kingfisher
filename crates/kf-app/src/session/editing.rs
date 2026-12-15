@@ -196,6 +196,7 @@ impl Session {
                     lo: first.map_or(0.0, |a| a.1.0),
                     hi: first.map_or(1.0, |a| a.1.1),
                     log: false,
+                    invert: false,
                 })
             }
             NewModifier::FaceOrientation => ModifierKind::FaceOrientation,

@@ -154,7 +154,7 @@ fn a_volume_mesh_can_be_rendered_as_a_volume() {
     // A threshold leaves cells out of the grid.
     let threshold = s.add_modifier(ds, None, NewModifier::Threshold).unwrap();
     let m = s.modifiers_of_mut(ds.into()).unwrap().iter_mut().find(|m| m.id == threshold).unwrap();
-    m.kind = ModifierKind::Threshold(Threshold { attribute: Some("layer".into()), lo: 0.0, hi: 2.0, log: false });
+    m.kind = ModifierKind::Threshold(Threshold { attribute: Some("layer".into()), lo: 0.0, hi: 2.0, log: false, invert: false });
     update(&mut s);
     let cut = s.renderer.object(obj).unwrap().style.scalar_range;
     assert!(cut[1] < 800.0, "only the lower layers are left: {cut:?}");

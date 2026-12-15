@@ -24,7 +24,7 @@ fn a_threshold_on_a_volume_mesh_shows_the_surface_of_the_cells_it_keeps() {
     let before = s.renderer.objects().len();
     let thr = s.add_modifier(ds, None, NewModifier::Threshold).unwrap();
     s.modifiers_of_mut(ds.into()).unwrap().iter_mut().find(|m| m.id == thr).unwrap().kind =
-        ModifierKind::Threshold(Threshold { attribute: Some("id".into()), lo: 2.0, hi: 2.0, log: false });
+        ModifierKind::Threshold(Threshold { attribute: Some("id".into()), lo: 2.0, hi: 2.0, log: false, invert: false });
     s.update(&ctx, &dev, &q, 0.0);
     let shell = s.shown_object(ds).unwrap();
     assert_ne!(shell, parent, "the kept cell has a surface of its own");
@@ -46,10 +46,17 @@ fn a_threshold_on_a_volume_mesh_shows_the_surface_of_the_cells_it_keeps() {
     // A range that keeps nothing leaves nothing on screen.
     let thr = s.add_modifier(ds, None, NewModifier::Threshold).unwrap();
     s.modifiers_of_mut(ds.into()).unwrap().iter_mut().find(|m| m.id == thr).unwrap().kind =
-        ModifierKind::Threshold(Threshold { attribute: Some("id".into()), lo: 5.0, hi: 6.0, log: false });
+        ModifierKind::Threshold(Threshold { attribute: Some("id".into()), lo: 5.0, hi: 6.0, log: false, invert: false });
     s.update(&ctx, &dev, &q, 0.0);
     assert!(!s.renderer.object(parent).unwrap().is_visible());
     assert_eq!(s.shown_object(ds), None);
+    // Inverted, it keeps what the range leaves out: the first cell, not the second.
+    s.modifiers_of_mut(ds.into()).unwrap().iter_mut().find(|m| m.id == thr).unwrap().kind =
+        ModifierKind::Threshold(Threshold { attribute: Some("id".into()), lo: 2.0, hi: 2.0, log: false, invert: true });
+    s.update(&ctx, &dev, &q, 0.0);
+    let kept = s.shown_object(ds).expect("the first cell is left");
+    let b = s.renderer.object(kept).unwrap().bounds;
+    assert_eq!((b.min.x, b.max.x), (0.0, 1.0));
     std::fs::remove_dir_all(dir).ok();
 }
 
