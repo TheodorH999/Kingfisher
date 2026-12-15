@@ -1,5 +1,6 @@
 //! Menus with icons, pickers, the probe window and the plot panel.
 use super::*;
+use crate::tests::RunUi;
 
 #[test]
 fn a_colormap_in_the_menu_shows_its_colors_beside_its_name() {
@@ -8,7 +9,7 @@ fn a_colormap_in_the_menu_shows_its_colors_beside_its_name() {
     for (reversed, left) in [(false, egui::Color32::RED), (true, egui::Color32::BLUE)] {
         let mut item = Rect::NOTHING;
         let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 100.0))), ..Default::default() };
-        let full = ctx.run_ui(input, |ui| {
+        let full = ctx.run_ui_clean(input, |ui| {
             item = colormap_item(ui, false, "Map", &colors, reversed).rect;
         });
         let strip = full
@@ -32,7 +33,7 @@ fn every_point_look_has_its_own_icon_beside_its_name() {
     for look in kf_render::PointLook::ALL {
         let mut item = Rect::NOTHING;
         let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 100.0))), ..Default::default() };
-        let full = ctx.run_ui(input, |ui| {
+        let full = ctx.run_ui_clean(input, |ui| {
             item = look_item(ui, false, look).rect;
         });
         let drawn: Vec<egui::Shape> = full.shapes.into_iter().map(|s| s.shape).filter(|s| matches!(s, egui::Shape::Circle(_) | egui::Shape::Mesh(_))).collect();
@@ -61,7 +62,7 @@ fn the_plot_panel_keeps_its_height_while_the_curves_come_in() {
         let input =
             RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(700.0, 600.0))), time: Some(10.0 + k as f64 * 0.016), ..Default::default() };
         let session = &mut h.session;
-        let _ = h.ctx.run_ui(input, |ui| {
+        let _ = h.ctx.run_ui_clean(input, |ui| {
             let panel = egui::Panel::bottom("plot").resizable(true).default_size(230.0).min_size(130.0).show(ui, |ui| plot_panel(ui, session));
             heights.push(panel.response.rect.height());
         });
@@ -105,7 +106,7 @@ fn the_particle_window_shows_each_vector_and_the_coordinates_in_one_row() {
     let mut text = String::new();
     for k in 0..3 {
         let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 500.0))), time: Some(k as f64 * 0.1), ..Default::default() };
-        let out = ctx.run_ui(input, |ui| probe_contents(ui, &info));
+        let out = ctx.run_ui_clean(input, |ui| probe_contents(ui, &info));
         text = out
             .shapes
             .iter()

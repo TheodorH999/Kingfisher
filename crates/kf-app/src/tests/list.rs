@@ -1,5 +1,6 @@
 //! The list of datasets, groups and modifiers.
 use super::*;
+use crate::tests::RunUi;
 
 #[test]
 fn dragging_a_dataset_onto_a_group_moves_it_there() {
@@ -615,7 +616,7 @@ fn pipeline_pictures() {
     let (plane, widget_bounds) = h.session.clip_widget(ds[1], h.session.datasets[1].modifiers[0].id).unwrap();
     let ctx = egui::Context::default();
     let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(320.0, 240.0))), ..Default::default() };
-    let full = ctx.run_ui(input, |ui| draw_clip_widget(ui, Rect::from_min_size(Pos2::ZERO, vec2(320.0, 240.0)), &camera, &plane, &widget_bounds, false));
+    let full = ctx.run_ui_clean(input, |ui| draw_clip_widget(ui, Rect::from_min_size(Pos2::ZERO, vec2(320.0, 240.0)), &camera, &plane, &widget_bounds, false));
     let prims = ctx.tessellate(full.shapes, full.pixels_per_point);
     save("pipeline_widget.png", rasterize(&prims, (320 * 2, 240 * 2), 2.0), 320 * 2, 240 * 2);
 }

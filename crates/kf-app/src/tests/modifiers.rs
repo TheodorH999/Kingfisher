@@ -1,5 +1,6 @@
 //! Modifier panels, picking one to add, and the handles in the view.
 use super::*;
+use crate::tests::RunUi;
 
 #[test]
 fn splice_puts_text_in_place_of_a_selection_counting_characters() {
@@ -20,7 +21,7 @@ fn function_buttons_offer_every_function_and_put_the_call_in_with_the_cursor_bet
         time += 0.05;
         let mut pick = None;
         let input = egui::RawInput { time: Some(time), events, screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(320.0, 1200.0))), ..Default::default() };
-        let _ = ctx.run_ui(input, |ui| {
+        let _ = ctx.run_ui_clean(input, |ui| {
             pick = calculator_palette(ui, &["speed".to_string()], true).map(|i| (i.text, i.back));
         });
         pick
@@ -53,7 +54,7 @@ fn the_calculator_palette_puts_variables_and_operators_into_the_expression() {
         time += 0.05;
         let mut text = String::new();
         let input = egui::RawInput { time: Some(time), events, screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(320.0, 700.0))), ..Default::default() };
-        let _ = ctx.run_ui(input, |ui| {
+        let _ = ctx.run_ui_clean(input, |ui| {
             calculator_panel(ui, 7, &mut enabled, calc, &attrs, &[]);
             let key = ui.make_persistent_id(("calculator-draft", 7u64));
             text = ui.data(|d| d.get_temp::<(String, String, String, String)>(key)).map(|d| d.3).unwrap_or_default();
@@ -92,7 +93,7 @@ fn the_calculator_lists_the_vectors_a_row_each_above_the_scalars() {
     let attrs: Vec<String> = ["density", "vx", "vy", "vz", "v magnitude", "pressure", "x", "y", "z"].map(String::from).to_vec();
     for _ in 0..2 {
         let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(320.0, 900.0))), ..Default::default() };
-        let _ = ctx.run_ui(input, |ui| {
+        let _ = ctx.run_ui_clean(input, |ui| {
             calculator_palette(ui, &attrs, false);
         });
     }
@@ -127,7 +128,7 @@ fn a_compare_offers_what_both_have_and_a_vector_by_its_parts() {
     c.other = Some(7);
     let mut enabled = true;
     let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 600.0))), ..Default::default() };
-    let _ = ctx.run_ui(input, |ui| compare_panel(ui, 1, &mut enabled, &mut c, &attrs, &others, &[], true));
+    let _ = ctx.run_ui_clean(input, |ui| compare_panel(ui, 1, &mut enabled, &mut c, &attrs, &others, &[], true));
     // What the other does not have is replaced by what it has.
     assert_eq!(c.attribute.as_deref(), Some("vx"));
     // The vector is one entry, with its length and components under it.

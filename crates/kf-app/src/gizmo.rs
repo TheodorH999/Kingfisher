@@ -460,6 +460,7 @@ pub fn ruler(ui: &egui::Ui, area: Rect, camera: &Camera) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::RunUi;
 
     #[test]
     fn the_ruler_picks_a_round_length_that_fits() {
@@ -489,7 +490,7 @@ mod tests {
     fn frame(ctx: &egui::Context, area: Rect, cam: &Camera, t: f64, events: Vec<egui::Event>) -> NavAction {
         let input = egui::RawInput { screen_rect: Some(area), time: Some(t), events, ..Default::default() };
         let mut act = NavAction::default();
-        let _ = ctx.run_ui(input, |ui| {
+        let _ = ctx.run_ui_clean(input, |ui| {
             act = navball(ui, area, cam);
         });
         act

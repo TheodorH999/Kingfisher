@@ -1,5 +1,6 @@
 //! What is drawn over the view, the mouse wheel and how numbers are written.
 use super::*;
+use crate::tests::RunUi;
 
 #[test]
 fn colour_bar_values_follow_the_scale_and_symmetric_ranges_centre_on_zero() {
@@ -94,7 +95,7 @@ fn dragging_the_corner_resizes_the_color_bar_and_dragging_the_rest_moves_it() {
     let mut frame = |events: Vec<Event>, at: &mut egui::Vec2, size: &mut egui::Vec2| {
         time += 0.05;
         let input = egui::RawInput { time: Some(time), events, screen_rect: Some(area), ..Default::default() };
-        let _ = ctx.run_ui(input, |ui| draw_colorbar(ui, area, &cb, at, size, 1.0));
+        let _ = ctx.run_ui_clean(input, |ui| draw_colorbar(ui, area, &cb, at, size, 1.0));
     };
     let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Default::default() };
     let mut drag = |from: Pos2, by: egui::Vec2, at: &mut egui::Vec2, size: &mut egui::Vec2| {
@@ -156,7 +157,7 @@ fn shifted_scrolling_keeps_both_directions_of_a_trackpad() {
     };
     let input = egui::RawInput { events: vec![wheel(vec2(4.0, 10.0)), wheel(vec2(1.0, -2.0))], ..Default::default() };
     let mut seen = None;
-    let _ = ctx.run_ui(input, |ui| {
+    let _ = ctx.run_ui_clean(input, |ui| {
         seen = Some((raw_scroll(&ui.input(|i| i.clone())), ui.input(|i| i.smooth_scroll_delta)));
     });
     let (raw, folded) = seen.unwrap();

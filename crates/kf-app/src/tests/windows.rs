@@ -1,5 +1,6 @@
 //! Floating windows, keys and the app itself.
 use super::*;
+use crate::tests::RunUi;
 
 #[test]
 fn the_background_colour_picker_opens_and_stays_open_when_clicked() {
@@ -15,7 +16,7 @@ fn the_background_colour_picker_opens_and_stays_open_when_clicked() {
             screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(600.0, 400.0))),
             ..Default::default()
         };
-        let _ = ctx.run_ui(input, |ui| {
+        let _ = ctx.run_ui_clean(input, |ui| {
             rect = background_window(ui.ctx(), open, gradient, bg);
         });
         rect
@@ -45,7 +46,7 @@ fn the_undo_and_redo_arrows_click_only_while_enabled() {
             screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(200.0, 100.0))),
             ..Default::default()
         };
-        let _ = ctx.run_ui(input, |ui| {
+        let _ = ctx.run_ui_clean(input, |ui| {
             ui.horizontal(|ui| {
                 let (a, b) = (arrow_button(ui, false, enabled), arrow_button(ui, true, enabled));
                 out = (Some(a.rect), Some(b.rect), (a.clicked(), b.clicked()));
@@ -88,7 +89,7 @@ fn the_add_window_takes_the_choice_that_was_clicked() {
                 let input =
                     egui::RawInput { time: Some(time), events, screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(500.0, 500.0))), ..Default::default() };
                 let mut pick = None;
-                let full = ctx.run_ui(input, |ui| pick = window.show(ui.ctx(), "", None, &items));
+                let full = ctx.run_ui_clean(input, |ui| pick = window.show(ui.ctx(), "", None, &items));
                 let at = full.shapes.iter().find_map(|s| match &s.shape {
                     egui::Shape::Text(t) if t.galley.text() == label => Some(t.pos + t.galley.size() * 0.5),
                     _ => None,
@@ -160,7 +161,7 @@ fn clicking_the_viewport_widget_does_not_block_the_letter_shortcuts() {
     let area = Rect::from_min_size(Pos2::ZERO, vec2(300.0, 300.0));
     let frame = |events: Vec<Event>, t: f64| {
         let input = RawInput { screen_rect: Some(area), time: Some(t), events, ..Default::default() };
-        let _ = ctx.run_ui(input, |ui| {
+        let _ = ctx.run_ui_clean(input, |ui| {
             ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
         });
     };
@@ -181,7 +182,7 @@ fn a_search_field_that_asks_for_focus_when_its_window_opens_takes_the_typing_rig
     let mut query = String::new();
     let run = |first: bool, events: Vec<Event>, t: f64, query: &mut String| {
         let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0))), time: Some(t), events, ..Default::default() };
-        let _ = ctx.run_ui(input, |ui| {
+        let _ = ctx.run_ui_clean(input, |ui| {
             egui::Window::new("w").current_pos(Pos2::new(50.0, 50.0)).show(ui.ctx(), |ui| {
                 let r = ui.add(egui::TextEdit::singleline(query).id(id));
                 if first {
@@ -209,7 +210,7 @@ fn a_typed_number_counts_only_when_the_field_is_left() {
         t += 0.1;
         let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 200.0))), time: Some(t), events, ..Default::default() };
         let mut changed = false;
-        let out = ctx.run_ui(input, |ui| {
+        let out = ctx.run_ui_clean(input, |ui| {
             egui::Area::new(egui::Id::unique("a")).fixed_pos(Pos2::new(20.0, 20.0)).show(ui.ctx(), |ui| {
                 changed = committed_drag(ui, value, 1.0, "min ");
             });
@@ -261,7 +262,7 @@ fn the_arrow_keys_move_through_the_choices_and_enter_takes_the_highlighted_one()
         t += 0.1;
         let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 400.0))), time: Some(t), events, ..Default::default() };
         let mut pick = None;
-        let _ = ctx.run_ui(input, |ui| {
+        let _ = ctx.run_ui_clean(input, |ui| {
             pick = win.show(ui.ctx(), "", None, &items);
         });
         pick
@@ -301,7 +302,7 @@ fn the_welcome_window_offers_what_to_open_and_returns_the_choice() {
     let mut choice = None;
     let frame = |events: Vec<Event>, t: f64, saved: Option<&str>, choice: &mut Option<Welcome>| {
         let input = RawInput { screen_rect: Some(area), time: Some(t), events, ..Default::default() };
-        let _ = ctx.run_ui(input, |ui| {
+        let _ = ctx.run_ui_clean(input, |ui| {
             if let Some(c) = welcome_contents(ui, &tex, &recent, saved) {
                 *choice = Some(c);
             }
@@ -318,7 +319,7 @@ fn a_bottom_panel_inside_the_side_panel_sits_at_its_bottom() {
     let ctx = egui::Context::default();
     let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 500.0))), ..Default::default() };
     let (mut top, mut bottom) = (0.0, 0.0);
-    let _ = ctx.run_ui(input, |ui| {
+    let _ = ctx.run_ui_clean(input, |ui| {
         egui::Panel::left("side").show(ui, |ui| {
             egui::Panel::bottom("info").resizable(false).show(ui, |ui| {
                 bottom = ui.heading("Info").rect.top();
@@ -368,7 +369,7 @@ fn the_undo_history_lists_the_steps_and_gives_back_the_one_clicked() {
             screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
             ..Default::default()
         };
-        let out = ctx.run_ui(input, |ui| clicked = history_window(ui.ctx(), &mut open, &names, 2));
+        let out = ctx.run_ui_clean(input, |ui| clicked = history_window(ui.ctx(), &mut open, &names, 2));
         // Where each row's text was drawn.
         let rows: Vec<Option<Pos2>> = names
             .iter()
@@ -402,7 +403,7 @@ fn the_shortcut_overview_lists_every_group_of_shortcuts() {
             screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(1200.0, 900.0))),
             ..Default::default()
         };
-        let out = ctx.run_ui(input, |ui| shortcuts_window(ui.ctx(), &mut open));
+        let out = ctx.run_ui_clean(input, |ui| shortcuts_window(ui.ctx(), &mut open));
         drawn = out
             .shapes
             .iter()
@@ -431,7 +432,7 @@ fn a_click_elsewhere_closes_a_window_but_a_drag_or_a_click_on_it_does_not() {
     let mut frame = |events: Vec<Event>, open: &mut bool| {
         time += 0.1;
         let input = egui::RawInput { time: Some(time), events, screen_rect: Some(screen), ..Default::default() };
-        let _ = ctx.run_ui(input, |ui| {
+        let _ = ctx.run_ui_clean(input, |ui| {
             history_window(ui.ctx(), open, &names, 1);
             if clicked_away(ui.ctx(), "history", Some(also)) {
                 *open = false;

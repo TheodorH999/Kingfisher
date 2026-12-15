@@ -442,6 +442,7 @@ pub fn draw(ui: &mut egui::Ui, curves: &[Curve], cursor: Option<i64>, notation: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::RunUi;
 
     fn names(n: &[&str]) -> Vec<String> {
         n.iter().map(|s| s.to_string()).collect()
@@ -561,7 +562,7 @@ mod tests {
         let mut picked = None;
         let mut run = |events: Vec<egui::Event>, t: f64| {
             let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(474.0, 200.0))), time: Some(t), events, ..Default::default() };
-            let _ = ctx.run_ui(input, |ui| {
+            let _ = ctx.run_ui_clean(input, |ui| {
                 let curves = [
                     Curve {
                         name: "value".into(),

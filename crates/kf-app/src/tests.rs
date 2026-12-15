@@ -8,6 +8,20 @@ mod viewport;
 mod widgets;
 mod windows;
 
+/// `Context::run_ui` for a test: the texture changes of the frame, which no renderer is there to take, are dropped
+/// (egui panics when a frame's output is dropped with them).
+pub(crate) trait RunUi {
+    fn run_ui_clean(&self, input: RawInput, f: impl FnMut(&mut egui::Ui)) -> egui::FullOutput;
+}
+
+impl RunUi for egui::Context {
+    fn run_ui_clean(&self, input: RawInput, f: impl FnMut(&mut egui::Ui)) -> egui::FullOutput {
+        let mut out = self.run_ui(input, f);
+        out.textures_delta.clear();
+        out
+    }
+}
+
 fn gpu() -> Option<(eframe::wgpu::Device, eframe::wgpu::Queue)> {
     let instance = eframe::wgpu::Instance::new(eframe::wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = pollster::block_on(instance.request_adapter(&Default::default())).ok()?;
@@ -76,7 +90,7 @@ impl Harness {
         let mut act = ListActions::default();
         let (session, selected, selected_mod) = (&mut self.session, self.selected, self.selected_mod);
         session.update(&self.ctx, &self.device, &self.queue, 0.0);
-        let out = self.ctx.run_ui(input, |ui| dataset_list(ui, session, selected, selected_mod, &mut act));
+        let out = self.ctx.run_ui_clean(input, |ui| dataset_list(ui, session, selected, selected_mod, &mut act));
         self.prims = self.ctx.tessellate(out.shapes, out.pixels_per_point);
         apply_list_actions(&mut self.session, &mut self.selected, &mut self.selected_mod, &act);
         self.last = act;
