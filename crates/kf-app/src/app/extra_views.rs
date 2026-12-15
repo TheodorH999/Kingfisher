@@ -127,18 +127,6 @@ impl App {
         self.swap_view(&mut v.state);
         let dt = ui.input(|i| i.stable_dt);
         self.advance_camera(ui.ctx(), dt);
-        ui.horizontal(|ui| {
-            // (The main view's state is in `v.state` while this one is swapped in.)
-            if ui.button("Like the main view").on_hover_text("Look from where the main view looks").clicked() {
-                self.camera = v.state.camera.clone();
-                self.anim = None;
-                self.turn = None;
-            }
-            if ui.button("Fit").on_hover_text("Show everything (or double-click the view)").clicked() {
-                let b = self.session.renderer.scene_bounds();
-                self.fit_camera(&b);
-            }
-        });
         self.view(ui, rs);
         self.swap_view(&mut v.state);
         self.extra_views.insert(i, v);
