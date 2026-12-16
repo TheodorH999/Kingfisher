@@ -159,8 +159,28 @@ impl App {
                     ui.add(egui::DragValue::new(&mut r.y_scale).speed(0.01).prefix("y × "));
                 });
             }
+            ui.horizontal(|ui| {
+                let mut fixed = plot.y_range.is_some();
+                if ui
+                    .checkbox(&mut fixed, "Fixed y range")
+                    .on_hover_text("Keep the vertical axis where it is instead of fitting it to the curves as they change")
+                    .changed()
+                {
+                    plot.y_range = fixed.then(|| line_plot::auto_range(&plot.samples, plot.reference.as_ref()).unwrap_or((0.0, 1.0)));
+                }
+                if let Some((lo, hi)) = &mut plot.y_range {
+                    let speed = ((*hi - *lo) * 0.01).max(1e-6);
+                    ui.add(egui::DragValue::new(lo).speed(speed).prefix("min "));
+                    ui.add(egui::DragValue::new(hi).speed(speed).prefix("max "));
+                    if ui.button("Fit now").on_hover_text("Set the range to what the curves cover at the moment").clicked()
+                        && let Some(r) = line_plot::auto_range(&plot.samples, plot.reference.as_ref())
+                    {
+                        (*lo, *hi) = r;
+                    }
+                }
+            });
             ui.separator();
-            line_plot::draw(ui, &plot.samples, plot.spec.datasets.len(), plot.reference.as_ref(), notation);
+            line_plot::draw(ui, &plot.samples, plot.spec.datasets.len(), plot.reference.as_ref(), plot.y_range, notation);
             if plot.samples.curves.is_empty() {
                 ui.weak("Choose data and attributes to plot.");
             }

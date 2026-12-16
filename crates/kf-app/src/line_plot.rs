@@ -139,6 +139,8 @@ pub struct LinePlot {
     pub ruler: u64,
     pub spec: Spec,
     pub reference: Option<Reference>,
+    /// The lowest and highest value of the vertical axis when it is fixed; `None` fits it to the curves as they are.
+    pub y_range: Option<(f32, f32)>,
     pub samples: Samples,
     /// What the samples were made from, so that they are made again when it changes.
     pub key: Option<u64>,
@@ -150,7 +152,7 @@ pub struct LinePlot {
 
 impl LinePlot {
     pub fn new(ruler: u64, spec: Spec) -> Self {
-        Self { ruler, spec, reference: None, samples: Samples::default(), key: None, locators: HashMap::new(), problem: None }
+        Self { ruler, spec, reference: None, y_range: None, samples: Samples::default(), key: None, locators: HashMap::new(), problem: None }
     }
 }
 
@@ -177,8 +179,15 @@ pub fn csv(s: &Samples, datasets: usize) -> String {
     out
 }
 
+/// The range of values that holds the curves and the reference, with some room around: what the plot shows unless a
+/// range is fixed.
+pub fn auto_range(s: &Samples, reference: Option<&Reference>) -> Option<(f32, f32)> {
+    let ref_y = reference.map(|r| r.curve().1).unwrap_or_default();
+    value_range(s.curves.iter().flat_map(|c| c.values.iter().copied()).chain(ref_y))
+}
+
 /// Draw the curves over the distance along the line, and the reference, if there is one.
-pub fn draw(ui: &mut egui::Ui, s: &Samples, datasets: usize, reference: Option<&Reference>, notation: Notation) {
+pub fn draw(ui: &mut egui::Ui, s: &Samples, datasets: usize, reference: Option<&Reference>, y_range: Option<(f32, f32)>, notation: Notation) {
     let size = ui.available_size().max(vec2(160.0, 90.0));
     let (outer, response) = ui.allocate_exact_size(size, Sense::hover());
     let painter = ui.painter().with_clip_rect(outer);
@@ -197,7 +206,7 @@ pub fn draw(ui: &mut egui::Ui, s: &Samples, datasets: usize, reference: Option<&
         painter.text(area.center(), egui::Align2::CENTER_CENTER, "No line yet", font, ink);
         return;
     }
-    let Some((lo_y, hi_y)) = value_range(s.curves.iter().flat_map(|c| c.values.iter().copied()).chain(ref_y.iter().copied())) else {
+    let Some((lo_y, hi_y)) = y_range.filter(|r| r.1 > r.0).or_else(|| auto_range(s, reference)) else {
         painter.text(area.center(), egui::Align2::CENTER_CENTER, "The line is outside the data", font, ink);
         return;
     };
@@ -211,6 +220,8 @@ pub fn draw(ui: &mut egui::Ui, s: &Samples, datasets: usize, reference: Option<&
         painter.line_segment([pos2(area.left(), y(v as f32)), pos2(area.right(), y(v as f32))], grid);
         painter.text(pos2(area.left() - 4.0, y(v as f32)), egui::Align2::RIGHT_CENTER, notation.short(v as f32), font.clone(), ink);
     }
+    // (What lies outside a fixed range is cut off at the frame.)
+    let painter = painter.with_clip_rect(area);
     let draw_line = |xs: &[f32], ys: &[f32], color: Color32, style: Line| {
         let stroke = Stroke::new(1.5, color);
         let mut run: Vec<Pos2> = vec![];
