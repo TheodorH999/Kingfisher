@@ -11,6 +11,8 @@ pub(crate) enum Pane {
     Datasets,
     Plot,
     Timeline,
+    /// A plot over a line (by number); there can be several.
+    LinePlot(u32),
 }
 
 impl Pane {
@@ -20,6 +22,7 @@ impl Pane {
             Pane::Datasets => "Datasets".into(),
             Pane::Plot => "Plot over time".into(),
             Pane::Timeline => "Timeline".into(),
+            Pane::LinePlot(n) => format!("Plot over line {n}"),
         }
     }
 
@@ -29,7 +32,7 @@ impl Pane {
             Pane::Datasets => Some(0),
             Pane::Plot => Some(1),
             Pane::Timeline => Some(2),
-            Pane::View(_) => None,
+            Pane::View(_) | Pane::LinePlot(_) => None,
         }
     }
 }
@@ -150,7 +153,16 @@ fn fit_share(tree: &mut Tree<Pane>, before: &Sizes) -> bool {
 
 /// Put the view `number` beside the main view: the main view's tile (with its tab) becomes a row of it and the new one.
 pub(crate) fn add_pane(tree: &mut Tree<Pane>, number: u32) {
-    let pane = tree.tiles.insert_pane(Pane::View(number));
+    add_beside_main(tree, Pane::View(number), egui_tiles::LinearDir::Horizontal);
+}
+
+/// Put a plot over a line under the main view.
+pub(crate) fn add_line_plot(tree: &mut Tree<Pane>, number: u32) {
+    add_beside_main(tree, Pane::LinePlot(number), egui_tiles::LinearDir::Vertical);
+}
+
+fn add_beside_main(tree: &mut Tree<Pane>, new: Pane, dir: egui_tiles::LinearDir) {
+    let pane = tree.tiles.insert_pane(new);
     let Some(main) = tree.tiles.find_pane(&Pane::View(1)) else {
         // (Cannot be, the main view stays; the new one is not lost for it.)
         match tree.root() {
@@ -165,7 +177,10 @@ pub(crate) fn add_pane(tree: &mut Tree<Pane>, number: u32) {
         _ => main,
     };
     let parent = tree.tiles.parent_of(held);
-    let row = tree.tiles.insert_horizontal_tile(vec![held, pane]);
+    let row = match dir {
+        egui_tiles::LinearDir::Horizontal => tree.tiles.insert_horizontal_tile(vec![held, pane]),
+        egui_tiles::LinearDir::Vertical => tree.tiles.insert_vertical_tile(vec![held, pane]),
+    };
     match parent {
         Some(p) => {
             if let Some(Tile::Container(c)) = tree.tiles.get_mut(p) {
@@ -182,7 +197,9 @@ pub(crate) fn add_pane(tree: &mut Tree<Pane>, number: u32) {
 /// Whether `tree` holds the panels and the views `numbers` (and the main one), each once, and nothing else: only then
 /// is a saved layout of use.
 pub(crate) fn fits(tree: &Tree<Pane>, numbers: &[u32]) -> bool {
-    let mut found: Vec<Pane> = tree.tiles.iter().filter_map(|(_, t)| if let Tile::Pane(p) = t { Some(*p) } else { None }).collect();
+    // (The plots over a line are not kept with a layout: they are not there when it is back.)
+    let mut found: Vec<Pane> =
+        tree.tiles.iter().filter_map(|(_, t)| if let Tile::Pane(p) = t { Some(*p) } else { None }).filter(|p| !matches!(p, Pane::LinePlot(_))).collect();
     let mut want = vec![Pane::Datasets, Pane::Plot, Pane::Timeline, Pane::View(1)];
     want.extend(numbers.iter().map(|&n| Pane::View(n)));
     let key = |p: &Pane| format!("{p:?}");
@@ -206,23 +223,39 @@ impl egui_tiles::Behavior<Pane> for Tiled<'_> {
             Pane::Datasets => self.app.side_panel(ui, self.rs),
             Pane::Plot => plot_panel(ui, &mut self.app.session),
             Pane::Timeline => self.app.timeline_panel(ui),
+            Pane::LinePlot(n) => self.app.line_plot_tile(ui, self.rs, n),
         }
         egui_tiles::UiResponse::None
     }
 
     fn tab_title_for_pane(&mut self, pane: &Pane) -> egui::WidgetText {
         // (Without the tab bar there is no room for the title, which would be drawn over the tile.)
-        if self.tabs { pane.title().into() } else { String::new().into() }
+        if !self.tabs {
+            return String::new().into();
+        }
+        match *pane {
+            Pane::LinePlot(n) => self
+                .app
+                .line_plots
+                .iter()
+                .find(|p| p.0 == n)
+                .and_then(|p| self.app.session.rulers.iter().find(|r| r.id == p.1.ruler))
+                .map_or(pane.title(), |r| format!("Plot over {}", r.name))
+                .into(),
+            _ => pane.title().into(),
+        }
     }
 
     fn is_tab_closable(&self, tiles: &Tiles<Pane>, tile: TileId) -> bool {
-        // (Only an extra view closes; the panels are hidden from the Layout menu, the main view stays.)
-        matches!(tiles.get(tile), Some(Tile::Pane(Pane::View(n))) if *n != 1)
+        // (Only an extra view or a plot over a line closes; the panels are hidden from the Layout menu, the main view stays.)
+        matches!(tiles.get(tile), Some(Tile::Pane(Pane::View(n))) if *n != 1) || matches!(tiles.get(tile), Some(Tile::Pane(Pane::LinePlot(_))))
     }
 
     fn on_tab_close(&mut self, tiles: &mut Tiles<Pane>, tile: TileId) -> bool {
-        if let Some(Tile::Pane(Pane::View(n))) = tiles.get(tile) {
-            self.app.forget_view(self.rs, *n);
+        match tiles.get(tile) {
+            Some(Tile::Pane(Pane::View(n))) => self.app.forget_view(self.rs, *n),
+            Some(Tile::Pane(Pane::LinePlot(n))) => self.app.line_close.push(*n),
+            _ => {}
         }
         true
     }
@@ -245,6 +278,7 @@ impl App {
         // datasets, the plot and the timeline. (A tile that is out keeps its place for when it is back.)
         let there = [true, self.session.plot.is_some(), self.session.timeline.times.len() > 1];
         let panels: Vec<(TileId, Pane)> = tree.tiles.iter().filter_map(|(id, t)| if let Tile::Pane(p) = t { Some((*id, *p)) } else { None }).collect();
+        self.reconcile_line_plots(&mut tree);
         let before = Sizes::of(&tree);
         for (id, pane) in panels {
             if let Some(i) = pane.hide_index() {
@@ -289,6 +323,18 @@ mod tests {
                 }
         }
         tree.root().is_some_and(|r| walk(tree, r, id))
+    }
+
+    #[test]
+    fn a_plot_over_a_line_gets_a_tile_in_any_arrangement_and_is_not_part_of_what_a_saved_layout_must_hold() {
+        for mut tree in [default_tree(), Tree::new_tabs(tree_id(), vec![Pane::View(1)]), Tree::new_horizontal(tree_id(), vec![Pane::View(1)])] {
+            let had_all = fits(&tree, &[]);
+            add_line_plot(&mut tree, 1);
+            add_line_plot(&mut tree, 2);
+            assert!(panes(&tree).contains(&Pane::LinePlot(1)) && panes(&tree).contains(&Pane::LinePlot(2)));
+            assert!(tree.tiles.iter().filter(|(_, t)| matches!(t, Tile::Pane(_))).all(|(id, _)| reached(&tree, *id)), "every tile is in the layout");
+            assert_eq!(fits(&tree, &[]), had_all, "plots do not change whether a layout fits");
+        }
     }
 
     #[test]
