@@ -391,6 +391,8 @@ pub(crate) enum AddChoice {
     Protractor,
     /// The curves over time of the selected sequence.
     Plot,
+    /// The values of the data along a ruler's line.
+    LinePlot,
     /// Another 3D view beside the main one.
     View,
 }
@@ -409,6 +411,11 @@ impl AddChoice {
             AddChoice::Plot => {
                 (Icon::Plot, "Plot over time", "Curves of an attribute over all frames of the selected sequence: min, mean, max or sum, or the probed particle")
             }
+            AddChoice::LinePlot => (
+                Icon::Plot,
+                "Plot over line",
+                "Values of the data along a ruler's line (a ruler across the data if none is selected), to compare with a reference table",
+            ),
             AddChoice::View => (
                 Icon::Mesh,
                 "3D view",
@@ -421,11 +428,11 @@ impl AddChoice {
 }
 
 /// The choices in the order they are listed; "Open recent" only if something was opened before, "Plot over time" only
-/// when a sequence is selected.
-pub(crate) fn add_choices(has_recent: bool, can_plot: bool) -> Vec<AddChoice> {
-    [AddChoice::Open, AddChoice::Folder, AddChoice::Recent, AddChoice::Plot, AddChoice::View, AddChoice::Ruler, AddChoice::Protractor]
+/// when a sequence is selected, "Plot over line" only when there is data.
+pub(crate) fn add_choices(has_recent: bool, can_plot: bool, has_data: bool) -> Vec<AddChoice> {
+    [AddChoice::Open, AddChoice::Folder, AddChoice::Recent, AddChoice::Plot, AddChoice::LinePlot, AddChoice::View, AddChoice::Ruler, AddChoice::Protractor]
         .into_iter()
-        .filter(|c| (has_recent || *c != AddChoice::Recent) && (can_plot || *c != AddChoice::Plot))
+        .filter(|c| (has_recent || *c != AddChoice::Recent) && (can_plot || *c != AddChoice::Plot) && (has_data || *c != AddChoice::LinePlot))
         .collect()
 }
 
@@ -739,7 +746,7 @@ impl App {
         let recent: Vec<PathBuf> = self.recent.iter().filter(|p| p.exists()).take(8).cloned().collect();
         // "Open recent" is one choice; taking it lists the files and folders opened before in the same window.
         let plottable = self.selected.filter(|id| self.session.datasets.iter().any(|d| d.id == *id && d.is_animated() && d.object.is_some()));
-        let choices = add_choices(!recent.is_empty(), plottable.is_some());
+        let choices = add_choices(!recent.is_empty(), plottable.is_some(), !self.session.datasets.is_empty());
         let items: Vec<PickItem> = if self.add_recent {
             recent
                 .iter()
@@ -785,6 +792,7 @@ impl App {
                     self.layout.hidden[1] = false;
                 }
             }
+            AddChoice::LinePlot => self.open_line_plot(),
             AddChoice::Ruler => self.add_measure(false),
             AddChoice::Protractor => self.add_measure(true),
         }

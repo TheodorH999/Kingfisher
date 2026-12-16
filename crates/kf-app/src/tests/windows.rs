@@ -72,12 +72,12 @@ fn the_undo_and_redo_arrows_click_only_while_enabled() {
 #[test]
 fn the_add_window_takes_the_choice_that_was_clicked() {
     for (has_recent, can_plot) in [(true, false), (false, false), (true, true)] {
-        let choices = add_choices(has_recent, can_plot);
+        let choices = add_choices(has_recent, can_plot, true);
         let labels: Vec<String> = choices.iter().map(|c| c.item().label).collect();
         let expected: &[&str] = match (has_recent, can_plot) {
-            (true, false) => &["Open", "Open folder", "Open recent", "3D view", "Ruler", "Protractor"],
-            (false, _) => &["Open", "Open folder", "3D view", "Ruler", "Protractor"],
-            (true, true) => &["Open", "Open folder", "Open recent", "Plot over time", "3D view", "Ruler", "Protractor"],
+            (true, false) => &["Open", "Open folder", "Open recent", "Plot over line", "3D view", "Ruler", "Protractor"],
+            (false, _) => &["Open", "Open folder", "Plot over line", "3D view", "Ruler", "Protractor"],
+            (true, true) => &["Open", "Open folder", "Open recent", "Plot over time", "Plot over line", "3D view", "Ruler", "Protractor"],
         };
         assert_eq!(labels, expected);
         // Click on the text of every row: the index that comes back names the choice with that label.
