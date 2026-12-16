@@ -412,7 +412,7 @@ impl AddChoice {
                 (Icon::Plot, "Plot over time", "Curves of an attribute over all frames of the selected sequence: min, mean, max or sum, or the probed particle")
             }
             AddChoice::LinePlot => (
-                Icon::Plot,
+                Icon::LinePlot,
                 "Plot over line",
                 "Values of the data along a ruler's line (a ruler across the data if none is selected), to compare with a reference table",
             ),

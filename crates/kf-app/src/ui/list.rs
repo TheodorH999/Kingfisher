@@ -799,6 +799,7 @@ pub(crate) fn dataset_row(
                 | Icon::Outlier
                 | Icon::Gradient
                 | Icon::Plot
+                | Icon::LinePlot
                 | Icon::Command
                 | Icon::RecentFile
                 | Icon::Compare

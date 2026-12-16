@@ -507,6 +507,7 @@ impl Command {
             Command::Open | Command::OpenSession => Icon::File,
             Command::OpenFolder => Icon::Folder,
             Command::PlotOverTime => Icon::Plot,
+            Command::PlotOverLine => Icon::LinePlot,
             Command::OpenRecent => Icon::RecentFile,
             Command::AddRuler => Icon::Ruler,
             Command::AddProtractor => Icon::Protractor,

@@ -449,6 +449,8 @@ pub(crate) enum Icon {
     Gradient,
     /// The curves over time (a plot with a clock).
     Plot,
+    /// The values along a line (a plot with the line they are read on).
+    LinePlot,
     /// A command of the command palette (a prompt).
     Command,
     /// A file from the list of those opened before (a page with a clock).
@@ -1088,6 +1090,19 @@ pub(crate) fn paint_icon(ui: &egui::Ui, rect: egui::Rect, kind: Icon) {
             let pts: Vec<_> = [(3.5, 11.0), (6.0, 6.0), (8.5, 9.5), (11.0, 3.5), (13.5, 7.0)].iter().map(|&(x, y)| at(x, y)).collect();
             painter.add(egui::Shape::line(pts, Stroke::new(1.5, blue)));
             clock_badge(painter, ui, at(4.2, 12.2), at(8.0, 12.2).x - at(4.2, 12.2).x);
+        }
+        Icon::LinePlot => {
+            // Two axes, a curve, and the ruler's line under it with a dot at either end.
+            let grey = ui.visuals().text_color().gamma_multiply(0.6);
+            painter.line_segment([at(2.5, 2.5), at(2.5, 11.0)], Stroke::new(1.0, grey));
+            painter.line_segment([at(2.5, 11.0), at(14.0, 11.0)], Stroke::new(1.0, grey));
+            let blue = Color32::from_rgb(110, 170, 240);
+            let pts: Vec<_> = [(3.5, 8.5), (6.0, 4.0), (8.5, 7.0), (11.0, 3.0), (13.5, 5.5)].iter().map(|&(x, y)| at(x, y)).collect();
+            painter.add(egui::Shape::line(pts, Stroke::new(1.5, blue)));
+            let orange = Color32::from_rgb(240, 150, 90);
+            painter.line_segment([at(3.0, 14.0), at(13.5, 14.0)], Stroke::new(1.3, orange));
+            dot(painter, at(3.0, 14.0), 1.4, orange);
+            dot(painter, at(13.5, 14.0), 1.4, orange);
         }
         Icon::Command => {
             // A prompt: an angle bracket and the line it types on.
