@@ -104,7 +104,8 @@ impl Session {
             return;
         }
         let Some(first) = d.frames.first().map(|f| f.path.clone()) else { return };
-        d.select = select.clone();
+        let before = std::mem::replace(&mut d.select, select.clone());
+        d.select_before.get_or_insert(before);
         // Nothing read with the old choice can be trusted, and what is on its way is dropped on arrival.
         d.cache.clear();
         d.failed.clear();
@@ -462,6 +463,13 @@ impl Session {
         let geom = match res {
             Ok(g) => g,
             Err(e) => {
+                // (A choice of what to read that failed is given up.)
+                let d = &mut self.datasets[at];
+                if let Some(before) = d.select_before.take() {
+                    d.select = before;
+                    d.part_draft = None;
+                    d.select_draft = None;
+                }
                 self.status = format!("Could not reload {}, kept what was loaded: {e}", self.datasets[at].name);
                 // Try again next time, also if the file does not change any more.
                 self.datasets[at].stamps.clear();

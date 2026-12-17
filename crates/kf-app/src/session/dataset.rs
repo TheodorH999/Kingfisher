@@ -240,6 +240,11 @@ pub struct Dataset {
     pub listing: bool,
     /// The choice being made in the panel: the names ticked.
     pub select_draft: Option<std::collections::BTreeSet<String>>,
+    /// The part of the points or cells being chosen in the panel: a box, and how many in it.
+    /// What was read before, while the files are read again with a new choice (nothing else is read meanwhile: the first
+    /// frame read sets which points or cells the others take); put back if the reading fails.
+    pub(in crate::session) select_before: Option<kf_io::Select>,
+    pub part_draft: Option<(Option<[glam::Vec3; 2]>, kf_io::Thin)>,
     /// Loading it does not move the camera (a reload brought it).
     pub(in crate::session) keep_view: bool,
     /// Renderer object; `None` until the first frame has loaded.
@@ -377,10 +382,12 @@ impl Dataset {
             info: "loading…".into(),
             frames: g.frames,
             stamps: HashMap::new(),
-            select: kf_io::Select::All,
+            select: kf_io::Select::all(),
             available: None,
             listing: false,
             select_draft: None,
+            part_draft: None,
+            select_before: None,
             keep_view: false,
             object: None,
             load_error: None,
@@ -766,7 +773,7 @@ impl Dataset {
     }
 
     pub(in crate::session) fn animated_ready(&self) -> bool {
-        self.is_animated() && self.object.is_some() && self.topology.is_some()
+        self.is_animated() && self.object.is_some() && self.topology.is_some() && self.select_before.is_none()
     }
 }
 

@@ -1128,7 +1128,7 @@ mod tests {
             (25, 20, 2, 8, 48),
             (24, 10, 2, 8, 16),
         ] {
-            let m = match load(&write("ho.vtu", higher_order(ty, n).as_bytes()), &crate::Select::All).unwrap() {
+            let m = match load(&write("ho.vtu", higher_order(ty, n).as_bytes()), &crate::Select::all()).unwrap() {
                 Geometry::Mesh(m) => m,
                 _ => panic!("a mesh"),
             };

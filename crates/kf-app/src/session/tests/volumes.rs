@@ -949,7 +949,78 @@ fn a_dataset_can_be_read_with_only_some_of_its_data_and_all_its_frames_follow() 
     let saved = s.saved_dataset(&s.datasets[0], true);
     assert_eq!(saved.load_only.as_ref().map(|n| n.len()), Some(4));
     // All of it again.
-    s.set_select(&ctx, ds, kf_io::Select::All);
+    s.set_select(&ctx, ds, kf_io::Select::all());
     pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].attr_names.contains(&"junk".to_string()));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_particle_sequence_can_be_read_in_part_with_the_same_particles_in_every_frame() {
+    let Some((dev, q)) = gpu() else { return };
+    let dir = std::env::temp_dir().join(format!("kf-part-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in 0..3 {
+        let mut text = String::from("ply\nformat ascii 1.0\nelement vertex 400\nproperty float x\nproperty float y\nproperty float z\nproperty float id\nend_header\n");
+        for i in 0..400 {
+            // The cloud drifts along x from frame to frame.
+            text += &format!("{} {} {} {i}\n", (i % 20) as f32 + 2.0 * f as f32, (i / 20) as f32, 0);
+        }
+        std::fs::write(dir.join(format!("p_{f:04}.ply")), text).unwrap();
+    }
+    let ctx = egui::Context::default();
+    let mut s = Session::new(&dev, &q);
+    s.open(&ctx, vec![dir.clone()]);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets.first().is_some_and(|d| d.object.is_some()));
+    let ds = s.datasets[0].id;
+    assert_eq!(s.datasets[0].shown_count, 400);
+    // One in 4, spread out, and only the left half (x below 10 in the first frame).
+    let part = kf_io::Subset::new(Some([glam::Vec3::new(-1.0, -1.0, -1.0), glam::Vec3::new(9.5, 99.0, 1.0)]), kf_io::Thin::Spaced(4));
+    s.set_select(&ctx, ds, kf_io::Select::all().with_subset(part));
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].shown_frame().is_some() && s.datasets[0].shown_count < 400);
+    let loaded = s.datasets[0].frames.len();
+    assert_eq!(loaded, 3);
+    assert_eq!(s.datasets[0].shown_count, 50);
+    let ids = |s: &Session| s.datasets[0].shown_attr("id").unwrap().values.clone();
+    let first = ids(&s);
+    // The particles are the same in the other frames, though the cloud has moved on.
+    s.timeline.cur = 2;
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].shown_frame() == Some(2));
+    assert_eq!(ids(&s), first);
+    // It is saved, and a restored session reads the same part.
+    let saved = s.saved_dataset(&s.datasets[0], true);
+    let part = saved.load_part.clone().expect("saved");
+    assert_eq!((part.spaced, part.every, part.region.is_some()), (4, 0, true));
+    assert_eq!(part.to_subset(), s.datasets[0].select.subset);
+    // All of it again.
+    s.set_select(&ctx, ds, kf_io::Select::all());
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].shown_count == 400);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_part_with_nothing_in_it_is_given_up_and_what_was_read_stays() {
+    let Some((dev, q)) = gpu() else { return };
+    let dir = std::env::temp_dir().join(format!("kf-part-empty-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in 0..2 {
+        let mut text = String::from("ply\nformat ascii 1.0\nelement vertex 30\nproperty float x\nproperty float y\nproperty float z\nend_header\n");
+        for i in 0..30 {
+            text += &format!("{} {} {f}\n", i % 5, i / 5);
+        }
+        std::fs::write(dir.join(format!("p_{f:04}.ply")), text).unwrap();
+    }
+    let ctx = egui::Context::default();
+    let mut s = Session::new(&dev, &q);
+    s.open(&ctx, vec![dir.clone()]);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets.first().is_some_and(|d| d.object.is_some()));
+    let ds = s.datasets[0].id;
+    let nowhere = kf_io::Subset::new(Some([glam::Vec3::splat(100.0), glam::Vec3::splat(101.0)]), kf_io::Thin::All);
+    s.set_select(&ctx, ds, kf_io::Select::all().with_subset(nowhere));
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.status.contains("Could not reload"));
+    assert!(s.datasets[0].select.subset.is_all(), "the choice that failed is given up");
+    // The frames are read as before.
+    s.timeline.cur = 1;
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].shown_frame() == Some(1));
+    assert_eq!(s.datasets[0].shown_count, 30);
     std::fs::remove_dir_all(dir).ok();
 }

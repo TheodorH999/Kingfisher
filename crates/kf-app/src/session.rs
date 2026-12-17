@@ -210,7 +210,7 @@ impl Session {
             next_group: 1,
             next_modifier: 1,
             pending_restore: vec![],
-            restore_select: kf_io::Select::All,
+            restore_select: kf_io::Select::all(),
             pending_colormaps: vec![],
             restored_line_plots: vec![],
             hidden_colormaps: vec![],

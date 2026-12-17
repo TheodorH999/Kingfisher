@@ -10,13 +10,17 @@ fn main() {
         .unwrap_or(16 << 30);
     kf_io::set_limits(kf_io::Limits::for_memory(total));
     println!("limits: {:?}", kf_io::limits());
-    // `--only a,b,c` reads just those attributes of the files that follow.
-    let mut select = kf_io::Select::All;
+    // `--only a,b,c` reads just those attributes of the files that follow; `--every N` and `--spaced N` only part of the points or cells.
+    let mut select = kf_io::Select::all();
     let mut files = vec![];
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         if a == "--only" {
             select = kf_io::Select::only(args.next().unwrap_or_default().split(',').map(String::from));
+        } else if a == "--every" || a == "--spaced" {
+            let n = args.next().and_then(|n| n.parse().ok()).unwrap_or(1);
+            let thin = if a == "--every" { kf_io::Thin::Every(n) } else { kf_io::Thin::Spaced(n) };
+            select = select.with_subset(kf_io::Subset::new(None, thin));
         } else {
             files.push(a);
         }

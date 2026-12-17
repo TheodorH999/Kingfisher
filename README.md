@@ -55,6 +55,7 @@ Use release builds: debug builds are much slower with large data.
 - Volume rendering of volume meshes (representation "Volume"): the colored value as see-through fog, with density, an opacity ramp over the color range and a choice of grid resolution
 - Several datasets at once, arranged in groups
 - Read only some of the data in a file (Display ▸ Data to load): a mesh with a hundred fields on it often needs a few. The others are left unread (PLY, VTK, VTK XML, OpenFOAM, EnSight), so it loads faster and takes less memory (60 fields on 500 000 cells: 1.8 s and 570 MB, with one field 0.45 s and 280 MB). It is saved with the session
+- Read only part of the points or cells (the same panel): every Nth, or one in N chosen at random but evenly spread (no two close together, which a plain random pick does not give), and/or only those inside a box. A mesh keeps the cells that are left and the points they use. A sequence takes the same ones from every frame, chosen from the first. 10 million points, one in 10 spread out: 2 s
 - Copy the display settings of one dataset and paste them on others
 - Timeline with playback for sequences
 - A layout of tiles: extra 3D views, plot over time can be dragged, split, stacked and resized. Sessions keep the layout

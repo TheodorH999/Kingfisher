@@ -224,6 +224,44 @@ pub struct SavedDataset {
     /// The attributes of the files that are read, if not all of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub load_only: Option<Vec<String>>,
+    /// The part of the points or cells that is read, if not all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load_part: Option<SavedPart>,
+}
+
+/// Which points or cells of the files are read: those inside a box, of those every `every`th, or one in `spaced`
+/// (random but evenly spread). (0 is not thinned.)
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct SavedPart {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<[[f32; 3]; 2]>,
+    #[serde(default)]
+    pub every: u32,
+    #[serde(default)]
+    pub spaced: u32,
+}
+
+impl SavedPart {
+    pub fn of(part: &kf_io::Subset) -> Option<SavedPart> {
+        if part.is_all() {
+            return None;
+        }
+        let (every, spaced) = match part.thin {
+            kf_io::Thin::All => (0, 0),
+            kf_io::Thin::Every(n) => (n, 0),
+            kf_io::Thin::Spaced(n) => (0, n),
+        };
+        Some(SavedPart { region: part.region.map(|r| r.map(|v| v.to_array())), every, spaced })
+    }
+
+    pub fn to_subset(&self) -> kf_io::Subset {
+        let thin = match (self.every, self.spaced) {
+            (0, 0) => kf_io::Thin::All,
+            (n, 0) => kf_io::Thin::Every(n),
+            (_, n) => kf_io::Thin::Spaced(n),
+        };
+        kf_io::Subset::new(self.region.map(|r| r.map(glam::Vec3::from_array)), thin)
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -1143,6 +1181,7 @@ mod tests {
                     &[],
                 )),
                 load_only: Some(vec!["t".to_string(), "vx".to_string()]),
+                load_part: Some(SavedPart { region: Some([[0.0, 1.0, 2.0], [3.0, 4.0, 5.0]]), every: 0, spaced: 20 }),
                 modifiers: vec![
                     SavedModifier {
                         id: 1,

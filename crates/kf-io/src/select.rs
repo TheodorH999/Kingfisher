@@ -1,11 +1,20 @@
 //! Which of the data in a file to read: a mesh with a hundred fields on it often needs three of them.
 use kf_core::Geometry;
 use std::collections::BTreeSet;
+use crate::subset::Subset;
 use std::sync::Arc;
 
-/// The attributes of a file that are read. The positions and the connectivity always are.
+/// What of a file is read: which attributes, and which of the points or cells. The positions and the connectivity of
+/// what is read always are.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Select {
+    pub attrs: Attrs,
+    pub subset: Subset,
+}
+
+/// The attributes of a file that are read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum Select {
+pub enum Attrs {
     /// All of them.
     #[default]
     All,
@@ -41,17 +50,40 @@ impl Names {
 }
 
 impl Select {
+    /// All the attributes, and all the points and cells.
+    pub fn all() -> Select {
+        Select::default()
+    }
+
     /// Only these attributes.
     pub fn only(names: impl IntoIterator<Item = String>) -> Select {
-        Select::Only(Arc::new(names.into_iter().collect()))
+        Select { attrs: Attrs::Only(Arc::new(names.into_iter().collect())), subset: Subset::default() }
+    }
+
+    pub(crate) fn scan(names: Names) -> Select {
+        Select { attrs: Attrs::Scan(names), subset: Subset::default() }
+    }
+
+    /// The same, reading only this part of the points or cells.
+    pub fn with_subset(mut self, subset: Subset) -> Select {
+        self.subset = subset;
+        self
+    }
+
+    /// The names of the attributes that are read, unless it is all of them.
+    pub fn names(&self) -> Option<&BTreeSet<String>> {
+        match &self.attrs {
+            Attrs::Only(names) => Some(names),
+            _ => None,
+        }
     }
 
     /// Whether the attribute of this name is read.
     pub fn wants(&self, name: &str) -> bool {
-        match self {
-            Select::All => true,
-            Select::Only(names) => names.contains(name),
-            Select::Scan(seen) => {
+        match &self.attrs {
+            Attrs::All => true,
+            Attrs::Only(names) => names.contains(name),
+            Attrs::Scan(seen) => {
                 seen.note(name);
                 false
             }
@@ -61,18 +93,19 @@ impl Select {
     /// Whether an attribute whose components are called `base`, `base_x`, `base_0` and so on may be wanted: for a reader
     /// that has one file or block for each and can leave it unread.
     pub fn wants_field(&self, base: &str) -> bool {
-        match self {
-            Select::All => true,
-            Select::Only(names) => names.iter().any(|n| n == base || n.strip_prefix(base).is_some_and(|rest| rest.starts_with('_'))),
-            Select::Scan(seen) => {
+        match &self.attrs {
+            Attrs::All => true,
+            Attrs::Only(names) => names.iter().any(|n| n == base || n.strip_prefix(base).is_some_and(|rest| rest.starts_with('_'))),
+            Attrs::Scan(seen) => {
                 seen.note(base);
                 false
             }
         }
     }
 
+    /// Whether all the attributes are read.
     pub fn is_all(&self) -> bool {
-        matches!(self, Select::All)
+        matches!(self.attrs, Attrs::All)
     }
 
     /// Leave out of a geometry what is not wanted (what a reader did not already skip).
@@ -110,7 +143,7 @@ mod tests {
         let path = write("ply", "a.ply", ply);
         assert_eq!(attribute_names(&path).unwrap(), ["t", "junk", "vx", "vy", "vz"]);
         let names = |s: &Select| load_select(&path, s).unwrap().attrs().iter().map(|a| a.name.clone()).collect::<Vec<_>>();
-        assert_eq!(names(&Select::All), ["t", "junk", "vx", "vy", "vz", "v magnitude"]);
+        assert_eq!(names(&Select::all()), ["t", "junk", "vx", "vy", "vz", "v magnitude"]);
         assert_eq!(names(&Select::only(["t".to_string()])), ["t"]);
         assert_eq!(names(&Select::only(["vx", "vy", "vz"].map(String::from))), ["vx", "vy", "vz", "v magnitude"]);
         assert!(names(&Select::only([])).is_empty());

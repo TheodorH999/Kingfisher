@@ -14,7 +14,8 @@ pub struct EditState {
 /// With `exact_ids` the modifiers keep the ids they were saved with (undo); otherwise they get new ones.
 /// What a saved dataset read of its files.
 fn select_of(sd: &SavedDataset) -> kf_io::Select {
-    sd.load_only.clone().map_or(kf_io::Select::All, kf_io::Select::only)
+    let attrs = sd.load_only.clone().map_or(kf_io::Select::all(), kf_io::Select::only);
+    attrs.with_subset(sd.load_part.as_ref().map(|p| p.to_subset()).unwrap_or_default())
 }
 
 pub(in crate::session) fn apply_saved(renderer: &mut Renderer, d: &mut Dataset, obj: u64, saved: &SavedDataset, next_modifier: &mut u64, exact_ids: bool) {
@@ -158,10 +159,8 @@ impl Session {
             notation: d.notation as u8,
             style: d.object.and_then(|o| self.renderer.object(o)).map(|o| SavedStyle::of(&o.style, &customs)),
             modifiers: d.modifiers.iter().map(|m| self.saved_modifier(m)).collect(),
-            load_only: match &d.select {
-                kf_io::Select::Only(names) => Some(names.iter().cloned().collect()),
-                _ => None,
-            },
+            load_only: d.select.names().map(|names| names.iter().cloned().collect()),
+            load_part: crate::persist::SavedPart::of(&d.select.subset),
         }
     }
 
@@ -255,7 +254,7 @@ impl Session {
                 self.force_id = Some(sd.id);
                 self.restore_select = select_of(sd);
                 self.open(&ctx, files);
-                self.restore_select = kf_io::Select::All;
+                self.restore_select = kf_io::Select::all();
                 self.force_id = None;
                 for d in self.datasets.iter_mut().skip(before).filter(|d| d.id == sd.id) {
                     if !sd.name.trim().is_empty() {
@@ -352,7 +351,7 @@ impl Session {
             let before = self.datasets.len();
             self.restore_select = select_of(sd);
             self.open(ctx, existing);
-            self.restore_select = kf_io::Select::All;
+            self.restore_select = kf_io::Select::all();
             if let Some(first) = self.datasets.get(before) {
                 dataset_ids.insert(sd.id, first.id);
             }

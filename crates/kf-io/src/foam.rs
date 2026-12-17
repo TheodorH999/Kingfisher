@@ -861,7 +861,7 @@ mod tests {
             let v = m.volume.unwrap();
             v.cell_attrs.iter().map(|a| a.name.clone()).collect()
         };
-        let all = names(&crate::Select::All);
+        let all = names(&crate::Select::all());
         assert!(all.len() >= 2, "{all:?}");
         let first = all[0].clone();
         assert_eq!(names(&crate::Select::only([first.clone()])), [first]);

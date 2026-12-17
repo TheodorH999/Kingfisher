@@ -188,7 +188,7 @@ pub fn load(path: &Path, select: &crate::Select) -> Result<Geometry, LoadError> 
 
 #[cfg(test)]
 pub(crate) fn parse(data: &[u8]) -> Result<Geometry, LoadError> {
-    parse_with(data, &crate::Select::All)
+    parse_with(data, &crate::Select::all())
 }
 
 fn parse_with(data: &[u8], select: &crate::Select) -> Result<Geometry, LoadError> {

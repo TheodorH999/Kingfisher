@@ -11,6 +11,7 @@ mod highorder_tables;
 mod obj;
 mod ply;
 mod select;
+mod subset;
 mod sequence;
 mod stl;
 mod su2;
@@ -104,7 +105,8 @@ pub(crate) fn inside(dir: &Path, name: &str) -> Option<std::path::PathBuf> {
     (depth > 0).then(|| dir.join(rel))
 }
 
-pub use select::Select;
+pub use select::{Attrs, Select};
+pub use subset::{Subset, Thin};
 pub use sequence::{FrameFile, Group, expand_dirs, find_siblings, group, is_supported, sequence_of};
 
 #[derive(Debug)]
@@ -133,7 +135,7 @@ impl From<std::io::Error> for LoadError {
 /// Load a geometry file, dispatching on the extension. Meshes also get their edge
 /// adjacency (used for wireframe and feature edges).
 pub fn load(path: &Path) -> Result<Geometry, LoadError> {
-    load_select(path, &Select::All)
+    load_select(path, &Select::all())
 }
 
 /// Like [`load`], reading only the attributes `select` wants.
@@ -150,7 +152,7 @@ pub fn load_select(path: &Path, select: &Select) -> Result<Geometry, LoadError> 
 
 /// Like [`load`] but without edge adjacency: for per-frame data that reuses the first frame's edges.
 pub fn load_lite(path: &Path) -> Result<Geometry, LoadError> {
-    load_lite_select(path, &Select::All)
+    load_lite_select(path, &Select::all())
 }
 
 /// Like [`load_lite`], reading only the attributes `select` wants.
@@ -167,7 +169,7 @@ fn guarded(read: impl FnOnce() -> Result<Geometry, LoadError> + std::panic::Unwi
 /// [`load_lite`] without the net that catches a failing reader, for the fuzz targets (a panic is what they look for).
 #[doc(hidden)]
 pub fn load_unguarded(path: &Path) -> Result<Geometry, LoadError> {
-    read_file(path, &Select::All)
+    read_file(path, &Select::all())
 }
 
 /// The names of the attributes a file has (before vectors get a magnitude), so that some can be chosen to be read.
@@ -178,10 +180,10 @@ pub fn attribute_names(path: &Path) -> Result<Vec<String>, LoadError> {
         || matches!(ext.as_str(), "ply" | "vtk" | "vtu" | "vtp" | "vti" | "vts" | "vtr" | "pvtu" | "pvtp" | "pvti" | "pvts" | "pvtr");
     if !skips {
         // (The readers of the other formats read everything anyway.)
-        return guarded(|| read_raw(path, &Select::All)).map(|g| g.attrs().iter().map(|a| a.name.clone()).collect());
+        return guarded(|| read_raw(path, &Select::all())).map(|g| g.attrs().iter().map(|a| a.name.clone()).collect());
     }
     let names = select::Names::default();
-    let scan = Select::Scan(names.clone());
+    let scan = Select::scan(names.clone());
     guarded(|| read_raw(path, &scan)).map(|_| names.list())
 }
 
@@ -213,6 +215,7 @@ fn read_raw(path: &Path, select: &Select) -> Result<Geometry, LoadError> {
         }
     }?;
     select.apply(&mut g);
+    select.subset.apply(&mut g)?;
     Ok(g)
 }
 
@@ -234,7 +237,7 @@ pub fn frame_of(path: &Path, g: Geometry) -> FrameData {
 
 /// Load one frame of a sequence, validating it against the sequence topology.
 pub fn load_frame(path: &Path, topology: &Topology) -> Result<FrameData, LoadError> {
-    load_frame_select(path, topology, &Select::All)
+    load_frame_select(path, topology, &Select::all())
 }
 
 /// Like [`load_frame`], reading only the attributes `select` wants.

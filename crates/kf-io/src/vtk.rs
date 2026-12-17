@@ -617,7 +617,7 @@ mod tests {
     use super::{load as load_selected, *};
 
     fn load(path: &Path) -> Result<Geometry, LoadError> {
-        load_selected(path, &crate::Select::All)
+        load_selected(path, &crate::Select::all())
     }
 
     fn write(name: &str, bytes: &[u8]) -> std::path::PathBuf {
@@ -812,7 +812,7 @@ mod tests {
             let Geometry::Points(p) = load_selected(&path, s).unwrap() else { panic!("points") };
             p.attrs.into_iter().map(|a| (a.name, a.values)).collect()
         };
-        assert_eq!(names(&crate::Select::All).len(), 1 + 3 + 2 + 1);
+        assert_eq!(names(&crate::Select::all()).len(), 1 + 3 + 2 + 1);
         assert_eq!(names(&crate::Select::only(["b".to_string()])), vec![("b".to_string(), vec![7.0, 8.0, 9.0])]);
         // (An attribute with some of its components wanted is read whole here; `crate::load_select` leaves out the others.)
         let some = names(&crate::Select::only(["a", "v_z"].map(String::from)));
