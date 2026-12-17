@@ -25,14 +25,22 @@ impl Session {
         self.datasets.iter().any(|d| d.id == dataset && d.active_volume().is_some())
     }
 
-    /// Sample again if the line, the settings or the data changed since the last time.
+    /// The time (frame number) of what the first dataset of the plot shows now.
+    fn line_time(&self, plot: &LinePlot) -> Option<i64> {
+        let d = plot.spec.datasets.iter().find_map(|id| self.datasets.iter().find(|d| d.id == *id))?;
+        d.shown.and_then(|i| d.frames.get(i)).filter(|_| d.frames.len() > 1).map(|f| f.number)
+    }
+
+    /// Sample again if the line, the settings or the data changed since the last time. What was sampled for a
+    /// time that is now over is kept for the views of the past, unless the line or the settings changed too.
     pub fn update_line_plot(&mut self, plot: &mut LinePlot, device: &wgpu::Device, queue: &wgpu::Queue) {
         let Some((a, b)) = self.line_of(plot.ruler) else { return };
         let mut h = std::collections::hash_map::DefaultHasher::new();
         for v in [a, b] {
             v.to_array().map(f32::to_bits).hash(&mut h);
         }
-        (plot.spec.count, &plot.spec.attributes, plot.spec.method as u8, plot.spec.reach.to_bits()).hash(&mut h);
+        (plot.spec.count, &plot.spec.attributes, plot.spec.method as u8, plot.spec.reach.to_bits(), &plot.spec.datasets).hash(&mut h);
+        let shape = h.finish();
         for id in &plot.spec.datasets {
             let Some(d) = self.datasets.iter().find(|d| d.id == *id) else { continue };
             (id, format!("{:?}", d.shown), d.model.to_cols_array().map(f32::to_bits), d.active_volume().map(|v| Arc::as_ptr(&v) as usize)).hash(&mut h);
@@ -42,7 +50,20 @@ impl Session {
         if plot.key == Some(key) {
             return;
         }
+        let time = self.line_time(plot);
+        let old = std::mem::take(&mut plot.samples);
+        if plot.shape != Some(shape) {
+            plot.history.clear();
+        } else if let (Some(before), Some(now)) = (plot.time, time)
+            && before != now
+        {
+            plot.remember(before, old);
+        }
+        plot.shape = Some(shape);
         plot.key = Some(key);
+        plot.time = time;
+        // (The present is not also in the past.)
+        plot.history.retain(|p| Some(p.time) != time);
         plot.samples = self.sample_line(plot, a, b, device, queue);
     }
 

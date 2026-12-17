@@ -78,6 +78,15 @@ pub struct SavedLinePlot {
     pub reference: Option<SavedReference>,
     #[serde(default)]
     pub y_range: Option<[f32; 2]>,
+    /// How the times before are shown (`TimeView::code`) and how many.
+    #[serde(default)]
+    pub time_view: u8,
+    #[serde(default = "default_keep")]
+    pub keep: usize,
+}
+
+fn default_keep() -> usize {
+    8
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -1259,6 +1268,8 @@ mod tests {
                 reach: 2.5,
                 reference: Some(SavedReference { path: "exp.csv".into(), x_column: 0, y_column: 2, x_shift: 0.5, x_scale: 2.0, y_scale: 0.1 }),
                 y_range: Some([-1.0, 3.0]),
+                time_view: 2,
+                keep: 12,
             }],
             rulers: vec![SavedRuler {
                 name: "Ruler 1".into(),

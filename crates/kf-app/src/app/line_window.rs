@@ -186,20 +186,35 @@ impl App {
                         });
                     }
                     ui.horizontal(|ui| {
+                        ui.label("Over time");
+                        egui::ComboBox::from_id_salt("time view").selected_text(plot.view.label()).show_ui(ui, |ui| {
+                            for v in line_plot::TimeView::ALL {
+                                ui.selectable_value(&mut plot.view, v, v.label());
+                            }
+                        });
+                        if plot.view != line_plot::TimeView::Now {
+                            ui.add(egui::DragValue::new(&mut plot.keep).range(1..=line_plot::MAX_KEPT).prefix("last ").suffix(" times"))
+                                .on_hover_text("How many of the times before the current one are shown. They are what the line had when the timeline was there: play or step through the frames to fill them in");
+                            if ui.button("Forget").on_hover_text("Clear the times before").clicked() {
+                                plot.history.clear();
+                            }
+                        }
+                    });
+                    ui.horizontal(|ui| {
                         let mut fixed = plot.y_range.is_some();
                         if ui
                             .checkbox(&mut fixed, "Fixed y range")
                             .on_hover_text("Keep the vertical axis where it is instead of fitting it to the curves as they change")
                             .changed()
                         {
-                            plot.y_range = fixed.then(|| line_plot::auto_range(&plot.samples, plot.reference.as_ref()).unwrap_or((0.0, 1.0)));
+                            plot.y_range = fixed.then(|| line_plot::auto_range(&plot.samples, &[], plot.reference.as_ref()).unwrap_or((0.0, 1.0)));
                         }
                         if let Some((lo, hi)) = &mut plot.y_range {
                             let speed = ((*hi - *lo) * 0.01).max(1e-6);
                             ui.add(egui::DragValue::new(lo).speed(speed).prefix("min "));
                             ui.add(egui::DragValue::new(hi).speed(speed).prefix("max "));
                             if ui.button("Fit now").on_hover_text("Set the range to what the curves cover at the moment").clicked()
-                                && let Some(r) = line_plot::auto_range(&plot.samples, plot.reference.as_ref())
+                                && let Some(r) = line_plot::auto_range(&plot.samples, &[], plot.reference.as_ref())
                             {
                                 (*lo, *hi) = r;
                             }
@@ -207,9 +222,15 @@ impl App {
                     });
                 });
                 ui.separator();
-                line_plot::draw(ui, &plot.samples, plot.spec.datasets.len(), plot.reference.as_ref(), plot.y_range, notation);
-                if plot.samples.curves.is_empty() {
-                    ui.weak("Choose data and attributes to plot.");
+                if plot.view == line_plot::TimeView::Waterfall {
+                    let count = plot.spec.datasets.len();
+                    line_plot::draw_waterfall(ui, &mut plot, count, notation);
+                } else {
+                    let past = if plot.view == line_plot::TimeView::Ghosts { plot.past() } else { vec![] };
+                    line_plot::draw(ui, &plot.samples, &past, plot.spec.datasets.len(), plot.reference.as_ref(), plot.y_range, notation);
+                    if plot.samples.curves.is_empty() {
+                        ui.weak("Choose data and attributes to plot.");
+                    }
                 }
             });
             if save {

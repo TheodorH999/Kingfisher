@@ -135,6 +135,45 @@ pub fn parse_table(name: &str, text: &str) -> Result<Reference, String> {
     Ok(Reference { name: name.to_string(), path: None, columns, data, x_column: 0, y_column: 1, x_shift: 0.0, x_scale: 1.0, y_scale: 1.0 })
 }
 
+/// How the plot shows what the line had at the times before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum TimeView {
+    /// Only the current time.
+    #[default]
+    Now,
+    /// The curves of the times before drawn under the current ones, fainter the older they are.
+    Ghosts,
+    /// Distance across, value up, and time going away from the screen, in perspective.
+    Waterfall,
+}
+
+impl TimeView {
+    pub const ALL: [TimeView; 3] = [TimeView::Now, TimeView::Ghosts, TimeView::Waterfall];
+    pub fn label(self) -> &'static str {
+        match self {
+            TimeView::Now => "Now",
+            TimeView::Ghosts => "Fading past",
+            TimeView::Waterfall => "3D over time",
+        }
+    }
+    pub fn code(self) -> u8 {
+        self as u8
+    }
+    pub fn from_code(c: u8) -> TimeView {
+        Self::ALL.get(c as usize).copied().unwrap_or_default()
+    }
+}
+
+/// What the line had at a time that has passed.
+#[derive(Clone, Debug)]
+pub struct Past {
+    pub time: i64,
+    pub samples: Samples,
+}
+
+/// The most times that are kept.
+pub const MAX_KEPT: usize = 200;
+
 /// What the plot over a line keeps: its settings, the reference, and what was last sampled.
 pub struct LinePlot {
     /// The ruler whose line it is.
@@ -150,11 +189,63 @@ pub struct LinePlot {
     pub locators: HashMap<u64, (usize, Arc<Locator>)>,
     /// A reference that could not be read, or what else went wrong.
     pub problem: Option<String>,
+    pub view: TimeView,
+    /// How many of the times before are shown (the fading ones, the slices of the 3D view).
+    pub keep: usize,
+    /// The time (frame number) of `samples`, and the earlier times that were sampled while the line and the settings
+    /// stayed the same, in the order of time.
+    pub time: Option<i64>,
+    pub history: Vec<Past>,
+    /// What the line and the settings were when the history was begun.
+    pub shape: Option<u64>,
+    /// How the 3D view is turned.
+    pub yaw: f32,
+    pub pitch: f32,
 }
 
+pub const DEFAULT_YAW: f32 = -0.55;
+pub const DEFAULT_PITCH: f32 = 0.3;
+
 impl LinePlot {
+    /// Remember the samples of a time that is now over (the same time again replaces it).
+    pub fn remember(&mut self, time: i64, samples: Samples) {
+        self.history.retain(|p| p.time != time);
+        let at = self.history.partition_point(|p| p.time < time);
+        self.history.insert(at, Past { time, samples });
+        // Past the limit, what is furthest from the present goes first.
+        while self.history.len() > MAX_KEPT {
+            let now = self.time.unwrap_or(time);
+            let far = (0..self.history.len()).max_by_key(|&i| (self.history[i].time - now).abs()).unwrap_or(0);
+            self.history.remove(far);
+        }
+    }
+
+    /// The times before the current one that are shown, the nearest first, with how strongly (1 is the current one).
+    pub fn past(&self) -> Vec<(&Past, f32)> {
+        let now = self.time.unwrap_or(i64::MAX);
+        let keep = self.keep.clamp(1, MAX_KEPT);
+        let before = self.history.iter().rev().filter(|p| p.time < now).take(keep);
+        before.enumerate().map(|(i, p)| (p, 0.75 * (keep - i) as f32 / (keep + 1) as f32)).collect()
+    }
+
     pub fn new(ruler: u64, spec: Spec) -> Self {
-        Self { ruler, spec, reference: None, y_range: None, samples: Samples::default(), key: None, locators: HashMap::new(), problem: None }
+        Self {
+            ruler,
+            spec,
+            reference: None,
+            y_range: None,
+            samples: Samples::default(),
+            key: None,
+            locators: HashMap::new(),
+            problem: None,
+            view: TimeView::Now,
+            keep: 8,
+            time: None,
+            history: vec![],
+            shape: None,
+            yaw: DEFAULT_YAW,
+            pitch: DEFAULT_PITCH,
+        }
     }
 }
 
@@ -183,13 +274,22 @@ pub fn csv(s: &Samples, datasets: usize) -> String {
 
 /// The range of values that holds the curves and the reference, with some room around: what the plot shows unless a
 /// range is fixed.
-pub fn auto_range(s: &Samples, reference: Option<&Reference>) -> Option<(f32, f32)> {
+pub fn auto_range(s: &Samples, past: &[(&Past, f32)], reference: Option<&Reference>) -> Option<(f32, f32)> {
     let ref_y = reference.map(|r| r.curve().1).unwrap_or_default();
-    value_range(s.curves.iter().flat_map(|c| c.values.iter().copied()).chain(ref_y))
+    let before = past.iter().flat_map(|(p, _)| p.samples.curves.iter().flat_map(|c| c.values.iter().copied()));
+    value_range(s.curves.iter().flat_map(|c| c.values.iter().copied()).chain(before).chain(ref_y))
 }
 
 /// Draw the curves over the distance along the line, and the reference, if there is one.
-pub fn draw(ui: &mut egui::Ui, s: &Samples, datasets: usize, reference: Option<&Reference>, y_range: Option<(f32, f32)>, notation: Notation) {
+pub fn draw(
+    ui: &mut egui::Ui,
+    s: &Samples,
+    past: &[(&Past, f32)],
+    datasets: usize,
+    reference: Option<&Reference>,
+    y_range: Option<(f32, f32)>,
+    notation: Notation,
+) {
     let size = ui.available_size().max(vec2(160.0, 90.0));
     let (outer, response) = ui.allocate_exact_size(size, Sense::hover());
     let painter = ui.painter().with_clip_rect(outer);
@@ -208,7 +308,7 @@ pub fn draw(ui: &mut egui::Ui, s: &Samples, datasets: usize, reference: Option<&
         painter.text(area.center(), egui::Align2::CENTER_CENTER, "No line yet", font, ink);
         return;
     }
-    let Some((lo_y, hi_y)) = y_range.filter(|r| r.1 > r.0).or_else(|| auto_range(s, reference)) else {
+    let Some((lo_y, hi_y)) = y_range.filter(|r| r.1 > r.0).or_else(|| auto_range(s, past, reference)) else {
         painter.text(area.center(), egui::Align2::CENTER_CENTER, "The line is outside the data", font, ink);
         return;
     };
@@ -251,6 +351,12 @@ pub fn draw(ui: &mut egui::Ui, s: &Samples, datasets: usize, reference: Option<&
         }
         flush(&mut run);
     };
+    // The older the fainter, and the oldest first, so that the newer ones lie over them.
+    for (p, strength) in past.iter().rev() {
+        for (i, c) in p.samples.curves.iter().enumerate() {
+            draw_line(&p.samples.distance, &c.values, COLORS[i % COLORS.len()].gamma_multiply(*strength), Line::Solid);
+        }
+    }
     for (i, c) in s.curves.iter().enumerate() {
         draw_line(&s.distance, &c.values, COLORS[i % COLORS.len()], Line::Solid);
     }
@@ -280,6 +386,107 @@ pub fn draw(ui: &mut egui::Ui, s: &Samples, datasets: usize, reference: Option<&
     }
 }
 
+/// The curves over the distance along the line and the time, in perspective: the distance across, the value up, and
+/// the time away from the screen (the present nearest). Dragging turns it, a double click puts it back.
+pub fn draw_waterfall(ui: &mut egui::Ui, plot: &mut LinePlot, datasets: usize, notation: Notation) {
+    let size = ui.available_size().max(vec2(160.0, 120.0));
+    let (outer, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let painter = ui.painter().with_clip_rect(outer);
+    let ink = ui.visuals().weak_text_color();
+    let font = egui::FontId::proportional(11.0);
+    if response.dragged() {
+        let d = response.drag_delta();
+        plot.yaw = (plot.yaw + d.x * 0.01).clamp(-1.4, 1.4);
+        plot.pitch = (plot.pitch + d.y * 0.01).clamp(-1.2, 1.2);
+    }
+    if response.double_clicked() {
+        (plot.yaw, plot.pitch) = (DEFAULT_YAW, DEFAULT_PITCH);
+    }
+    let past = plot.past();
+    let s = &plot.samples;
+    let length = s.distance.last().copied().unwrap_or(0.0);
+    let range = plot.y_range.filter(|r| r.1 > r.0).or_else(|| auto_range(s, &past, None));
+    let (Some((lo_y, hi_y)), true) = (range, length > 0.0) else {
+        painter.text(outer.center(), egui::Align2::CENTER_CENTER, "The line is outside the data", font, ink);
+        return;
+    };
+    // The slices, the oldest first. Time is its own number when the frames are not evenly spaced; the box is as deep
+    // as the span, or square if there is only one time.
+    let mut slices: Vec<(i64, &Samples, f32)> = past.iter().rev().map(|(p, k)| (p.time, &p.samples, *k)).collect();
+    let now = plot.time.unwrap_or(0);
+    slices.push((now, s, 1.0));
+    let first = slices[0].0;
+    let span = (now - first).max(0) as f32;
+    // The box is 1 wide, 0.6 high and as deep as it is wide at most.
+    let (w, h, depth) = (1.0f32, 0.6f32, if span > 0.0 { 0.9 } else { 0.0 });
+    let (sy, cy) = plot.yaw.sin_cos();
+    let (sp, cp) = plot.pitch.sin_cos();
+    let scale = outer.width().min(outer.height() * 1.4) * 0.62;
+    let centre = outer.center();
+    // The point at (x, y, z) of the box: along, up, and away; the box is centred on the origin.
+    let project = |x: f32, y: f32, z: f32| -> Pos2 {
+        let (x, y, z) = (x - w / 2.0, y - h / 2.0, z - depth / 2.0);
+        let (x, z) = (x * cy + z * sy, -x * sy + z * cy);
+        let (y, z) = (y * cp - z * sp, y * sp + z * cp);
+        // The eye is 2.4 in front of the middle of the box; what is further away is smaller.
+        let k = 2.4 / (2.4 + z);
+        pos2(centre.x + x * k * scale, centre.y - y * k * scale)
+    };
+    let along = |d: f32| d / length * w;
+    let up = |v: f32| (v - lo_y) / (hi_y - lo_y) * h;
+    let depth_of = |t: i64| if span > 0.0 { (now - t) as f32 / span * depth } else { 0.0 };
+    let frame = Stroke::new(1.0, ink.gamma_multiply(0.45));
+    let faint = Stroke::new(1.0, ink.gamma_multiply(0.2));
+    // The floor and the back wall of the box, with the ticks of the distance and the value.
+    let floor = [(0.0, 0.0), (w, 0.0), (w, depth), (0.0, depth)];
+    for i in 0..4 {
+        let (a, b) = (floor[i], floor[(i + 1) % 4]);
+        painter.line_segment([project(a.0, 0.0, a.1), project(b.0, 0.0, b.1)], frame);
+    }
+    for v in ticks(f64::from(lo_y), f64::from(hi_y), 4.0) {
+        let y = up(v as f32);
+        if (0.0..=h).contains(&y) {
+            painter.line_segment([project(0.0, y, depth), project(w, y, depth)], faint);
+            painter.line_segment([project(0.0, y, depth), project(0.0, y, 0.0)], faint);
+            painter.text(project(0.0, y, 0.0) + vec2(-4.0, 0.0), egui::Align2::RIGHT_CENTER, notation.short(v as f32), font.clone(), ink);
+        }
+    }
+    for v in ticks(0.0, f64::from(length), 4.0) {
+        let x = along(v as f32);
+        if (0.0..=w).contains(&x) {
+            painter.line_segment([project(x, 0.0, 0.0), project(x, 0.0, depth)], faint);
+            painter.text(project(x, 0.0, 0.0) + vec2(0.0, 4.0), egui::Align2::CENTER_TOP, notation.short(v as f32), font.clone(), ink);
+        }
+    }
+    painter.text(project(w, 0.0, 0.0) + vec2(6.0, 4.0), egui::Align2::LEFT_TOP, "distance", font.clone(), ink);
+    if span > 0.0 {
+        painter.text(project(w, 0.0, depth) + vec2(6.0, 0.0), egui::Align2::LEFT_CENTER, format!("time {first}"), font.clone(), ink);
+        painter.text(project(w, 0.0, 0.0) + vec2(6.0, 18.0), egui::Align2::LEFT_TOP, format!("now {now}"), font.clone(), ink);
+    }
+    // The oldest (furthest) first, so that the nearer curves are drawn over them.
+    for (t, samples, strength) in &slices {
+        let z = depth_of(*t);
+        for (i, c) in samples.curves.iter().enumerate() {
+            let color = COLORS[i % COLORS.len()].gamma_multiply(*strength);
+            let mut run: Vec<Pos2> = vec![];
+            for (&d, &v) in samples.distance.iter().zip(&c.values).chain(std::iter::once((&f32::NAN, &f32::NAN))) {
+                if v.is_finite() {
+                    run.push(project(along(d), up(v).clamp(0.0, h), z));
+                } else if !run.is_empty() {
+                    painter.add(egui::Shape::line(std::mem::take(&mut run), Stroke::new(1.5, color)));
+                }
+            }
+        }
+    }
+    if plot.samples.curves.is_empty() {
+        painter.text(outer.center(), egui::Align2::CENTER_CENTER, "Choose data and attributes to plot.", font.clone(), ink);
+    }
+    let names: Vec<String> = s.curves.iter().map(|c| c.label(datasets)).collect();
+    for (i, n) in names.iter().enumerate() {
+        painter.text(outer.left_top() + vec2(6.0, 4.0 + 14.0 * i as f32), egui::Align2::LEFT_TOP, n, font.clone(), COLORS[i % COLORS.len()]);
+    }
+}
+
 impl LinePlot {
     /// What a session keeps of it. `ruler` is the place of its ruler in the session's list, `number` its tile.
     pub fn saved(&self, number: u32, ruler: usize) -> crate::persist::SavedLinePlot {
@@ -302,6 +509,8 @@ impl LinePlot {
                 })
             }),
             y_range: self.y_range.map(|r| [r.0, r.1]),
+            time_view: self.view.code(),
+            keep: self.keep,
         }
     }
 }
@@ -318,6 +527,8 @@ pub fn restore(saved: &crate::persist::SavedLinePlot, rulers: &HashMap<usize, u6
         reach: if saved.reach.is_finite() { saved.reach.clamp(0.1, 20.0) } else { 1.5 },
     };
     let mut plot = LinePlot::new(ruler, spec);
+    plot.view = TimeView::from_code(saved.time_view);
+    plot.keep = saved.keep.clamp(1, MAX_KEPT);
     plot.y_range = saved.y_range.filter(|r| r[0].is_finite() && r[1].is_finite() && r[1] > r[0]).map(|r| (r[0], r[1]));
     plot.reference = saved.reference.as_ref().and_then(|r| {
         let name = r.path.file_name()?.to_string_lossy().into_owned();
@@ -335,6 +546,41 @@ pub fn restore(saved: &crate::persist::SavedLinePlot, rulers: &HashMap<usize, u6
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn at(time: i64) -> Samples {
+        Samples {
+            points: vec![Vec3::ZERO; 2],
+            distance: vec![0.0, 1.0],
+            curves: vec![Curve { dataset: "d".into(), attribute: "p".into(), values: vec![time as f32, 1.0] }],
+        }
+    }
+
+    #[test]
+    fn the_times_before_fade_with_age_and_the_nearest_come_first() {
+        let mut plot = LinePlot::new(1, Spec::default());
+        plot.keep = 3;
+        for t in [5, 1, 3, 2, 4] {
+            plot.remember(t, at(t));
+        }
+        // Remembered in the order of time, and the same time again replaces it.
+        plot.remember(3, at(3));
+        assert_eq!(plot.history.iter().map(|p| p.time).collect::<Vec<_>>(), vec![1, 2, 3, 4, 5]);
+        plot.time = Some(5);
+        let past = plot.past();
+        assert_eq!(past.iter().map(|(p, _)| p.time).collect::<Vec<_>>(), vec![4, 3, 2], "the last three");
+        assert!(past[0].1 > past[1].1 && past[1].1 > past[2].1 && past[2].1 > 0.0 && past[0].1 < 1.0);
+        // Going back in time shows what came before that time, not what came after.
+        plot.time = Some(2);
+        assert_eq!(plot.past().iter().map(|(p, _)| p.time).collect::<Vec<_>>(), vec![1]);
+        // At most MAX_KEPT are kept, those furthest from now going first.
+        for t in 0..300 {
+            plot.remember(1000 + t, at(t));
+        }
+        assert_eq!(plot.history.len(), MAX_KEPT);
+        assert!(plot.history.iter().any(|p| p.time == 1299) || plot.history.iter().any(|p| p.time == 2));
+        assert_eq!(TimeView::from_code(TimeView::Waterfall.code()), TimeView::Waterfall);
+        assert_eq!(TimeView::from_code(99), TimeView::Now);
+    }
 
     #[test]
     fn a_reference_table_is_read_whatever_separates_it_and_whatever_comes_before_it() {

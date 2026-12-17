@@ -572,3 +572,51 @@ fn reloading_everything_reads_what_changed_and_opens_what_is_new() {
     assert!(s.datasets.iter().any(|d| d.default_name == "later.ply") && !s.datasets.iter().any(|d| d.default_name == "extra.ply"));
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn a_plot_over_a_line_keeps_what_the_line_had_at_the_times_before() {
+    let Some((dev, q)) = gpu() else { return };
+    let dir = std::env::temp_dir().join(format!("kf-linetime-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // One tetrahedron whose pressure is the same everywhere and rises by 10 with each frame.
+    for frame in 1..=3 {
+        let p = frame * 10;
+        let text = format!(
+            "<?xml version=\"1.0\"?><VTKFile type=\"UnstructuredGrid\" version=\"0.1\"><UnstructuredGrid><Piece NumberOfPoints=\"4\" NumberOfCells=\"1\">\
+            <PointData><DataArray type=\"Float32\" Name=\"pressure\" format=\"ascii\">{p} {p} {p} {p}</DataArray></PointData>\
+            <Points><DataArray type=\"Float32\" NumberOfComponents=\"3\" format=\"ascii\">0 0 0 1 0 0 0 1 0 0 0 1</DataArray></Points>\
+            <Cells><DataArray type=\"Int32\" Name=\"connectivity\" format=\"ascii\">0 1 2 3</DataArray><DataArray type=\"Int32\" Name=\"offsets\" format=\"ascii\">4</DataArray><DataArray type=\"UInt8\" Name=\"types\" format=\"ascii\">10</DataArray></Cells>\
+            </Piece></UnstructuredGrid></VTKFile>"
+        );
+        std::fs::write(dir.join(format!("step_{frame:04}.vtu")), text).unwrap();
+    }
+    let ctx = egui::Context::default();
+    let mut s = Session::new(&dev, &q);
+    s.open(&ctx, vec![dir.clone()]);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].object.is_some());
+    let ds = s.datasets[0].id;
+    let ruler = s.add_line(Vec3::new(0.1, 0.1, 0.1), Vec3::new(0.3, 0.1, 0.1));
+    let spec = crate::line_plot::Spec { count: 4, datasets: vec![ds], attributes: vec!["pressure".into()], ..Default::default() };
+    let mut plot = crate::line_plot::LinePlot::new(ruler, spec);
+    let at = |s: &mut Session, frame: usize, plot: &mut crate::line_plot::LinePlot| {
+        s.timeline.cur = frame;
+        pump(s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].shown == Some(frame));
+        s.update_line_plot(plot, &dev, &q);
+    };
+    at(&mut s, 0, &mut plot);
+    assert_eq!((plot.time, plot.history.len()), (Some(1), 0));
+    at(&mut s, 1, &mut plot);
+    at(&mut s, 2, &mut plot);
+    assert_eq!(plot.time, Some(3));
+    assert_eq!(plot.history.iter().map(|p| (p.time, p.samples.curves[0].values[0])).collect::<Vec<_>>(), vec![(1, 10.0), (2, 20.0)]);
+    assert_eq!(plot.samples.curves[0].values[0], 30.0);
+    // Going back shows what was before that time; the times after it stay for when the timeline comes back.
+    at(&mut s, 1, &mut plot);
+    assert_eq!(plot.past().iter().map(|(p, _)| p.time).collect::<Vec<_>>(), vec![1]);
+    assert_eq!(plot.history.len(), 2, "3 was remembered, 2 is the present");
+    // A different line is another plot: what was kept does not belong to it.
+    s.rulers[0].b = Vec3::new(0.2, 0.1, 0.1);
+    s.update_line_plot(&mut plot, &dev, &q);
+    assert!(plot.history.is_empty());
+    std::fs::remove_dir_all(&dir).ok();
+}
