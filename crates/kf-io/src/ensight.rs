@@ -271,7 +271,7 @@ impl<'a> Src<'a> {
     /// `n` words from the lines of a text file (a line is used up once one of its words is taken).
     fn tokens(&mut self, n: usize) -> Result<Vec<&'a str>, LoadError> {
         let Mode::Text { lines, at } = &mut self.0 else { return err("no text") };
-        let mut out = Vec::with_capacity(n);
+        let mut out = Vec::with_capacity(crate::reserve(n, lines.len().saturating_sub(*at)));
         while out.len() < n {
             let Some(l) = lines.get(*at) else { return err("the file ends too soon") };
             *at += 1;
@@ -411,7 +411,7 @@ fn read_geometry(path: &Path) -> Result<Geo, LoadError> {
                 let Some((part, raws)) = parts.last_mut() else { return err("a block outside a part") };
                 let d = src.ints(3)?;
                 let dims = [d[0].max(0) as usize, d[1].max(0) as usize, d[2].max(0) as usize];
-                let n = dims[0] * dims[1] * dims[2];
+                let n = crate::grid::points_in(dims)?;
                 if words.contains(&"uniform") {
                     let (o, s) = (src.floats(3)?, src.floats(3)?);
                     points.extend(crate::grid::regular_points(
@@ -642,11 +642,13 @@ pub fn load(path: &Path) -> Result<Geometry, LoadError> {
     let case = parse_case(&text);
     let dir = case_file.parent().unwrap_or(Path::new("."));
     let Some((ts, pattern)) = &case.geometry else { return err("the case names no geometry") };
-    let geo = geometry(&dir.join(file_name(pattern, ts.and_then(|n| case.set(n)), step)))?;
+    let name = file_name(pattern, ts.and_then(|n| case.set(n)), step);
+    let Some(geo_file) = crate::inside(dir, &name) else { return err(format!("the case names a file outside its folder: {name}")) };
+    let geo = geometry(&geo_file)?;
     let mut data = Section::default();
     for var in &case.vars {
-        let file = dir.join(file_name(&var.file, var.time_set.and_then(|n| case.set(n)), step));
-        // (A variable that is not there for this step is left out.)
+        // (A variable that is not there for this step, or lies outside the folder, is left out.)
+        let Some(file) = crate::inside(dir, &file_name(&var.file, var.time_set.and_then(|n| case.set(n)), step)) else { continue };
         let Ok(cols) = read_variable(&file, var, &geo) else { continue };
         let names = component_names(var.ncomp);
         let flat: Vec<f32> = (0..cols[0].len()).flat_map(|i| cols.iter().map(move |c| c[i])).collect();

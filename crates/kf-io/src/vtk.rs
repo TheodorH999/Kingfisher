@@ -58,7 +58,7 @@ impl<'a> Reader<'a> {
 
     /// `n` values of the VTK type `ty`, converted by `f`.
     fn array<T>(&mut self, n: usize, ty: &str, f: impl Fn(f64) -> T) -> Result<Vec<T>, LoadError> {
-        let mut out = Vec::with_capacity(n);
+        let mut out = Vec::with_capacity(crate::reserve(n, self.b.len().saturating_sub(self.pos)));
         if !self.binary {
             for _ in 0..n {
                 let w = self.word()?;
@@ -330,6 +330,7 @@ pub fn load(path: &Path) -> Result<Geometry, LoadError> {
     let mut structured_cells = 0;
     if structured {
         let Some(d) = dims else { return err("a structured data set has no DIMENSIONS") };
+        crate::grid::points_in(d)?;
         match dataset.as_str() {
             "STRUCTURED_POINTS" => points = crate::grid::regular_points(d, [0; 3], origin, spacing, None),
             "RECTILINEAR_GRID" => {

@@ -263,7 +263,13 @@ fn tokenize(src: &str) -> Result<Vec<Tok>, String> {
     Ok(out)
 }
 
+/// The longest expression (in tokens) and the deepest nesting (of brackets and signs) that are read: the parser and the
+/// evaluation recurse as deep as the expression does, and an expression may come from a file.
+const MAX_TOKENS: usize = 2000;
+const MAX_DEPTH: usize = 100;
+
 struct Parser {
+    depth: usize,
     toks: Vec<Tok>,
     pos: usize,
     vars: Vec<String>,
@@ -271,6 +277,17 @@ struct Parser {
 }
 
 impl Parser {
+    /// Go one level deeper, `f` being what is read there.
+    fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T, String>) -> Result<T, String> {
+        if self.depth >= MAX_DEPTH {
+            return Err("the expression is nested too deeply".into());
+        }
+        self.depth += 1;
+        let r = f(self);
+        self.depth -= 1;
+        r
+    }
+
     fn peek(&self) -> Option<&Tok> {
         self.toks.get(self.pos)
     }
@@ -312,11 +329,11 @@ impl Parser {
         match self.peek() {
             Some(Tok::Op('-')) => {
                 self.pos += 1;
-                Ok(Node::Neg(Box::new(self.unary()?)))
+                Ok(Node::Neg(Box::new(self.nested(Self::unary)?)))
             }
             Some(Tok::Op('+')) => {
                 self.pos += 1;
-                self.unary()
+                self.nested(Self::unary)
             }
             _ => self.power(),
         }
@@ -327,7 +344,7 @@ impl Parser {
         let base = self.atom()?;
         if let Some(Tok::Op('^')) = self.peek() {
             self.pos += 1;
-            return Ok(Node::Bin('^', Box::new(base), Box::new(self.unary()?)));
+            return Ok(Node::Bin('^', Box::new(base), Box::new(self.nested(Self::unary)?)));
         }
         Ok(base)
     }
@@ -336,7 +353,7 @@ impl Parser {
         match self.next() {
             Some(Tok::Num(v)) => Ok(Node::Num(v)),
             Some(Tok::LParen) => {
-                let e = self.compare()?;
+                let e = self.nested(Self::compare)?;
                 match self.next() {
                     Some(Tok::RParen) => Ok(e),
                     _ => Err("missing )".into()),
@@ -363,7 +380,7 @@ impl Parser {
                         self.pos += 1;
                     } else {
                         loop {
-                            args.push(self.compare()?);
+                            args.push(self.nested(Self::compare)?);
                             match self.next() {
                                 Some(Tok::Comma) => {}
                                 Some(Tok::RParen) => break,
@@ -410,7 +427,10 @@ impl Expr {
         if toks.is_empty() {
             return Err("the expression is empty".into());
         }
-        let mut p = Parser { toks, pos: 0, vars: vec![], tensors: vec![] };
+        if toks.len() > MAX_TOKENS {
+            return Err("the expression is too long".into());
+        }
+        let mut p = Parser { depth: 0, toks, pos: 0, vars: vec![], tensors: vec![] };
         let root = p.compare()?;
         if p.pos < p.toks.len() {
             return Err("unexpected text after the expression".into());
@@ -654,5 +674,19 @@ mod tests {
             let err = Expr::parse(src).unwrap_err();
             assert!(err.contains(needle), "{src:?}: {err}");
         }
+    }
+
+    #[test]
+    fn an_expression_that_is_too_deep_or_too_long_is_an_error_not_a_stack_overflow() {
+        let deep = format!("{}1{}", "(".repeat(150), ")".repeat(150));
+        assert!(Expr::parse(&deep).unwrap_err().contains("too deeply"));
+        assert!(Expr::parse(&format!("{}1", "-".repeat(150))).unwrap_err().contains("too deeply"));
+        assert!(Expr::parse(&format!("{}1{}", "sin(".repeat(150), ")".repeat(150))).unwrap_err().contains("too deeply"));
+        // (And far deeper than that is stopped before it is read.)
+        assert!(Expr::parse(&format!("{}1", "(".repeat(100_000))).is_err());
+        assert!(Expr::parse(&vec!["1"; 5000].join("+")).unwrap_err().contains("too long"));
+        // What people write is far below the limits.
+        assert!(Expr::parse(&format!("{}1{}", "(".repeat(50), ")".repeat(50))).is_ok());
+        assert!(Expr::parse(&vec!["x"; 500].join("+")).is_ok());
     }
 }

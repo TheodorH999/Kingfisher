@@ -16,6 +16,16 @@ pub(crate) fn cell_count(dims: [usize; 3]) -> usize {
     dims.iter().map(|&n| n.saturating_sub(1).max(usize::from(n == 1))).product::<usize>().max(usize::from(dims.iter().all(|&n| n == 1)))
 }
 
+/// How many points a block of `dims` has, if that is a number a file can be believed to mean (see
+/// [`crate::MAX_GRID_POINTS`]): the sizes of a grid are numbers in a header, and their product can be anything.
+pub(crate) fn points_in(dims: [usize; 3]) -> Result<usize, crate::LoadError> {
+    dims[0]
+        .checked_mul(dims[1])
+        .and_then(|n| n.checked_mul(dims[2]))
+        .filter(|&n| n <= crate::MAX_GRID_POINTS)
+        .ok_or_else(|| crate::LoadError::Format(format!("a grid of {} x {} x {} points is too large", dims[0], dims[1], dims[2])))
+}
+
 /// The cells of the block: hexahedra, or quadrilaterals if one direction has a single layer of points. In the order
 /// of the cells' data (the first direction runs fastest). Empty for a line or a point.
 pub(crate) fn block_cells(dims: [usize; 3]) -> Cells {

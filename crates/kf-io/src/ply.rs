@@ -326,7 +326,7 @@ fn read_ascii(d: &[u8], elements: &[Element], out: &mut Out) -> Result<(), LoadE
             for (pi, p) in el.props.iter().enumerate() {
                 if p.role == Role::Other && p.list_count.is_none() {
                     attr_of[pi] = Some(out.attrs.len());
-                    out.attrs.push((p.name.clone(), Vec::with_capacity(el.count)));
+                    out.attrs.push((p.name.clone(), Vec::with_capacity(crate::reserve(el.count, d.len()))));
                 }
             }
         }

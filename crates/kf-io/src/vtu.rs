@@ -155,7 +155,7 @@ fn base64_value(c: u8) -> Option<u32> {
 /// `n` bytes of base64 text from `pos` (without the white space in it), and where the text goes on.
 fn base64_take(s: &[u8], mut pos: usize, n: usize) -> Result<(Vec<u8>, usize), LoadError> {
     let wanted = n.div_ceil(3) * 4;
-    let mut out = Vec::with_capacity(n + 3);
+    let mut out = Vec::with_capacity(crate::reserve(n, s.len().saturating_sub(pos)) + 3);
     let (mut acc, mut bits, mut seen) = (0u32, 0, 0);
     while seen < wanted {
         let Some(&c) = s.get(pos) else { return err("binary data ends too soon") };
@@ -209,16 +209,22 @@ impl Format<'_> {
         // The header: block count, block size, size of the last block, then the compressed size of every block.
         let (head, _) = take(pos, 3 * hs)?;
         let blocks = self.size_field(&head);
+        // No block inflates to more than the header says (nor, whatever it says, to more than a limit).
+        let limit = self.size_field(&head[hs..]).max(self.size_field(&head[2 * hs..])).min(crate::MAX_INFLATED);
         if blocks > s.len() {
             return err("more compressed blocks than the file has bytes");
         }
         let (head, next) = take(pos, (3 + blocks) * hs)?;
         let sizes: Vec<usize> = (0..blocks).map(|k| self.size_field(&head[(3 + k) * hs..])).collect();
-        let (data, _) = take(next, sizes.iter().sum())?;
+        let total = sizes.iter().try_fold(0usize, |a, &s| a.checked_add(s)).ok_or_else(|| LoadError::Format("the compressed blocks are too large".into()))?;
+        let (data, _) = take(next, total)?;
         let (mut out, mut at) = (vec![], 0);
         for size in sizes {
-            let part = miniz_oxide::inflate::decompress_to_vec_zlib(&data[at..at + size])
-                .or_else(|e| err(format!("a compressed block is broken ({:?})", e.status)))?;
+            let part = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&data[at..at + size], limit)
+                .or_else(|e| err(format!("a compressed block is broken or larger than the header says ({:?})", e.status)))?;
+            if out.len() + part.len() > crate::MAX_INFLATED {
+                return err("the data is larger than a file can be believed to hold");
+            }
             out.extend(part);
             at += size;
         }
@@ -344,7 +350,7 @@ fn piece(fmt: &Format, grid: &Node, piece: &Node, kind: Kind) -> Result<(Vec<Vec
     } else {
         let Some(extent) = numbers::<i64, 6>(piece, "Extent")?.or(numbers::<i64, 6>(grid, "WholeExtent")?) else { return err("a piece has no extent") };
         let Some(dims) = crate::grid::dims_of(extent) else { return err("an extent is empty") };
-        npts = dims[0] * dims[1] * dims[2];
+        npts = crate::grid::points_in(dims)?;
         points = match kind {
             Kind::Image => {
                 let origin = numbers::<f64, 3>(grid, "Origin")?.unwrap_or([0.0; 3]);
@@ -544,7 +550,7 @@ pub(crate) fn collection(path: &Path) -> Result<Vec<(f64, std::path::PathBuf)>, 
     let mut out: Vec<(f64, std::path::PathBuf)> = vec![];
     for d in set.children.iter().filter(|c| c.name == "DataSet") {
         let (Some(file), time) = (d.attr("file"), d.attr("timestep").and_then(|t| t.trim().parse::<f64>().ok()).unwrap_or(0.0)) else { continue };
-        let p = dir.join(file);
+        let Some(p) = crate::inside(dir, file) else { continue };
         if p.is_file() && !out.iter().any(|(t, _)| *t == time) {
             out.push((time, p));
         }
@@ -568,7 +574,7 @@ pub(crate) fn pieces_of(path: &Path) -> Vec<std::path::PathBuf> {
     let Ok(xml) = parse(&bytes) else { return vec![] };
     let dir = path.parent().unwrap_or(Path::new("."));
     let Some(grid) = xml.child("VTKFile").and_then(|f| f.children.iter().find(|c| c.name.starts_with('P'))) else { return vec![] };
-    grid.children.iter().filter(|c| c.name == "Piece").filter_map(|p| p.attr("Source")).map(|s| dir.join(s)).collect()
+    grid.children.iter().filter(|c| c.name == "Piece").filter_map(|p| p.attr("Source")).filter_map(|s| crate::inside(dir, s)).collect()
 }
 
 pub fn load(path: &Path) -> Result<Geometry, LoadError> {
@@ -726,6 +732,18 @@ mod tests {
         };
         let compressed = xml("byte_order=\"LittleEndian\" compressor=\"vtkZLibDataCompressor\"", |b| ("format=\"binary\"".into(), zlib(b)));
         same(crate::load(&write("zlib.vtu", compressed.as_bytes())).unwrap());
+    }
+
+    #[test]
+    fn a_compressed_block_cannot_inflate_to_more_than_the_header_says() {
+        // The header says 8 bytes to a block; the block is 20 MB of zeros (a few kilobytes compressed).
+        let bomb = xml("byte_order=\"LittleEndian\" compressor=\"vtkZLibDataCompressor\"", |_| {
+            let block = miniz_oxide::deflate::compress_to_vec_zlib(&vec![0u8; 20_000_000], 6);
+            let head: Vec<u8> = [1u32, 8, 8, block.len() as u32].iter().flat_map(|v| v.to_le_bytes()).collect();
+            ("format=\"binary\"".into(), format!("{}{}", base64(&head), base64(&block)))
+        });
+        let message = crate::load(&write("bomb.vtu", bomb.as_bytes())).err().expect("an error").to_string();
+        assert!(message.contains("larger than the header says"), "{message}");
     }
 
     #[test]

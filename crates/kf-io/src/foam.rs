@@ -62,6 +62,11 @@ pub fn numbers(times: &[(f64, PathBuf)]) -> Vec<i64> {
 // ---- reading files ----
 
 fn gunzip(b: &[u8]) -> Result<Vec<u8>, LoadError> {
+    gunzip_limited(b, crate::MAX_INFLATED)
+}
+
+/// The contents of a gzip file, if they are no more than `limit` bytes.
+pub(crate) fn gunzip_limited(b: &[u8], limit: usize) -> Result<Vec<u8>, LoadError> {
     if b.len() < 18 || b[0] != 0x1f || b[1] != 0x8b || b[2] != 8 {
         return err("not a gzip file");
     }
@@ -83,7 +88,8 @@ fn gunzip(b: &[u8]) -> Result<Vec<u8>, LoadError> {
         pos += 2;
     }
     let body = b.get(pos..b.len() - 8).ok_or_else(|| LoadError::Format("short gzip file".into()))?;
-    miniz_oxide::inflate::decompress_to_vec(body).map_err(|e| LoadError::Format(format!("gzip: {e:?}")))
+    miniz_oxide::inflate::decompress_to_vec_with_limit(body, limit)
+        .map_err(|e| LoadError::Format(format!("gzip: {e:?} (broken, or larger than a file can be believed to hold)")))
 }
 
 /// A file of the case, or its gzipped twin.
@@ -241,7 +247,7 @@ impl<'a> Reader<'a> {
 
     /// The raw bytes of a binary list of `len` bytes, after its `(`.
     fn raw(&mut self, len: usize) -> Result<&'a [u8], LoadError> {
-        let raw = self.b.get(self.pos..self.pos + len).ok_or_else(|| LoadError::Format("a binary list is cut short".into()))?;
+        let raw = self.pos.checked_add(len).and_then(|end| self.b.get(self.pos..end)).ok_or_else(|| LoadError::Format("a binary list is cut short".into()))?;
         self.pos += len;
         self.expect(b')')?;
         Ok(raw)
@@ -249,7 +255,7 @@ impl<'a> Reader<'a> {
 
     /// The numbers of an ASCII list whose `(` was taken, brackets of the items included, up to its `)`.
     fn ascii_numbers(&mut self, n: usize) -> Result<Vec<f64>, LoadError> {
-        let mut out = Vec::with_capacity(n);
+        let mut out = Vec::with_capacity(crate::reserve(n, self.b.len().saturating_sub(self.pos)));
         let mut depth = 0;
         loop {
             match self.peek() {
@@ -278,7 +284,7 @@ impl<'a> Reader<'a> {
         let n = self.open_list()?;
         if self.head.binary {
             let size = self.head.label_bytes;
-            return Ok(ints(self.raw(n * size)?, size));
+            return Ok(ints(self.raw(n.checked_mul(size).ok_or_else(|| LoadError::Format("a list is too long".into()))?)?, size));
         }
         Ok(self.ascii_numbers(n)?.into_iter().map(|v| v as u32).collect())
     }
@@ -288,9 +294,12 @@ impl<'a> Reader<'a> {
         let n = self.open_list()?;
         if self.head.binary {
             let size = self.head.scalar_bytes;
-            return Ok(floats(self.raw(n * per * size)?, size));
+            return Ok(floats(
+                self.raw(n.checked_mul(per).and_then(|m| m.checked_mul(size)).ok_or_else(|| LoadError::Format("a list is too long".into()))?)?,
+                size,
+            ));
         }
-        self.ascii_numbers(n * per)
+        self.ascii_numbers(n.checked_mul(per).ok_or_else(|| LoadError::Format("a list is too long".into()))?)
     }
 
     /// The faces: each a list of points, as a flat list and the place where each starts (one more than faces).
@@ -302,7 +311,7 @@ impl<'a> Reader<'a> {
             return Ok((points, starts.into_iter().map(|s| s as usize).collect()));
         }
         let n = self.open_list()?;
-        let (mut flat, mut at) = (vec![], Vec::with_capacity(n + 1));
+        let (mut flat, mut at) = (vec![], Vec::with_capacity(crate::reserve(n, self.b.len().saturating_sub(self.pos)) + 1));
         at.push(0);
         loop {
             match self.peek() {
@@ -361,6 +370,11 @@ fn read_mesh(case: &Path) -> Result<Mesh, LoadError> {
     }
     if face_points.iter().any(|&p| p as usize >= points.len()) || starts.windows(2).any(|w| w[0] > w[1] || w[1] > face_points.len()) {
         return err("a face names a point that is not there");
+    }
+    // Every cell has faces, so there are no more cells than the lists name: a cell number far above that is a broken file.
+    let cells = owner.iter().chain(&neighbour).map(|&c| c as usize + 1).max().unwrap_or(0);
+    if cells > owner.len() + neighbour.len() {
+        return err("a cell number is higher than the faces can account for");
     }
     Ok(cells_of(points, &face_points, &starts, &owner, &neighbour))
 }

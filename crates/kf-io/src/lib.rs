@@ -15,6 +15,42 @@ mod su2_solution;
 mod vtk;
 mod vtu;
 
+#[cfg(test)]
+mod hostile;
+
+/// The most that one array of a file may inflate to (bytes). A few bytes of compressed data can stand for gigabytes,
+/// so what a file says it holds is not believed beyond this.
+pub(crate) const MAX_INFLATED: usize = 4 << 30;
+
+/// The most points a grid that is only given by its sizes may have (a few bytes of file can declare any number).
+pub(crate) const MAX_GRID_POINTS: usize = 1 << 28;
+
+/// How much to reserve for a list that a file says has `n` items, when `left` bytes of the file are left to hold them:
+/// no more than they could be, so that a file that lies about its counts runs out of data, not memory.
+pub(crate) fn reserve(n: usize, left: usize) -> usize {
+    n.min(left)
+}
+
+/// The file `name` that a file in `dir` points at, if it lies in `dir` or below it: an absolute path, or one that goes
+/// up out of `dir` with `..`, is not followed (a data file must not make the program read where it was not pointed).
+pub(crate) fn inside(dir: &Path, name: &str) -> Option<std::path::PathBuf> {
+    use std::path::Component;
+    let rel = Path::new(name);
+    let mut depth = 0i32;
+    for c in rel.components() {
+        match c {
+            Component::Normal(_) => depth += 1,
+            Component::ParentDir => depth -= 1,
+            Component::CurDir => {}
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+        if depth < 0 {
+            return None;
+        }
+    }
+    (depth > 0).then(|| dir.join(rel))
+}
+
 pub use sequence::{FrameFile, Group, expand_dirs, find_siblings, group, is_supported, sequence_of};
 
 #[derive(Debug)]
@@ -55,6 +91,16 @@ pub fn load(path: &Path) -> Result<Geometry, LoadError> {
 
 /// Like [`load`] but without edge adjacency: for per-frame data that reuses the first frame's edges.
 pub fn load_lite(path: &Path) -> Result<Geometry, LoadError> {
+    // A reader that fails on a file it did not expect (a bug) is an error of that file, not of the program.
+    guarded(|| read_file(path))
+}
+
+/// Run a reader; if it panics, that is an error of the file.
+fn guarded(read: impl FnOnce() -> Result<Geometry, LoadError> + std::panic::UnwindSafe) -> Result<Geometry, LoadError> {
+    std::panic::catch_unwind(read).unwrap_or_else(|_| Err(LoadError::Format("the file could not be read (the reader failed on it)".into())))
+}
+
+fn read_file(path: &Path) -> Result<Geometry, LoadError> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let mut g = if foam::case_of(path).is_some() {
         foam::load(path)

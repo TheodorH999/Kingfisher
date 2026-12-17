@@ -1,0 +1,134 @@
+//! Files that lie about themselves, as a bad or a malicious file would: huge counts in tiny files, data that inflates
+//! far beyond what is said, paths that lead out of the folder. Each must end in an error, quickly, and not in a
+//! machine out of memory. (A test that fails here by being killed is the very failure that these guard against.)
+use crate::*;
+use std::path::PathBuf;
+
+fn write(name: &str, bytes: &[u8]) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("kf_hostile_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(name);
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
+fn fails(name: &str, bytes: &str) -> String {
+    let started = std::time::Instant::now();
+    let r = load(&write(name, bytes.as_bytes()));
+    assert!(started.elapsed().as_secs() < 5, "{name} took {:?}", started.elapsed());
+    match r {
+        Err(e) => {
+            eprintln!("{name}: {e}");
+            e.to_string()
+        }
+        Ok(_) => panic!("{name} was read"),
+    }
+}
+
+#[test]
+fn counts_in_a_header_that_the_file_cannot_hold_are_an_error() {
+    // The same few bytes, saying that billions of things follow.
+    fails(
+        "count.ply",
+        "ply\nformat ascii 1.0\nelement vertex 4000000000\nproperty float x\nproperty float y\nproperty float z\nproperty float p\nend_header\n1 2 3 4\n",
+    );
+    fails("count.vtk", "# vtk DataFile Version 3.0\nx\nASCII\nDATASET POLYDATA\nPOINTS 4000000000 float\n1 2 3\n");
+    fails("count_binary.vtk", "# vtk DataFile Version 3.0\nx\nBINARY\nDATASET POLYDATA\nPOINTS 4000000000 float\n1234");
+    fails(
+        "count.vtu",
+        "<VTKFile type=\"UnstructuredGrid\"><UnstructuredGrid><Piece NumberOfPoints=\"4000000000\" NumberOfCells=\"0\"><Points>\
+         <DataArray type=\"Float32\" NumberOfComponents=\"3\" format=\"ascii\">1 2 3</DataArray></Points></Piece></UnstructuredGrid></VTKFile>",
+    );
+}
+
+#[test]
+fn a_grid_that_is_only_sizes_cannot_ask_for_any_number_of_points() {
+    let image = |extent: &str| {
+        format!(
+            "<VTKFile type=\"ImageData\"><ImageData WholeExtent=\"{extent}\" Origin=\"0 0 0\" Spacing=\"1 1 1\"><Piece Extent=\"{extent}\">\
+             <PointData></PointData><CellData></CellData></Piece></ImageData></VTKFile>"
+        )
+    };
+    let message = fails("huge.vti", &image("0 100000 0 100000 0 100000"));
+    assert!(message.contains("too large"), "{message}");
+    // The same in the legacy format, and with a product that does not fit a number.
+    let message =
+        fails("huge.vtk", "# vtk DataFile Version 3.0\nx\nASCII\nDATASET STRUCTURED_POINTS\nDIMENSIONS 100000 100000 100000\nORIGIN 0 0 0\nSPACING 1 1 1\n");
+    assert!(message.contains("too large"), "{message}");
+    fails(
+        "overflow.vtk",
+        "# vtk DataFile Version 3.0\nx\nASCII\nDATASET STRUCTURED_POINTS\nDIMENSIONS 4000000000 4000000000 4000000000\nORIGIN 0 0 0\nSPACING 1 1 1\n",
+    );
+    // A small grid is still a grid.
+    assert!(
+        load(&write("small.vtk", b"# vtk DataFile Version 3.0\nx\nASCII\nDATASET STRUCTURED_POINTS\nDIMENSIONS 3 3 3\nORIGIN 0 0 0\nSPACING 1 1 1\n")).is_ok()
+    );
+}
+
+#[test]
+fn gzip_and_zlib_data_does_not_inflate_past_its_limit() {
+    // 20 MB of zeros is a few kilobytes compressed.
+    let zeros = vec![0u8; 20_000_000];
+    let mut gz = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255];
+    gz.extend(miniz_oxide::deflate::compress_to_vec(&zeros, 6));
+    gz.extend([0u8; 8]);
+    assert!(gz.len() < 100_000);
+    assert_eq!(foam::gunzip_limited(&gz, 20_000_000).unwrap().len(), 20_000_000);
+    assert!(foam::gunzip_limited(&gz, 1_000_000).is_err(), "inflated past the limit");
+}
+
+#[test]
+fn a_collection_names_only_files_next_to_it_or_below() {
+    let dir = PathBuf::from("/data/run");
+    for (name, ok) in [
+        ("a.vtu", true),
+        ("sub/a.vtu", true),
+        ("./a.vtu", true),
+        ("sub/../a.vtu", true),
+        ("../a.vtu", false),
+        ("sub/../../a.vtu", false),
+        ("/etc/passwd", false),
+        ("", false),
+        (".", false),
+    ] {
+        assert_eq!(inside(&dir, name).is_some(), ok, "{name}");
+    }
+    assert_eq!(inside(&dir, "sub/a.vtu"), Some(dir.join("sub/a.vtu")));
+    // A .pvd that points out of its folder gets nothing from there.
+    let outside = write("outside.vtu", b"x");
+    let pvd = write(
+        "escape.pvd",
+        format!(
+            "<VTKFile type=\"Collection\"><Collection><DataSet timestep=\"0\" file=\"../{}/outside.vtu\"/><DataSet timestep=\"1\" file=\"{}\"/></Collection></VTKFile>",
+            outside.parent().unwrap().file_name().unwrap().to_string_lossy(),
+            outside.display()
+        )
+        .as_bytes(),
+    );
+    assert!(vtu::collection(&pvd).unwrap().is_empty());
+}
+
+#[test]
+fn a_reader_that_fails_is_an_error_of_the_file() {
+    let r = guarded(|| -> Result<Geometry, LoadError> { panic!("a bug in a reader") });
+    assert!(matches!(r, Err(LoadError::Format(m)) if m.contains("could not be read")));
+}
+
+#[test]
+fn a_cell_number_that_no_faces_account_for_is_an_error() {
+    let dir = std::env::temp_dir().join(format!("kf_hostile_foam_{}", std::process::id()));
+    let mesh = dir.join("constant").join("polyMesh");
+    std::fs::create_dir_all(&mesh).unwrap();
+    let file = |name: &str, class: &str, body: &str| {
+        std::fs::write(mesh.join(name), format!("FoamFile\n{{\n    version 2.0;\n    format ascii;\n    class {class};\n    object {name};\n}}\n{body}\n"))
+            .unwrap();
+    };
+    file("points", "vectorField", "4\n(\n(0 0 0)\n(1 0 0)\n(0 1 0)\n(0 0 1)\n)");
+    file("faces", "faceList", "4\n(\n3(0 2 1)\n3(0 1 3)\n3(0 3 2)\n3(1 2 3)\n)");
+    file("owner", "labelList", "4\n(\n0\n0\n0\n4000000000\n)");
+    file("neighbour", "labelList", "0\n(\n)");
+    let started = std::time::Instant::now();
+    assert!(load(&dir).is_err());
+    assert!(started.elapsed().as_secs() < 5);
+    let _ = std::fs::remove_dir_all(&dir);
+}

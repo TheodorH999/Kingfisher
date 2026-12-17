@@ -154,7 +154,7 @@ fn read_nodes(c: &mut Cur, mesh: &mut Mesh) -> Result<(), LoadError> {
         let (blocks, total) = (c.size()?, c.size()?);
         c.size()?;
         c.size()?;
-        mesh.positions.reserve(total.min(1 << 28) as usize);
+        mesh.positions.reserve(crate::reserve(total as usize, c.b.len().saturating_sub(c.pos)));
         for _ in 0..blocks {
             let (dim, _tag, parametric, n) = (c.int()?, c.int()?, c.int()?, c.size()? as usize);
             let tags: Vec<u64> = (0..n).map(|_| c.size()).collect::<Result<_, _>>()?;
@@ -307,7 +307,7 @@ fn read_view(c: &mut Cur) -> Result<View, LoadError> {
     if c.binary {
         c.pos += 1;
     }
-    let mut entries = Vec::with_capacity(n);
+    let mut entries = Vec::with_capacity(crate::reserve(n, c.b.len().saturating_sub(c.pos)));
     for _ in 0..n {
         let tag = c.int()? as u64;
         let v: Vec<f32> = (0..ncomp).map(|_| c.real().map(|x| x as f32)).collect::<Result<_, _>>()?;
