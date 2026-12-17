@@ -90,7 +90,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.strong("Plot over line");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        close = ui.button("✕").on_hover_text("Close this plot").clicked();
+                        close = ui.small_button("x").on_hover_text("Close this plot").clicked();
                     });
                 });
                 egui::CollapsingHeader::new("Settings").default_open(true).show(ui, |ui| {

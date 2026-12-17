@@ -43,9 +43,12 @@ pub fn expand_dirs(paths: Vec<PathBuf>) -> Vec<PathBuf> {
     let mut out = vec![];
     for p in paths {
         if p.is_dir() {
-            // An OpenFOAM case is one dataset, whatever it holds.
-            if crate::foam::is_case(&p) {
-                out.push(p);
+            // An OpenFOAM case is one dataset, whatever it holds. (So is a time directory of one, and the time
+            // directories a dataset was saved with come back as the one case.)
+            if let Some(case) = crate::foam::case_of(&p) {
+                if !out.contains(&case) {
+                    out.push(case);
+                }
                 continue;
             }
             let mut files: Vec<PathBuf> = std::fs::read_dir(&p)
@@ -117,7 +120,10 @@ pub fn group(paths: &[PathBuf]) -> Vec<Group> {
         if p.is_dir()
             && let Some(case) = crate::foam::case_of(p)
         {
-            cases.push(foam_group(&case));
+            if !seen_cases.contains(&case) {
+                cases.push(foam_group(&case));
+                seen_cases.push(case);
+            }
             continue;
         }
         if let Some((case, _)) = crate::ensight::case_of(p) {
@@ -198,6 +204,26 @@ mod tests {
             assert!(is_supported(Path::new(f)), "{f}");
         }
         assert!(!is_supported(Path::new("a.txt")));
+    }
+
+    #[test]
+    fn the_time_directories_a_case_was_saved_with_open_as_the_one_case() {
+        let case = std::env::temp_dir().join(format!("kf_foam_times_{}", std::process::id())).join("rbc");
+        std::fs::create_dir_all(case.join("constant").join("polyMesh")).unwrap();
+        std::fs::write(case.join("constant").join("polyMesh").join("points"), "x").unwrap();
+        let times: Vec<PathBuf> = ["0", "1", "10"].iter().map(|t| case.join(t)).collect();
+        for t in &times {
+            std::fs::create_dir_all(t).unwrap();
+            std::fs::write(t.join("T"), "x").unwrap();
+        }
+        // What a dataset keeps of its frames (a removal that is undone, a session that is restored).
+        assert_eq!(expand_dirs(times.clone()), vec![case.clone()]);
+        assert_eq!(expand_dirs(vec![case.clone()]), vec![case.clone()]);
+        let groups = group(&times);
+        assert_eq!(groups.len(), 1, "one dataset");
+        assert_eq!(groups[0].frames.iter().map(|f| f.number).collect::<Vec<_>>(), [0, 1, 10]);
+        assert!(times.iter().all(|t| is_supported(t)));
+        let _ = std::fs::remove_dir_all(case.parent().unwrap());
     }
 
     #[test]
