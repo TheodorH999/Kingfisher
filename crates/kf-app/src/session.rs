@@ -75,6 +75,11 @@ enum Msg {
         ds: u64,
         res: ScanResult,
     },
+    /// The names of the attributes the files of a dataset have.
+    Attributes {
+        ds: u64,
+        res: Result<Vec<String>, String>,
+    },
     ScanDone {
         ds: u64,
     },
@@ -168,6 +173,8 @@ pub struct Session {
     reviving: HashMap<u64, SavedDataset>,
     /// The id the next dataset that is opened gets (a dataset that undo brings back keeps its own).
     force_id: Option<u64>,
+    /// What the datasets that are opened now read of their files (a restored one reads what it did).
+    restore_select: kf_io::Select,
     /// The context of the window, to start loading from where there is none at hand (taken at each update).
     ctx: Option<egui::Context>,
 }
@@ -203,6 +210,7 @@ impl Session {
             next_group: 1,
             next_modifier: 1,
             pending_restore: vec![],
+            restore_select: kf_io::Select::All,
             pending_colormaps: vec![],
             restored_line_plots: vec![],
             hidden_colormaps: vec![],
@@ -364,6 +372,15 @@ impl Session {
                         }
                         None => {
                             d.track_failed.insert(idx);
+                        }
+                    }
+                }
+                Msg::Attributes { ds, res } => {
+                    if let Some(d) = self.datasets.iter_mut().find(|d| d.id == ds) {
+                        d.listing = false;
+                        match res {
+                            Ok(names) => d.available = Some(names),
+                            Err(e) => self.status = format!("Could not list the data of {}: {e}", d.name),
                         }
                     }
                 }

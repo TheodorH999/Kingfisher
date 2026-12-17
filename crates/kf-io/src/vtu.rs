@@ -127,7 +127,17 @@ fn parse(bytes: &[u8]) -> Result<Node, LoadError> {
 }
 
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).position(|w| w == needle)
+    // (Looking for the first byte is much faster than comparing at every place, and a file may be gigabytes.)
+    let first = *needle.first()?;
+    let mut from = 0;
+    while let Some(p) = hay[from..].iter().position(|&b| b == first) {
+        let at = from + p;
+        if hay[at..].starts_with(needle) {
+            return Some(at);
+        }
+        from = at + 1;
+    }
+    None
 }
 
 /// What the file says about how its numbers are stored.

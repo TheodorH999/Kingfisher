@@ -238,6 +238,10 @@ pub(crate) struct ListActions {
     pub(crate) change_source: Option<(u64, bool)>,
     /// Show the curves over time of this sequence.
     pub(crate) plot: Option<u64>,
+    /// Find out which attributes the files of this dataset have.
+    pub(crate) list_data: Option<u64>,
+    /// Read only these attributes of the files of this dataset from now on.
+    pub(crate) choose_data: Option<(u64, kf_io::Select)>,
     pub(crate) frame: Option<Bounds>,
     pub(crate) move_to: Option<(u64, Option<u64>)>,
     pub(crate) new_group_with: Option<u64>,

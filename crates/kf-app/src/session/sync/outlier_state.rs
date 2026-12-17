@@ -115,6 +115,7 @@ impl Session {
         }
         let Some(d) = self.datasets.iter_mut().find(|d| d.id == ds && d.is_animated()) else { return };
         let (Some(rules), Some(topology)) = (d.outliers.as_ref().map(|s| s.rules.clone()), d.topology.clone()) else { return };
+        let select = d.select.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         d.outlier_search = Some(OutlierSearch { rules: rules.clone(), done: 0, ended: None, cancel: cancel.clone() });
         let paths: Vec<PathBuf> = d.frames.iter().map(|f| f.path.clone()).collect();
@@ -130,8 +131,8 @@ impl Session {
                     let readers: Vec<_> = batch
                         .iter()
                         .map(|path| {
-                            let (topology, rules) = (&topology, &rules);
-                            scope.spawn(move || kf_io::load_frame(path, topology).ok().map(|f| outliers::check(&f.positions, &f.attrs, rules).total))
+                            let (topology, rules, select) = (&topology, &rules, &select);
+                            scope.spawn(move || kf_io::load_frame_select(path, topology, select).ok().map(|f| outliers::check(&f.positions, &f.attrs, rules).total))
                         })
                         .collect();
                     readers.into_iter().map(|r| r.join().ok().flatten()).collect()

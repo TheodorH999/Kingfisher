@@ -232,6 +232,14 @@ pub struct Dataset {
     pub frames: Vec<FrameFile>,
     /// How the files were when last looked at, to tell which were written again.
     pub(in crate::session) stamps: HashMap<PathBuf, Stamp>,
+    /// Which of the data in the files is read (all, or the attributes chosen).
+    pub select: kf_io::Select,
+    /// The attributes the files have, when they have been listed (see `Session::list_data`).
+    pub available: Option<Vec<String>>,
+    /// The listing is on its way.
+    pub listing: bool,
+    /// The choice being made in the panel: the names ticked.
+    pub select_draft: Option<std::collections::BTreeSet<String>>,
     /// Loading it does not move the camera (a reload brought it).
     pub(in crate::session) keep_view: bool,
     /// Renderer object; `None` until the first frame has loaded.
@@ -369,6 +377,10 @@ impl Dataset {
             info: "loading…".into(),
             frames: g.frames,
             stamps: HashMap::new(),
+            select: kf_io::Select::All,
+            available: None,
+            listing: false,
+            select_draft: None,
             keep_view: false,
             object: None,
             load_error: None,

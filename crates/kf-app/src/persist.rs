@@ -221,6 +221,9 @@ pub struct SavedDataset {
     /// Style of the renderer object; absent if the data had not loaded yet.
     pub style: Option<SavedStyle>,
     pub modifiers: Vec<SavedModifier>,
+    /// The attributes of the files that are read, if not all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load_only: Option<Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -1139,6 +1142,7 @@ mod tests {
                     },
                     &[],
                 )),
+                load_only: Some(vec!["t".to_string(), "vx".to_string()]),
                 modifiers: vec![
                     SavedModifier {
                         id: 1,

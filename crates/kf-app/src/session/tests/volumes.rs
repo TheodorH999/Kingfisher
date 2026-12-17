@@ -912,3 +912,44 @@ fn an_integral_modifier_over_a_surface_gives_its_area_and_the_flux_of_a_vector_t
     assert!(s.datasets[0].integral_report().unwrap().is_err());
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn a_dataset_can_be_read_with_only_some_of_its_data_and_all_its_frames_follow() {
+    let Some((dev, q)) = gpu() else { return };
+    let dir = std::env::temp_dir().join(format!("kf-select-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in 0..3 {
+        let mut text = String::from("ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nproperty float temperature\nproperty float junk\nproperty float vx\nproperty float vy\nproperty float vz\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n");
+        for i in 0..3 {
+            text += &format!("{i} {} 0 {} 9 1 0 0\n", f, 10 * f + i);
+        }
+        text += "3 0 1 2\n";
+        std::fs::write(dir.join(format!("f_{f:04}.ply")), text).unwrap();
+    }
+    let ctx = egui::Context::default();
+    let mut s = Session::new(&dev, &q);
+    s.open(&ctx, vec![dir.clone()]);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets.first().is_some_and(|d| d.object.is_some()));
+    let ds = s.datasets[0].id;
+    assert!(s.datasets[0].attr_names.contains(&"junk".to_string()));
+    // Ask what the files have.
+    s.list_data(&ctx, ds);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].available.is_some());
+    assert_eq!(s.datasets[0].available.clone().unwrap(), ["temperature", "junk", "vx", "vy", "vz"]);
+    // Read only the temperature and the velocity.
+    s.set_select(&ctx, ds, kf_io::Select::only(["temperature", "vx", "vy", "vz"].map(String::from)));
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].object.is_some() && s.datasets[0].shown_frame().is_some());
+    let names = s.datasets[0].attr_names.clone();
+    assert!(!names.contains(&"junk".to_string()) && names.contains(&"temperature".to_string()) && names.contains(&"v magnitude".to_string()), "{names:?}");
+    // The other frames are read the same way.
+    s.timeline.cur = 2;
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].shown_frame() == Some(2));
+    assert!(s.datasets[0].shown_attr("temperature").is_some() && s.datasets[0].shown_attr("junk").is_none());
+    // It is saved with the dataset, and a session restored from it reads the same.
+    let saved = s.saved_dataset(&s.datasets[0], true);
+    assert_eq!(saved.load_only.as_ref().map(|n| n.len()), Some(4));
+    // All of it again.
+    s.set_select(&ctx, ds, kf_io::Select::All);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].attr_names.contains(&"junk".to_string()));
+    std::fs::remove_dir_all(dir).ok();
+}

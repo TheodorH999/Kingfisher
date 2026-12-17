@@ -85,6 +85,49 @@ impl Session {
 
     /// A single file is read again. For a sequence, look in its folder for frames that came after it was
     /// opened (a simulation that is still writing) and for frames that were written again.
+    /// Find out which attributes the files of a dataset have (without reading them), to choose which to read.
+    pub fn list_data(&mut self, ctx: &egui::Context, ds: u64) {
+        let Some(d) = self.datasets.iter_mut().find(|d| d.id == ds) else { return };
+        let Some(first) = d.frames.first().map(|f| f.path.clone()) else { return };
+        if d.listing {
+            return;
+        }
+        d.listing = true;
+        self.spawn(ctx, move || Msg::Attributes { ds, res: kf_io::attribute_names(&first).map_err(|e| e.to_string()) });
+    }
+
+    /// Read only these attributes of the files from now on (all of them with `Select::All`): the dataset is read again, from
+    /// its first file, with its modifiers and look kept.
+    pub fn set_select(&mut self, ctx: &egui::Context, ds: u64, select: kf_io::Select) {
+        let Some(d) = self.datasets.iter_mut().find(|d| d.id == ds) else { return };
+        if d.select == select {
+            return;
+        }
+        let Some(first) = d.frames.first().map(|f| f.path.clone()) else { return };
+        d.select = select.clone();
+        // Nothing read with the old choice can be trusted, and what is on its way is dropped on arrival.
+        d.cache.clear();
+        d.failed.clear();
+        d.loading.clear();
+        d.shown = None;
+        d.tracks_key = None;
+        (d.streak_run, d.outlier_search) = (None, None);
+        if matches!(d.scan, Scan::Done) {
+            d.scan = Scan::Idle;
+        }
+        let name = d.name.clone();
+        let never = d.object.is_none();
+        if let Some(p) = &mut self.plot {
+            p.forget(ds);
+        }
+        self.times_key.clear();
+        self.status = format!("Reading {name} again, with {}…", if select.is_all() { "all its data".to_string() } else { "the data chosen".to_string() });
+        self.spawn(ctx, move || {
+            let res = kf_io::load_select(&first, &select).map_err(|e| e.to_string());
+            if never { Msg::First { ds, res } } else { Msg::Reload { ds, res } }
+        });
+    }
+
     pub fn reload(&mut self, ctx: &egui::Context, ds: u64) {
         let Some(d) = self.datasets.iter().find(|d| d.id == ds) else { return };
         let (name, animated) = (d.name.clone(), d.is_animated());
@@ -214,8 +257,9 @@ impl Session {
                 (d.load_error, d.info) = (None, "loading…".into());
             }
             self.status = format!("Reloading {}…", d.name);
+            let select = d.select.clone();
             self.spawn(ctx, move || {
-                let res = kf_io::load(&first).map_err(|e| e.to_string());
+                let res = kf_io::load_select(&first, &select).map_err(|e| e.to_string());
                 if never { Msg::First { ds, res } } else { Msg::Reload { ds, res } }
             });
         }
@@ -244,7 +288,9 @@ impl Session {
         };
         let first = group.frames[0].path.clone();
         self.status = format!("Reading {}…", group.name);
-        self.spawn(ctx, move || Msg::Switch { ds, group, folder, res: kf_io::load(&first).map_err(|e| e.to_string()) });
+        // (What was chosen to be read is kept, for names the new files have.)
+        let select = self.datasets.iter().find(|d| d.id == ds).map(|d| d.select.clone()).unwrap_or_default();
+        self.spawn(ctx, move || Msg::Switch { ds, group, folder, res: kf_io::load_select(&first, &select).map_err(|e| e.to_string()) });
     }
 
     pub(in crate::session) fn switched(&mut self, device: &wgpu::Device, ds: u64, group: FileGroup, folder: Option<PathBuf>, res: Result<Geometry, String>) {
@@ -285,9 +331,11 @@ impl Session {
         let first = g.frames[0].path.clone();
         let mut d = Dataset::blank(id, g);
         d.stamps = stamps_of(&d.frames);
+        d.select = self.restore_select.clone();
+        let select = d.select.clone();
         self.datasets.push(d);
         self.rebuild_times();
-        self.spawn(ctx, move || Msg::First { ds: id, res: kf_io::load(&first).map_err(|e| e.to_string()) });
+        self.spawn(ctx, move || Msg::First { ds: id, res: kf_io::load_select(&first, &select).map_err(|e| e.to_string()) });
     }
 
     pub fn remove(&mut self, id: u64) {
@@ -449,6 +497,7 @@ impl Session {
         let mut fresh = Dataset::blank(ds, FileGroup { name: old.default_name.clone(), frames: old.frames.clone() });
         (fresh.name, fresh.group) = (old.name.clone(), old.group);
         (fresh.stamps, fresh.keep_view) = (old.stamps.clone(), old.keep_view);
+        (fresh.select, fresh.available) = (old.select.clone(), old.available.clone());
         self.datasets[at] = fresh;
         let fit = self.need_fit;
         self.first_loaded(device, ds, Ok(geom));

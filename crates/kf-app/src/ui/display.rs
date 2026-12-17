@@ -130,6 +130,12 @@ impl App {
         if let Some(id) = act.reload {
             self.session.reload(&ctx, id);
         }
+        if let Some(id) = act.list_data {
+            self.session.list_data(&ctx, id);
+        }
+        if let Some((id, select)) = act.choose_data.clone() {
+            self.session.set_select(&ctx, id, select);
+        }
         let frame = act.frame.or_else(|| act.frame_group.map(|g| self.session.group_bounds(g)));
         if let Some(b) = frame {
             self.focus_camera(&b);
@@ -140,7 +146,7 @@ impl App {
     /// dataset to scan and whether a colormap is to be loaded from a file.
     pub(crate) fn properties(&mut self, ui: &mut egui::Ui, rs: &eframe::egui_wgpu::RenderState, act: &mut ListActions) -> (Option<u64>, bool) {
         let modifier_shown = self.modifier_properties(ui, rs, act);
-        self.display_properties(ui, modifier_shown)
+        self.display_properties(ui, modifier_shown, act)
     }
 
     /// The properties of a selected ruler or modifier. Returns whether a modifier's were shown, which then stand in
@@ -272,7 +278,7 @@ impl App {
 
     /// How the selected dataset is shown, unless a modifier's properties are. Returns the dataset to scan and
     /// whether a colormap is to be loaded from a file.
-    fn display_properties(&mut self, ui: &mut egui::Ui, modifier_shown: bool) -> (Option<u64>, bool) {
+    fn display_properties(&mut self, ui: &mut egui::Ui, modifier_shown: bool, act: &mut ListActions) -> (Option<u64>, bool) {
         let Session { datasets, renderer, copied_display, hidden_colormaps, .. } = &mut self.session;
         let mut scan = None;
         let mut load_cmap = false;
@@ -312,6 +318,7 @@ impl App {
                 load_cmap = colormap_settings(ui, d, o, &cmap_choices, hidden_colormaps);
                 color_range(ui, d, o);
             }
+            data_to_load(ui, d, act);
             // (Below the range it settles; it holds the bounds too, so it is there however the data is colored.)
             if d.is_animated() {
                 scan = whole_sequence(ui, d);
@@ -325,6 +332,74 @@ impl App {
         }
         (scan, load_cmap)
     }
+}
+
+/// Choosing which of the attributes in the files are read at all: a mesh with a hundred fields on it rarely needs them all, and
+/// leaving them unread saves the time and the memory.
+fn data_to_load(ui: &mut egui::Ui, d: &mut Dataset, act: &mut ListActions) {
+    if d.object.is_none() {
+        return;
+    }
+    let title = match &d.select {
+        kf_io::Select::All => "Data to load".to_string(),
+        kf_io::Select::Only(n) => format!("Data to load ({} chosen)", n.len()),
+        kf_io::Select::Scan(_) => "Data to load".to_string(),
+    };
+    egui::CollapsingHeader::new(title).id_salt(("data to load", d.id)).default_open(false).show(ui, |ui| {
+        ui.weak("Read only some of the data in the files: less memory, and faster to load. The points and the cells are always read.");
+        let Some(names) = d.available.clone() else {
+            if ui.add_enabled(!d.listing, egui::Button::new(if d.listing { "Listing…" } else { "List the data in the files" })).clicked() {
+                act.list_data = Some(d.id);
+            }
+            return;
+        };
+        let all: std::collections::BTreeSet<String> = names.iter().cloned().collect();
+        let applied = match &d.select {
+            kf_io::Select::Only(n) => (**n).clone(),
+            _ => all.clone(),
+        };
+        let draft = d.select_draft.get_or_insert_with(|| applied.clone());
+        // A vector is one row (its three parts go together), the rest one row each.
+        let groups = kf_core::vector_groups(&names);
+        let mut rows: Vec<(String, Vec<String>)> = groups.iter().map(|g| (format!("{} (vector)", g.0), g.1.iter().map(|&i| names[i].clone()).collect())).collect();
+        rows.extend(names.iter().enumerate().filter(|(i, _)| !groups.iter().any(|g| g.1.contains(i))).map(|(_, n)| (n.clone(), vec![n.clone()])));
+        ui.horizontal(|ui| {
+            if ui.small_button("All").clicked() {
+                *draft = all.clone();
+            }
+            if ui.small_button("None").clicked() {
+                draft.clear();
+            }
+            ui.weak(format!("{} of {} ticked", draft.len(), all.len()));
+        });
+        egui::ScrollArea::vertical().id_salt(("data rows", d.id)).max_height(220.0).show(ui, |ui| {
+            for (label, parts) in &rows {
+                let mut on = parts.iter().all(|p| draft.contains(p));
+                if ui.checkbox(&mut on, label).changed() {
+                    for p in parts {
+                        if on {
+                            draft.insert(p.clone());
+                        } else {
+                            draft.remove(p);
+                        }
+                    }
+                }
+            }
+        });
+        let (changed, chosen) = (*draft != applied, draft.clone());
+        let (mut read, mut undo) = (false, false);
+        ui.horizontal(|ui| {
+            read = ui.add_enabled(changed, egui::Button::new("Read these")).on_hover_text("Read the files again with only the ticked data").clicked();
+            undo = ui.add_enabled(changed, egui::Button::new("Undo")).clicked();
+        });
+        if read {
+            act.choose_data = Some((d.id, if chosen == all { kf_io::Select::All } else { kf_io::Select::only(chosen) }));
+        }
+        if read || undo {
+            d.select_draft = None;
+        }
+        ui.weak("Modifiers that use data that is not read do nothing until it is.");
+    });
 }
 
 /// Taking bounds and color range from the whole sequence rather than the frame shown. Returns the dataset if

@@ -212,13 +212,13 @@ impl Session {
         }
         d.scan = Scan::Running { done: 0 };
         let paths: Vec<PathBuf> = d.frames.iter().map(|f| f.path.clone()).collect();
-        let (tx, ctx, cancel) = (self.tx.clone(), ctx.clone(), d.cancel.clone());
+        let (tx, ctx, cancel, select) = (self.tx.clone(), ctx.clone(), d.cancel.clone(), d.select.clone());
         std::thread::spawn(move || {
             for p in paths {
                 if cancel.load(Ordering::Relaxed) {
                     return;
                 }
-                let res = kf_io::load_lite(&p).map(|g| (g.bounds(), g.attrs().iter().map(|a| (a.name.clone(), a.range)).collect())).map_err(|e| e.to_string());
+                let res = kf_io::load_lite_select(&p, &select).map(|g| (g.bounds(), g.attrs().iter().map(|a| (a.name.clone(), a.range)).collect())).map_err(|e| e.to_string());
                 let _ = tx.send(Msg::ScanBounds { ds, res });
                 ctx.request_repaint();
             }
@@ -433,9 +433,10 @@ impl Session {
             ctx.request_repaint_after(STREAK_SETTLE);
         }
         for (ds, idx, key, path, topo) in track_jobs {
+            let select = self.datasets.iter().find(|d| d.id == ds).map(|d| d.select.clone()).unwrap_or_default();
             self.spawn(ctx, move || {
                 let res =
-                    kf_io::load_frame(&path, &topo).ok().filter(|f| f.positions.len() == key.1).map(|f| extract_track(&f.positions, &f.attrs, &key.2, key.0));
+                    kf_io::load_frame_select(&path, &topo, &select).ok().filter(|f| f.positions.len() == key.1).map(|f| extract_track(&f.positions, &f.attrs, &key.2, key.0));
                 Msg::Track { ds, idx, key, res }
             });
         }
@@ -453,7 +454,7 @@ impl Session {
         let offsets: Vec<isize> = if tl.playing { (0..=look).collect() } else { (0..=look).map(|k| if k % 2 == 1 { (k + 1) / 2 } else { -(k / 2) }).collect() };
         let in_flight: usize = self.datasets.iter().map(|d| d.loading.len()).sum();
         let mut slots = MAX_LOADERS.saturating_sub(in_flight);
-        let mut jobs: Vec<(u64, usize, PathBuf, Arc<Topology>)> = vec![];
+        let mut jobs: Vec<(u64, usize, PathBuf, Arc<Topology>, kf_io::Select)> = vec![];
         for off in offsets {
             let x = tl.cur as isize + off;
             let Some(ti) = tl.index_at(x) else { continue };
@@ -465,14 +466,14 @@ impl Session {
                 } else if slots > 0 && !d.loading.contains(&i) && !d.failed.contains_key(&i) {
                     d.loading.insert(i);
                     slots -= 1;
-                    jobs.push((d.id, i, d.frames[i].path.clone(), d.topology.clone().unwrap()));
+                    jobs.push((d.id, i, d.frames[i].path.clone(), d.topology.clone().unwrap(), d.select.clone()));
                 }
             }
         }
-        for (ds, idx, path, topo) in jobs {
+        for (ds, idx, path, topo, select) in jobs {
             self.spawn(ctx, move || {
                 let started = std::time::Instant::now();
-                let res = kf_io::load_frame(&path, &topo).map_err(|e| e.to_string());
+                let res = kf_io::load_frame_select(&path, &topo, &select).map_err(|e| e.to_string());
                 let bytes = std::fs::metadata(&path).map_or(0, |m| m.len());
                 Msg::Frame { ds, idx, res, secs: started.elapsed().as_secs_f32(), bytes }
             });

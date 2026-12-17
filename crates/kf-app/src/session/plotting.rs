@@ -247,6 +247,7 @@ impl Session {
         for t in &mut plot.traces {
             let Some(d) = self.datasets.iter().find(|d| d.id == t.ds) else { continue };
             let Some(topology) = d.topology.clone() else { continue };
+            let select = d.select.clone();
             // (One with frames that cannot be read would be tried again and again.)
             let Some(series) = t.series.as_mut().filter(|s| s.unreadable == 0) else { continue };
             let wanted: Vec<(usize, PathBuf)> =
@@ -269,11 +270,11 @@ impl Session {
                         let readers: Vec<_> = batch
                             .iter()
                             .map(|(i, path)| {
-                                let (topology, columns, calcs, cut) = (&topology, &columns, &calcs, &cut);
+                                let (topology, columns, calcs, cut, select) = (&topology, &columns, &calcs, &cut, &select);
                                 (
                                     *i,
                                     scope.spawn(move || {
-                                        let mut f = kf_io::load_frame(path, topology).ok()?;
+                                        let mut f = kf_io::load_frame_select(path, topology, select).ok()?;
                                         for (id, name, expr) in calcs {
                                             let mut c = Calc { id: *id, name: name.clone(), expr: expr.clone(), error: None, produced: false, compare: None };
                                             if let Some(a) = compute_calc(&mut c, &f.attrs, Some(&f.positions)) {

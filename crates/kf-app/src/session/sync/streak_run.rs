@@ -44,6 +44,7 @@ pub(in crate::session) struct StreakJob {
     pub(in crate::session) files: Vec<(usize, PathBuf)>,
     pub(in crate::session) topology: Arc<Topology>,
     pub(in crate::session) cancel: Arc<AtomicBool>,
+    pub(in crate::session) select: kf_io::Select,
 }
 
 impl StreakJob {
@@ -53,9 +54,9 @@ impl StreakJob {
             if self.cancel.load(Ordering::Relaxed) {
                 break;
             }
-            let topology = &self.topology;
+            let (topology, select) = (&self.topology, &self.select);
             let frames: Vec<(usize, Option<FrameData>)> = std::thread::scope(|scope| {
-                let readers: Vec<_> = batch.iter().map(|(i, path)| (*i, scope.spawn(move || kf_io::load_frame(path, topology).ok()))).collect();
+                let readers: Vec<_> = batch.iter().map(|(i, path)| (*i, scope.spawn(move || kf_io::load_frame_select(path, topology, select).ok()))).collect();
                 readers.into_iter().map(|(i, r)| (i, r.join().ok().flatten())).collect()
             });
             for (i, frame) in frames {
@@ -126,7 +127,7 @@ pub(in crate::session) fn collect_streaks(d: &mut Dataset, active: &[Modifier], 
         _ => (streaks::State::default(), f.saturating_sub(key.0.length)),
     };
     run.building = true;
-    jobs.push(StreakJob { ds: d.id, key, state, files: (from..=f).map(|i| (i, d.frames[i].path.clone())).collect(), topology, cancel: run.cancel.clone() });
+    jobs.push(StreakJob { ds: d.id, key, state, files: (from..=f).map(|i| (i, d.frames[i].path.clone())).collect(), topology, cancel: run.cancel.clone(), select: d.select.clone() });
 }
 
 /// The lines of the streaks, from the state.
