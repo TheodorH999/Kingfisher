@@ -19,6 +19,33 @@ fn main() {
                     Geometry::Mesh(m) => format!("mesh: {} verts, {} tris", m.positions.len(), m.indices.len() / 3),
                     Geometry::Points(p) => format!("points: {} (colors: {})", p.positions.len(), p.colors.is_some()),
                 };
+                if let Geometry::Mesh(m) = &g
+                    && let Some(v) = &m.volume
+                {
+                    use kf_core::volume::{HEX, WEDGE, tets_of};
+                    let mut total = 0.0f64;
+                    for c in 0..v.cell_count() {
+                        let (ty, nodes) = v.cell(c).unwrap();
+                        let p = |i: usize| v.positions[nodes[i] as usize].as_dvec3();
+                        let tets = match ty {
+                            HEX => tets_of(HEX),
+                            WEDGE => tets_of(WEDGE),
+                            _ => tets_of(ty),
+                        };
+                        total += tets.iter().map(|t| (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0])).dot(p(t[3]) - p(t[0])) / 6.0).sum::<f64>();
+                    }
+                    // The volume the surface encloses (divergence theorem), which does not depend on how cells are split.
+                    let enclosed: f64 = m
+                        .indices
+                        .chunks(3)
+                        .map(|t| {
+                            let q = |i: usize| m.positions[t[i] as usize].as_dvec3();
+                            q(0).dot(q(1).cross(q(2))) / 6.0
+                        })
+                        .sum();
+                    println!("  enclosed by the surface: {enclosed:.6}");
+                    println!("  volume: {} cells, {} points, total {total:.6}", v.cell_count(), v.positions.len());
+                }
                 println!("{p}: {desc}; bounds {:?}..{:?}; {:.2?}", b.min, b.max, t.elapsed());
             }
             Err(e) => println!("{p}: ERROR {e}"),

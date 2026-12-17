@@ -400,6 +400,8 @@ fn piece(fmt: &Format, grid: &Node, piece: &Node, kind: Kind) -> Result<(Vec<Vec
         data.cell.clear();
     }
     drop_ghosts(&mut cells, &mut data);
+    let mut points = points;
+    crate::highorder::expand(&mut cells, &mut points, &mut data)?;
     if cells.offsets.is_empty() {
         cells.offsets.push(0);
     }
@@ -1060,5 +1062,57 @@ mod tests {
             vec![(0, "c_a.vtu".to_string()), (1, "c_b.vtu".to_string())]
         );
         assert!(crate::is_supported(&path));
+    }
+
+    /// A `.vtu` of one cell of higher order whose nodes are on its lattice, with the data at the nodes and on the cell.
+    fn higher_order(ty: u8, n: usize) -> String {
+        let lat = crate::highorder::lattice(ty, n).unwrap();
+        let p = lat.degree as f32;
+        let coords: Vec<String> = lat.nodes.iter().flat_map(|c| c.iter().map(|&v| (f32::from(v) / p).to_string())).collect();
+        let f: Vec<String> = lat.nodes.iter().map(|c| (f32::from(c[0]) / p).to_string()).collect();
+        let conn: Vec<String> = (0..n).map(|i| i.to_string()).collect();
+        format!(
+            "<?xml version=\"1.0\"?><VTKFile type=\"UnstructuredGrid\" version=\"0.1\"><UnstructuredGrid><Piece NumberOfPoints=\"{n}\" NumberOfCells=\"1\">\
+            <PointData><DataArray type=\"Float32\" Name=\"f\" format=\"ascii\">{}</DataArray></PointData>\
+            <CellData><DataArray type=\"Float32\" Name=\"id\" format=\"ascii\">9</DataArray></CellData>\
+            <Points><DataArray type=\"Float32\" NumberOfComponents=\"3\" format=\"ascii\">{}</DataArray></Points>\
+            <Cells><DataArray type=\"Int32\" Name=\"connectivity\" format=\"ascii\">{}</DataArray><DataArray type=\"Int32\" Name=\"offsets\" format=\"ascii\">{n}</DataArray>\
+            <DataArray type=\"UInt8\" Name=\"types\" format=\"ascii\">{ty}</DataArray></Cells></Piece></UnstructuredGrid></VTKFile>",
+            f.join(" "),
+            coords.join(" "),
+            conn.join(" ")
+        )
+    }
+
+    #[test]
+    fn cells_of_higher_order_are_cut_into_linear_cells_of_every_degree() {
+        // (type, nodes, degree, the cells it is cut into, the triangles of its surface)
+        for (ty, n, p, cells, tris) in [
+            (72, 8, 1, 1, 12),
+            (72, 27, 2, 8, 48),
+            (72, 64, 3, 27, 108),
+            (72, 4913, 16, 4096, 6 * 256 * 2),
+            (71, 4, 1, 1, 4),
+            (71, 10, 2, 8, 16),
+            (71, 969, 16, 4096, 4 * 256),
+            (73, 18, 2, 8, 2 * 4 + 3 * 4 * 2),
+            (73, 405, 8, 512, 2 * 64 + 3 * 64 * 2),
+            (25, 20, 2, 8, 48),
+            (24, 10, 2, 8, 16),
+        ] {
+            let m = match load(&write("ho.vtu", higher_order(ty, n).as_bytes())).unwrap() {
+                Geometry::Mesh(m) => m,
+                _ => panic!("a mesh"),
+            };
+            let v = m.volume.as_ref().expect("the cells are kept");
+            assert_eq!(v.cell_count(), cells, "type {ty} degree {p}");
+            assert_eq!(m.indices.len() / 3, tris, "type {ty} degree {p}: triangles on the surface");
+            // The data at the nodes is the nodes' own, the data of the cell is on all its pieces.
+            assert!(m.attrs.iter().any(|a| a.name == "f") && v.cell_attrs.iter().find(|a| a.name == "id").unwrap().values == vec![9.0; cells]);
+            let f = v.point_attrs.iter().find(|a| a.name == "f").unwrap();
+            for (q, x) in v.positions.iter().zip(&f.values) {
+                assert!((q.x - x).abs() < 1e-5, "type {ty} degree {p}");
+            }
+        }
     }
 }

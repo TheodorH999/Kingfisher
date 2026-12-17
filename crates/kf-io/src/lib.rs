@@ -6,6 +6,8 @@ mod ensight;
 mod foam;
 mod gmsh;
 mod grid;
+mod highorder;
+mod highorder_tables;
 mod obj;
 mod ply;
 mod sequence;

@@ -397,6 +397,7 @@ pub fn load(path: &Path) -> Result<Geometry, LoadError> {
             return err(format!("cell data '{name}' has {} values for {} cells", v.len(), cells.len()));
         }
     }
+    crate::highorder::expand(&mut cells, &mut points, &mut data)?;
     Ok(build(points, &cells, data))
 }
 
@@ -726,5 +727,26 @@ mod tests {
         );
         let m = mesh(load(&r).unwrap());
         assert_eq!((m.indices.len() / 3, m.positions.iter().map(|p| p.z).sum::<f32>()), (2, 20.0));
+    }
+
+    #[test]
+    fn a_quadratic_tetrahedron_is_cut_into_eight_and_a_cell_with_too_few_nodes_is_left_out() {
+        let tet = "# vtk DataFile Version 3.0\nq\nASCII\nDATASET UNSTRUCTURED_GRID\nPOINTS 10 float\n\
+            0 0 0  1 0 0  0 1 0  0 0 1  0.5 0 0  0.5 0.5 0  0 0.5 0  0 0 0.5  0.5 0 0.5  0 0.5 0.5\n\
+            CELLS 2 15\n10 0 1 2 3 4 5 6 7 8 9\n3 0 1 2\nCELL_TYPES 2\n24\n24\n\
+            POINT_DATA 10\nSCALARS h float 1\nLOOKUP_TABLE default\n0 1 2 3 4 5 6 7 8 9\nCELL_DATA 2\nSCALARS id float 1\nLOOKUP_TABLE default\n4 5\n";
+        let m = mesh(load(&write("q.vtk", tet.as_bytes())).unwrap());
+        let v = m.volume.expect("cells");
+        assert_eq!((v.cell_count(), v.positions.len()), (8, 10), "the second cell has 3 nodes and is no quadratic tetrahedron");
+        assert_eq!(v.cell_attrs.iter().find(|a| a.name == "id").unwrap().values, vec![4.0; 8]);
+        // The eight pieces fill the tetrahedron (a sixth of the unit cube).
+        let total: f32 = (0..8)
+            .map(|c| {
+                let (_, n) = v.cell(c).unwrap();
+                let p = |i: usize| v.positions[n[i] as usize];
+                (p(1) - p(0)).cross(p(2) - p(0)).dot(p(3) - p(0)) / 6.0
+            })
+            .sum();
+        assert!((total - 1.0 / 6.0).abs() < 1e-6, "{total}");
     }
 }
