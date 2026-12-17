@@ -1,4 +1,5 @@
 //! Plot over line: the values of datasets at evenly spaced places along a ruler.
+use super::sync::rendering::cell_values;
 use super::*;
 use crate::line_plot::{Curve, LinePlot, Samples};
 use glam::Vec3;
@@ -66,13 +67,10 @@ impl Session {
                 plot.locators.insert(id, (Arc::as_ptr(&volume) as usize, locator.clone()));
                 let hits: Vec<_> = local.iter().map(|p| locator.find(*p)).collect();
                 for name in names {
-                    let point = volume.point_attrs.iter().find(|x| x.name == *name);
-                    let cell = volume.cell_attrs.iter().find(|x| x.name == *name);
-                    let values: Vec<f32> = match (point, cell) {
-                        (Some(x), _) => hits.iter().map(|h| h.as_ref().map_or(f32::NAN, |h| h.at_points(&x.values))).collect(),
-                        (None, Some(x)) => hits.iter().map(|h| h.as_ref().map_or(f32::NAN, |h| h.on_cells(&x.values))).collect(),
-                        _ => continue,
-                    };
+                    // (This also works out what the calculator made of the attributes, which the volume does not hold.)
+                    let Some((all, on_cells)) = cell_values(&volume, &d.calcs, name) else { continue };
+                    let values: Vec<f32> =
+                        hits.iter().map(|h| h.as_ref().map_or(f32::NAN, |h| if on_cells { h.on_cells(&all) } else { h.at_points(&all) })).collect();
                     curves.push(Curve { dataset: d.name.clone(), attribute: name.clone(), values });
                 }
                 continue;

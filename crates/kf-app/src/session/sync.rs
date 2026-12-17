@@ -6,7 +6,7 @@ mod clipping;
 mod measures;
 mod moving;
 mod outlier_state;
-mod rendering;
+pub(in crate::session) mod rendering;
 mod streak_run;
 mod streams;
 mod trails;

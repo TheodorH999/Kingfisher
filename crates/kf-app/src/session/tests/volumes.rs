@@ -778,6 +778,19 @@ fn a_plot_over_a_line_reads_a_volume_where_the_line_runs_and_leaves_a_gap_outsid
             assert!(v.is_nan(), "outside the box at x={x}: {v}");
         }
     }
+    // What the calculator makes of the data can be plotted too, though the volume does not hold it.
+    let c = s.add_modifier(ds, None, NewModifier::Calculator).unwrap();
+    if let ModifierKind::Calculator(x) = &mut s.modifiers_of_mut(ds.into()).unwrap().iter_mut().find(|x| x.id == c).unwrap().kind {
+        (x.name, x.expr) = ("twice".into(), "u_y * 2".into());
+    }
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].attr_names.iter().any(|n| n == "twice"));
+    assert!(s.line_attributes(ds).iter().any(|n| n == "twice"));
+    plot.spec.attributes = vec!["twice".into()];
+    s.update_line_plot(&mut plot, &dev, &q);
+    let twice = &plot.samples.curves[0].values;
+    assert!((twice[0] - 2.0 * 0.1).abs() < 1e-3 && twice[7].is_nan(), "{twice:?}");
+    plot.spec.attributes = vec!["u_y".into(), "p".into(), "nothing".into()];
+    s.update_line_plot(&mut plot, &dev, &q);
     // Unchanged settings read nothing again; a change does.
     let key = plot.key;
     s.update_line_plot(&mut plot, &dev, &q);
