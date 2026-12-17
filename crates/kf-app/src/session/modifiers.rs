@@ -181,6 +181,8 @@ pub enum ModifierKind {
     Outliers(Outliers),
     /// The gradient of a field, and the vorticity, Q-criterion and λ₂ of a velocity, as data on the cells.
     Gradient(Gradient),
+    /// The integral of a field over the data, a plane through it, or an iso-surface: area or volume, total, mean, flux.
+    Integrate(Integrate),
     /// An attribute compared with the one of another sequence.
     Compare(Compare),
 }
@@ -208,6 +210,7 @@ impl ModifierKind {
             ModifierKind::Displace(_) => NewModifier::Displace,
             ModifierKind::Compare(_) => NewModifier::Compare,
             ModifierKind::Gradient(_) => NewModifier::Gradient,
+            ModifierKind::Integrate(_) => NewModifier::Integrate,
         }
     }
 
@@ -232,6 +235,7 @@ impl ModifierKind {
             ModifierKind::Displace(_) => "Displace",
             ModifierKind::Compare(_) => "Compare",
             ModifierKind::Gradient(_) => "Gradient",
+            ModifierKind::Integrate(_) => "Integral",
         }
     }
 }
@@ -258,6 +262,7 @@ pub enum NewModifier {
     Displace,
     Compare,
     Gradient,
+    Integrate,
 }
 
 /// One step of a dataset's pipeline: the dataset's data goes through its modifiers, top to bottom,
@@ -288,6 +293,8 @@ pub fn dataset_fits(d: &Dataset, which: NewModifier) -> bool {
         NewModifier::Compare => true,
         // Differentiates data on the cells of a volume mesh.
         NewModifier::Gradient => d.active_volume().is_some() && !d.attr_names.is_empty(),
+        // Integrates over a surface or the cells of a volume mesh.
+        NewModifier::Integrate => !d.is_points() && !d.attr_names.is_empty(),
         // These follow particles from frame to frame.
         NewModifier::Pathlines | NewModifier::Streaklines => d.is_points() && d.is_animated(),
         // Arrows stand on the normals of a mesh, or show a vector among the attributes.
@@ -317,6 +324,7 @@ pub fn applies(d: &Dataset, kind: &ModifierKind) -> bool {
         ModifierKind::Pathlines(_) | ModifierKind::Streaklines(_) | ModifierKind::Compare(_) | ModifierKind::Isosurface(_) | ModifierKind::Streamlines(_) => {
             dataset_fits(d, kind.sort())
         }
+        ModifierKind::Integrate(i) => dataset_fits(d, NewModifier::Integrate) && i.attribute.as_deref().is_none_or(|a| d.attr_names.iter().any(|n| n == a) || has_vector(a)),
         ModifierKind::Gradient(g) => {
             dataset_fits(d, NewModifier::Gradient) && g.attribute.as_deref().is_none_or(|a| d.attr_names.iter().any(|n| n == a) || has_vector(a))
         }
@@ -744,6 +752,66 @@ impl Gradient {
             .map(|g| g.0.clone())
             .or_else(|| names.iter().find(|n| !n.ends_with("magnitude")).cloned());
         Self { attribute, method: Default::default(), outputs: Default::default() }
+    }
+}
+
+/// What an integral modifier integrates over.
+#[derive(Clone, Debug, PartialEq)]
+pub enum IntegrateOver {
+    /// The surface of a mesh, or the cells of a volume mesh.
+    Data,
+    /// The face where a plane cuts a volume mesh; the flux is through it, towards where `normal` points.
+    Plane { origin: Vec3, normal: Vec3 },
+    /// The surface in a volume mesh where `attribute` has the value `level`; the flux is towards higher values.
+    Iso { attribute: Option<String>, level: f32 },
+}
+
+/// What an integral modifier works out: the integral of `attribute` (a vector group, or a scalar) over `over`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Integrate {
+    /// A vector group or a scalar attribute, `None` until one is chosen.
+    pub attribute: Option<String>,
+    pub over: IntegrateOver,
+}
+
+impl Integrate {
+    /// For data with these attributes: the first vector, else the first scalar.
+    pub fn for_names(names: &[String]) -> Self {
+        let attribute = kf_core::vector_groups(names).first().map(|g| g.0.clone()).or_else(|| names.iter().find(|n| !n.ends_with("magnitude")).cloned());
+        Self { attribute, over: IntegrateOver::Data }
+    }
+}
+
+/// An integral worked out: of `names` (one component, or the three of a vector) over `over`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IntegralReport {
+    pub attribute: String,
+    pub names: Vec<String>,
+    /// What it is over: "the cells", "the surface", "the plane", "the iso-surface".
+    pub over: String,
+    /// The measure is a volume (the cells of a mesh), not an area.
+    pub volume: bool,
+    pub integral: kf_core::Integral,
+}
+
+impl IntegralReport {
+    /// The numbers as text for a spreadsheet: tab separated, a line for each.
+    pub fn text(&self) -> String {
+        let (i, means) = (&self.integral, self.integral.means());
+        let mut out = format!("{} of {} over {}\n", if self.volume { "volume" } else { "area" }, self.attribute, self.over);
+        out += &format!("{}\t{}\n", if self.volume { "volume" } else { "area" }, i.measure);
+        out += &format!("{}\t{}\n", if self.volume { "cells" } else { "triangles" }, i.count);
+        out += "component\tintegral\tmean\n";
+        for ((name, total), mean) in self.names.iter().zip(&i.totals).zip(means) {
+            out += &format!("{name}\t{total}\t{mean}\n");
+        }
+        if let (Some(m), Some(mean)) = (i.magnitude, i.mean_magnitude()) {
+            out += &format!("{} magnitude\t{m}\t{mean}\n", self.attribute);
+        }
+        if let Some(flux) = i.flux {
+            out += &format!("flux\t{flux}\n");
+        }
+        out
     }
 }
 

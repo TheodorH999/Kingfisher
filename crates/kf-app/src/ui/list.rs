@@ -177,6 +177,7 @@ pub(crate) fn kind_icon(kind: &ModifierKind) -> Icon {
         ModifierKind::Displace(_) => Icon::Displace,
         ModifierKind::Compare(_) => Icon::Compare,
         ModifierKind::Gradient(_) => Icon::Gradient,
+        ModifierKind::Integrate(_) => Icon::Integral,
     }
 }
 
@@ -824,6 +825,7 @@ pub(crate) fn dataset_row(
                 | Icon::Streak
                 | Icon::Outlier
                 | Icon::Gradient
+                | Icon::Integral
                 | Icon::Plot
                 | Icon::LinePlot
                 | Icon::Command
@@ -918,6 +920,14 @@ pub(crate) fn dataset_row(
                             .clicked()
                     {
                         act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Gradient));
+                        ui.close();
+                    }
+                    if fits(NewModifier::Integrate)
+                        && menu_item(ui, Icon::Integral, "Integral")
+                            .on_hover_text("The integral of a field over the data, a plane or an iso-surface: area or volume, total, mean and flux")
+                            .clicked()
+                    {
+                        act.add_modifier = Some((ModOwner::Dataset(d.id), None, NewModifier::Integrate));
                         ui.close();
                     }
                     if fits(NewModifier::Isosurface)

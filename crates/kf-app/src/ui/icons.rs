@@ -447,6 +447,8 @@ pub(crate) enum Icon {
     Outlier,
     /// A gradient modifier (the nabla).
     Gradient,
+    /// An integral modifier (the integral sign).
+    Integral,
     /// The curves over time (a plot with a clock).
     Plot,
     /// The values along a line (a plot with the line they are read on).
@@ -505,6 +507,7 @@ pub(crate) fn modifier_icon(which: NewModifier) -> Icon {
         NewModifier::Outliers => Icon::Outlier,
         NewModifier::Compare => Icon::Compare,
         NewModifier::Gradient => Icon::Gradient,
+        NewModifier::Integrate => Icon::Integral,
     }
 }
 
@@ -1078,6 +1081,12 @@ pub(crate) fn paint_icon(ui: &egui::Ui, rect: egui::Rect, kind: Icon) {
             for (y, x, fade) in [(5.5, 4.6, 0.9), (7.8, 5.9, 0.6), (10.1, 7.0, 0.35)] {
                 painter.line_segment([at(x, y), at(16.0 - x, y)], Stroke::new(1.2, violet.gamma_multiply(fade)));
             }
+        }
+        Icon::Integral => {
+            // The integral sign: a long S with a hook at each end.
+            let amber = Color32::from_rgb(240, 180, 90);
+            let pts: Vec<_> = [(11.5, 2.5), (10.0, 2.0), (8.8, 3.2), (8.4, 6.0), (8.0, 9.0), (7.2, 12.0), (6.0, 13.6), (4.6, 13.0)].iter().map(|&(x, y)| at(x, y)).collect();
+            painter.add(egui::Shape::line(pts, Stroke::new(1.6, amber)));
         }
         Icon::Outlier => {
             // A bunch of points, and one apart from it with a ring around.

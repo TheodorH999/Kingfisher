@@ -271,6 +271,8 @@ pub struct Dataset {
     pub(in crate::session) size_report: Option<(u64, Arc<kf_core::SizeReport>)>,
     /// What an element quality modifier measured (and for which frame).
     pub(in crate::session) quality_report: Option<(u64, Arc<kf_core::QualityReport>)>,
+    /// What an integral modifier worked out (or why not), for what it was worked out from.
+    pub(in crate::session) integral: Option<(u64, Result<Arc<IntegralReport>, String>)>,
     /// The outer surface of the cells a threshold keeps. It replaces the loaded surface.
     pub(in crate::session) shell: Option<Derived>,
     /// The cross-section where clip planes cut the volume.
@@ -360,6 +362,7 @@ impl Dataset {
             volume_view: None,
             size_report: None,
             quality_report: None,
+            integral: None,
             shown_set: None,
             pos_cache: None,
             coordinate: None,
@@ -422,6 +425,11 @@ impl Dataset {
         self.quality_report.as_ref().map(|(_, r)| r.clone())
     }
 
+    /// What an integral modifier found, or why it could not, if it is on and has run.
+    pub fn integral_report(&self) -> Option<Result<Arc<IntegralReport>, String>> {
+        self.integral.as_ref().map(|(_, r)| r.clone())
+    }
+
     /// The per-cell values that modifiers add to what the files hold: sizes, quality, gradients (empty when there are none).
     pub fn size_attr_names(&self) -> Vec<String> {
         self.sized_volume.as_ref().map(|v| v.cell_attrs.iter().map(|a| a.name.clone()).filter(|n| !self.in_files(n)).collect()).unwrap_or_default()
@@ -472,6 +480,7 @@ impl Dataset {
         (self.glyph_positions, self.glyph_normals, self.pos_cache, self.slice_positions) = (None, None, None, None);
         (self.shown_set, self.size_report, self.sized_volume, self.outliers, self.hist_cache) = (None, None, None, None, None);
         self.quality_report = None;
+        self.integral = None;
         self.coordinate = None;
         self.volume_view = None;
     }

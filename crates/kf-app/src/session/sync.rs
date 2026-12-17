@@ -3,6 +3,7 @@ use super::*;
 
 mod arrows;
 mod clipping;
+mod integrals;
 mod measures;
 mod moving;
 mod outlier_state;
@@ -13,6 +14,7 @@ mod trails;
 mod volume;
 pub use arrows::*;
 pub(in crate::session) use clipping::*;
+pub(in crate::session) use integrals::*;
 pub(in crate::session) use measures::*;
 pub(in crate::session) use moving::*;
 pub use outlier_state::*;

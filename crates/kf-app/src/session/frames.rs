@@ -322,6 +322,7 @@ impl Session {
                         | ModifierKind::Outliers(_)
                         | ModifierKind::Compare(_)
                         | ModifierKind::Gradient(_)
+                        | ModifierKind::Integrate(_)
                         | ModifierKind::Displace(_) => vec![],
                     })
                     .take(kf_render::MAX_CLIP_PLANES)
@@ -391,6 +392,7 @@ impl Session {
             }
             sync_size(&self.renderer, device, queue, d, &active);
             sync_quality(&self.renderer, device, queue, d, &active);
+            sync_integral(&self.renderer, device, queue, d, &active);
             sync_color(&mut self.renderer, queue, obj, d);
             let hidden = self.renderer.object(obj).is_some_and(|o| o.suppressed);
             sync_volume(&mut self.renderer, device, queue, d, &active);

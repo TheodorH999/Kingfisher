@@ -197,6 +197,14 @@ impl App {
                 ModOwner::Dataset(ds) => self.session.datasets.iter().find(|d| d.id == ds).and_then(|d| d.quality_report()),
                 ModOwner::Group(_) => None,
             };
+            let integral = match owner {
+                ModOwner::Dataset(ds) => self.session.datasets.iter().find(|d| d.id == ds).and_then(|d| d.integral_report()),
+                ModOwner::Group(_) => None,
+            };
+            let has_volume = match owner {
+                ModOwner::Dataset(ds) => self.session.datasets.iter().find(|d| d.id == ds).is_some_and(|d| d.volume_is_tetrahedral().is_some()),
+                ModOwner::Group(_) => false,
+            };
             // Histogram of the attribute a threshold of a dataset filters by, over the attribute's whole range.
             let hist = match owner {
                 ModOwner::Dataset(ds) => self
@@ -233,7 +241,7 @@ impl App {
                 }
             });
             if let Some(m) = self.session.modifiers_of_mut(owner).and_then(|ms| ms.iter_mut().find(|m| m.id == mid)) {
-                modifier_panel(ui, m, PanelEnv { bounds, view_dir, attrs, hist, calc_errors, has_mesh, size, quality, meshes, animated, others, made });
+                modifier_panel(ui, m, PanelEnv { bounds, view_dir, attrs, hist, calc_errors, has_mesh, size, quality, meshes, animated, others, made, integral, has_volume });
                 modifier_shown = true;
             }
             if self.session.modifiers_of(owner).is_some_and(|ms| ms.iter().any(|m| m.id == mid && matches!(m.kind, ModifierKind::Outliers(_)))) {

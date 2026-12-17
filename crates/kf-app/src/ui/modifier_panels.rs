@@ -863,6 +863,158 @@ pub(crate) fn gradient_panel(ui: &mut egui::Ui, enabled: &mut bool, g: &mut sess
     );
 }
 
+/// A number for a result: enough digits to be useful, and the exponent form for the very large and small.
+fn number(v: f64) -> String {
+    if v == 0.0 || (1e-3..1e6).contains(&v.abs()) { format!("{v:.6}").trim_end_matches('0').trim_end_matches('.').to_string() } else { format!("{v:.5e}") }
+}
+
+pub(crate) fn integrate_panel(
+    ui: &mut egui::Ui,
+    enabled: &mut bool,
+    x: &mut session::Integrate,
+    attrs: &[(String, (f32, f32))],
+    result: Option<Result<std::sync::Arc<session::IntegralReport>, String>>,
+    has_volume: bool,
+    bounds: Option<Bounds>,
+) {
+    use session::IntegrateOver;
+    enabled_row(
+        ui,
+        "Integral",
+        enabled,
+        "Adds up a field over the data: its integral, and its mean weighted by area or volume. Over the cells of a volume mesh (or the cells a threshold keeps) it is a volume integral; over a surface, an area integral. A plane through a volume mesh, or an iso-surface in it, gives the integral over that face, and for a vector the flux through it: the mass or volume flow rate for a velocity. Worked out on the data as it is in the file (a transform is not applied).",
+    );
+    let fields = gradient_fields(attrs, &[]);
+    if fields.is_empty() {
+        ui.label("There is no data to integrate.");
+        return;
+    }
+    ui.horizontal(|ui| {
+        ui.label("of");
+        egui::ComboBox::from_id_salt("integral field").selected_text(x.attribute.clone().unwrap_or_else(|| "(choose)".into())).show_ui(ui, |ui| {
+            for (name, vector) in &fields {
+                ui.selectable_value(&mut x.attribute, Some(name.clone()), if *vector { format!("{name} (vector)") } else { name.clone() });
+            }
+        });
+    });
+    let kind = match x.over {
+        IntegrateOver::Data => 0,
+        IntegrateOver::Plane { .. } => 1,
+        IntegrateOver::Iso { .. } => 2,
+    };
+    let mut chosen = kind;
+    ui.horizontal(|ui| {
+        ui.label("over");
+        ui.selectable_value(&mut chosen, 0, if has_volume { "Cells" } else { "Surface" }).on_hover_text("The volume of the cells, or the area of the surface");
+        if has_volume {
+            ui.selectable_value(&mut chosen, 1, "Plane").on_hover_text("The face where a plane cuts the mesh; a vector's flux is through it");
+            ui.selectable_value(&mut chosen, 2, "Iso-surface").on_hover_text("The surface where an attribute has one value");
+        }
+    });
+    if chosen != kind {
+        let middle = bounds.map_or(Vec3::ZERO, |b| (b.min + b.max) * 0.5);
+        x.over = match chosen {
+            1 => IntegrateOver::Plane { origin: middle, normal: Vec3::X },
+            2 => {
+                let attribute = fields.iter().find(|f| !f.1).map(|f| f.0.clone());
+                let level = attribute.as_ref().and_then(|a| attrs.iter().find(|n| n.0 == *a)).map_or(0.0, |n| (n.1.0 + n.1.1) * 0.5);
+                IntegrateOver::Iso { attribute, level }
+            }
+            _ => IntegrateOver::Data,
+        };
+    }
+    match &mut x.over {
+        IntegrateOver::Data => {}
+        IntegrateOver::Plane { origin, normal } => {
+            let span = bounds.map_or(1.0, |b| b.radius()).max(1e-6);
+            for (label, v) in [("origin", origin), ("normal", normal)] {
+                ui.horizontal(|ui| {
+                    ui.label(label);
+                    let speed = if label == "origin" { span * 0.005 } else { 0.01 };
+                    for k in 0..3 {
+                        ui.add(egui::DragValue::new(&mut v[k]).speed(speed));
+                    }
+                });
+            }
+            ui.horizontal(|ui| {
+                for (label, axis) in [("X", Vec3::X), ("Y", Vec3::Y), ("Z", Vec3::Z)] {
+                    if ui.small_button(label).on_hover_text("Normal along this axis").clicked() {
+                        *normal = axis;
+                    }
+                }
+            });
+        }
+        IntegrateOver::Iso { attribute, level } => {
+            let scalars: Vec<String> = attrs.iter().map(|a| a.0.clone()).collect();
+            ui.horizontal(|ui| {
+                attribute_picker(ui, "integral iso attribute", &scalars, attribute);
+                ui.label("attribute");
+            });
+            ui.horizontal(|ui| {
+                ui.label("level");
+                let range = attribute.as_ref().and_then(|a| attrs.iter().find(|n| n.0 == *a)).map(|n| n.1);
+                let step = range.map_or(0.01, |(lo, hi)| ((hi - lo) / 200.0).max(1e-9));
+                ui.add(egui::DragValue::new(level).speed(step));
+            });
+        }
+    }
+    ui.separator();
+    match result {
+        None => {
+            if x.attribute.is_none() {
+                ui.weak("Choose a field.");
+            } else {
+                ui.weak("Nothing worked out yet.");
+            }
+        }
+        Some(Err(e)) => {
+            ui.colored_label(egui::Color32::from_rgb(240, 100, 90), e);
+        }
+        Some(Ok(r)) => {
+            let i = &r.integral;
+            let row = |ui: &mut egui::Ui, name: &str, value: String| {
+                ui.horizontal(|ui| {
+                    ui.label(name);
+                    ui.strong(value);
+                });
+            };
+            row(ui, if r.volume { "Volume" } else { "Area" }, number(i.measure));
+            row(ui, if r.volume { "Cells" } else { "Triangles" }, i.count.to_string());
+            if i.count == 0 {
+                ui.weak(format!("There is nothing of {} to integrate over.", r.over));
+            }
+            egui::Grid::new("integral values").num_columns(3).show(ui, |ui| {
+                ui.weak("");
+                ui.weak("integral");
+                ui.weak("mean");
+                ui.end_row();
+                for ((name, total), mean) in r.names.iter().zip(&i.totals).zip(i.means()) {
+                    ui.label(name);
+                    ui.strong(number(*total));
+                    ui.label(number(mean));
+                    ui.end_row();
+                }
+                if let (Some(m), Some(mean)) = (i.magnitude, i.mean_magnitude()) {
+                    ui.label(format!("{} magnitude", r.attribute));
+                    ui.strong(number(m));
+                    ui.label(number(mean));
+                    ui.end_row();
+                }
+            });
+            if let Some(flux) = i.flux {
+                row(ui, "Flux", number(flux));
+                ui.weak(match &x.over {
+                    IntegrateOver::Plane { .. } => "Positive towards where the normal points.",
+                    _ => "Positive towards higher values of the attribute.",
+                });
+            }
+            if ui.button("Copy numbers").on_hover_text("Copy the results as text for a spreadsheet").clicked() {
+                ui.ctx().copy_text(r.text());
+            }
+        }
+    }
+}
+
 pub(crate) fn pathlines_panel(ui: &mut egui::Ui, enabled: &mut bool, p: &mut Pathlines, animated: bool) {
     enabled_row(
         ui,
@@ -938,7 +1090,7 @@ pub(crate) fn add_to_selection(session: &mut Session, target: impl Into<ModOwner
 }
 
 /// The modifiers in the order they are offered.
-pub(crate) const MODIFIERS: [NewModifier; 19] = [
+pub(crate) const MODIFIERS: [NewModifier; 20] = [
     NewModifier::ClipPlane,
     NewModifier::Mirror,
     NewModifier::Isosurface,
@@ -958,6 +1110,7 @@ pub(crate) const MODIFIERS: [NewModifier; 19] = [
     NewModifier::Outliers,
     NewModifier::Compare,
     NewModifier::Gradient,
+    NewModifier::Integrate,
 ];
 
 /// Whether what was typed narrows down to this modifier.
@@ -988,6 +1141,7 @@ pub(crate) fn modifier_text(which: NewModifier) -> (&'static str, &'static str) 
         NewModifier::Streamlines => ("Streamlines", "Lines that follow a vector, such as a velocity, through a volume mesh"),
         NewModifier::Outliers => ("Outliers", "Mark the points with broken values, far from the rest or with a value too high or too low"),
         NewModifier::Gradient => ("Gradient", "The gradient of a field on the cells, and the vorticity, Q-criterion and lambda2 of a velocity"),
+        NewModifier::Integrate => ("Integral", "The integral of a field over the data, a plane or an iso-surface: area or volume, total, mean and flux"),
         NewModifier::Compare => ("Compare", "Set an attribute against the same one of another sequence of points or of a surface"),
     }
 }
@@ -1019,10 +1173,13 @@ pub(crate) struct PanelEnv {
     pub(crate) others: Vec<(u64, String, Option<std::path::PathBuf>, Vec<String>)>,
     /// The data modifiers make on the cells (not among what a gradient can work on).
     pub(crate) made: Vec<String>,
+    /// What an integral modifier found (or why not), and whether the data is a volume mesh (a plane or an iso-surface cut it).
+    pub(crate) integral: Option<Result<std::sync::Arc<session::IntegralReport>, String>>,
+    pub(crate) has_volume: bool,
 }
 
 pub(crate) fn modifier_panel(ui: &mut egui::Ui, m: &mut Modifier, env: PanelEnv) {
-    let PanelEnv { bounds, view_dir, attrs, hist, calc_errors, has_mesh, size, quality, meshes, animated, others, made } = env;
+    let PanelEnv { bounds, view_dir, attrs, hist, calc_errors, has_mesh, size, quality, meshes, animated, others, made, integral, has_volume } = env;
     let meshes = &meshes[..];
     let (attrs, calc_errors) = (&attrs[..], &calc_errors[..]);
     let (slice, mirror) = (matches!(m.kind, ModifierKind::Slice(_)), matches!(m.kind, ModifierKind::Mirror(_)));
@@ -1050,6 +1207,7 @@ pub(crate) fn modifier_panel(ui: &mut egui::Ui, m: &mut Modifier, env: PanelEnv)
         }
         ModifierKind::Outliers(o) => return outliers_panel(ui, &mut m.enabled, o, bounds, attrs),
         ModifierKind::Gradient(g) => return gradient_panel(ui, &mut m.enabled, g, attrs, &made),
+        ModifierKind::Integrate(x) => return integrate_panel(ui, &mut m.enabled, x, attrs, integral, has_volume, bounds),
         ModifierKind::Isosurface(x) => return isosurface_panel(ui, &mut m.enabled, x, attrs),
         ModifierKind::Compare(c) => return compare_panel(ui, m.id, &mut m.enabled, c, attrs, &others, calc_errors, animated),
     };

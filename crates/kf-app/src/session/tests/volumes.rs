@@ -803,3 +803,112 @@ fn a_plot_over_a_line_reads_a_volume_where_the_line_runs_and_leaves_a_gap_outsid
     s.update_line_plot(&mut plot, &dev, &q);
     assert!((plot.samples.curves[0].values[2] - 0.6).abs() < 1e-4);
 }
+
+#[test]
+fn an_integral_modifier_adds_a_field_up_over_the_cells_a_plane_and_an_iso_surface() {
+    let Some((dev, q)) = gpu() else { return };
+    let path = swirl_file("integral");
+    let ctx = egui::Context::default();
+    let mut s = Session::new(&dev, &q);
+    s.open(&ctx, vec![path.clone()]);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].object.is_some());
+    let ds = s.datasets[0].id;
+    let update = |s: &mut Session| {
+        for _ in 0..3 {
+            s.update(&ctx, &dev, &q, 0.0)
+        }
+    };
+    update(&mut s);
+    assert!(s.datasets[0].integral_report().is_none(), "nothing is worked out until asked for");
+    s.add_modifier(ds, None, NewModifier::Integrate).unwrap();
+    // It starts on the vector there is.
+    let ModifierKind::Integrate(x) = &s.datasets[0].modifiers[0].kind else { panic!("an integral") };
+    assert_eq!(x.attribute.as_deref(), Some("u"));
+    update(&mut s);
+    // The velocity of a solid rotation over the unit cube: the integral of (-y, x, 0) is (-1/2, 1/2, 0).
+    let r = s.datasets[0].integral_report().expect("a report").expect("an integral");
+    assert!(r.volume && r.integral.count == 125 && (r.integral.measure - 1.0).abs() < 1e-5);
+    let t = &r.integral.totals;
+    assert!((t[0] + 0.5).abs() < 1e-4 && (t[1] - 0.5).abs() < 1e-4 && t[2].abs() < 1e-6, "{t:?}");
+    assert!(r.integral.flux.is_none());
+    assert!(!r.text().contains("flux") && r.text().contains("u_x\t"));
+    // A scalar: the mean of x² over the cube is a third.
+    let ModifierKind::Integrate(x) = &mut s.datasets[0].modifiers[0].kind else { panic!() };
+    x.attribute = Some("p".into());
+    update(&mut s);
+    let r = s.datasets[0].integral_report().unwrap().unwrap();
+    assert!((r.integral.means()[0] - 1.0 / 3.0).abs() < 0.01, "{:?}", r.integral.means());
+    // Through the plane x = 1/2: the flux of u is the integral of -y over it.
+    let ModifierKind::Integrate(x) = &mut s.datasets[0].modifiers[0].kind else { panic!() };
+    x.attribute = Some("u".into());
+    x.over = IntegrateOver::Plane { origin: Vec3::new(0.5, 0.5, 0.5), normal: Vec3::X };
+    update(&mut s);
+    let r = s.datasets[0].integral_report().unwrap().unwrap();
+    assert!(!r.volume && (r.integral.measure - 1.0).abs() < 1e-4);
+    assert!((r.integral.flux.unwrap() + 0.5).abs() < 1e-4, "{:?}", r.integral.flux);
+    // The other way round, the sign changes; through z = 1/2 nothing flows.
+    let ModifierKind::Integrate(x) = &mut s.datasets[0].modifiers[0].kind else { panic!() };
+    x.over = IntegrateOver::Plane { origin: Vec3::new(0.5, 0.5, 0.5), normal: -Vec3::X };
+    update(&mut s);
+    assert!((s.datasets[0].integral_report().unwrap().unwrap().integral.flux.unwrap() - 0.5).abs() < 1e-4);
+    let ModifierKind::Integrate(x) = &mut s.datasets[0].modifiers[0].kind else { panic!() };
+    x.over = IntegrateOver::Plane { origin: Vec3::new(0.5, 0.5, 0.5), normal: Vec3::Z };
+    update(&mut s);
+    assert!(s.datasets[0].integral_report().unwrap().unwrap().integral.flux.unwrap().abs() < 1e-5);
+    // Over the iso-surface where p is a quarter (near x = 1/2), towards higher p, so towards +x.
+    let ModifierKind::Integrate(x) = &mut s.datasets[0].modifiers[0].kind else { panic!() };
+    x.over = IntegrateOver::Iso { attribute: Some("p".into()), level: 0.25 };
+    update(&mut s);
+    let r = s.datasets[0].integral_report().unwrap().unwrap();
+    assert!((r.integral.measure - 1.0).abs() < 1e-3 && (r.integral.flux.unwrap() + 0.5).abs() < 1e-3, "{:?}", r.integral);
+    // A plane that misses the mesh has nothing to integrate over, and says so.
+    let ModifierKind::Integrate(x) = &mut s.datasets[0].modifiers[0].kind else { panic!() };
+    x.over = IntegrateOver::Plane { origin: Vec3::new(5.0, 0.0, 0.0), normal: Vec3::X };
+    update(&mut s);
+    assert_eq!(s.datasets[0].integral_report().unwrap().unwrap().integral.count, 0);
+    // Switching it off takes the numbers away.
+    s.datasets[0].modifiers[0].enabled = false;
+    update(&mut s);
+    assert!(s.datasets[0].integral_report().is_none());
+    std::fs::remove_dir_all(path.parent().unwrap()).ok();
+}
+
+#[test]
+fn an_integral_modifier_over_a_surface_gives_its_area_and_the_flux_of_a_vector_through_it() {
+    let Some((dev, q)) = gpu() else { return };
+    let dir = std::env::temp_dir().join(format!("kf-integral-surface-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("sheet.vtk");
+    // A sheet of 2 x 1 in the plane z = 0, wound towards +z, with s = x and a flow of (0, 0, 3) through it.
+    let vtk = "# vtk DataFile Version 3.0\nsheet\nASCII\nDATASET POLYDATA\nPOINTS 4 float\n0 0 0\n2 0 0\n2 1 0\n0 1 0\nPOLYGONS 2 8\n3 0 1 2\n3 0 2 3\nPOINT_DATA 4\nSCALARS s float 1\nLOOKUP_TABLE default\n0 2 2 0\nVECTORS flow float\n0 0 3\n0 0 3\n0 0 3\n0 0 3\n";
+    std::fs::write(&path, vtk).unwrap();
+    let ctx = egui::Context::default();
+    let mut s = Session::new(&dev, &q);
+    s.open(&ctx, vec![path]);
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].object.is_some());
+    let ds = s.datasets[0].id;
+    s.add_modifier(ds, None, NewModifier::Integrate).unwrap();
+    for _ in 0..3 {
+        s.update(&ctx, &dev, &q, 0.0);
+    }
+    // (The vector comes first.)
+    let r = s.datasets[0].integral_report().expect("a report").expect("an integral");
+    assert!(!r.volume && (r.integral.measure - 2.0).abs() < 1e-5, "{:?}", r.integral);
+    assert!((r.integral.flux.unwrap() - 6.0).abs() < 1e-4);
+    let ModifierKind::Integrate(x) = &mut s.datasets[0].modifiers[0].kind else { panic!() };
+    x.attribute = Some("s".into());
+    for _ in 0..3 {
+        s.update(&ctx, &dev, &q, 0.0);
+    }
+    // The mean of x over the sheet is 1.
+    let r = s.datasets[0].integral_report().unwrap().unwrap();
+    assert!((r.integral.means()[0] - 1.0).abs() < 1e-5 && (r.integral.totals[0] - 2.0).abs() < 1e-5, "{:?}", r.integral);
+    // A plane needs a volume mesh.
+    let ModifierKind::Integrate(x) = &mut s.datasets[0].modifiers[0].kind else { panic!() };
+    x.over = IntegrateOver::Plane { origin: Vec3::ZERO, normal: Vec3::X };
+    for _ in 0..3 {
+        s.update(&ctx, &dev, &q, 0.0);
+    }
+    assert!(s.datasets[0].integral_report().unwrap().is_err());
+    std::fs::remove_dir_all(dir).ok();
+}

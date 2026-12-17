@@ -1,7 +1,7 @@
 //! The saved session: what is open and how it is set up, written as JSON so that the next run can
 //! pick up where this one left off. Files are referenced by path, never copied.
 use crate::session::{
-    Axes, Calculator, ClipPlane, ClipShape, ColorBy, Compare, Displace, Glyphs, Gradient, IsoLevel, Isosurface, Modifier, ModifierKind, Outliers, Pathlines,
+    Axes, Calculator, ClipPlane, ClipShape, ColorBy, Compare, Displace, Glyphs, Gradient, Integrate, IntegrateOver, IsoLevel, Isosurface, Modifier, ModifierKind, Outliers, Pathlines,
     Streaklines, Streamlines, Threshold, Transform, Uncovered,
 };
 use glam::Vec3;
@@ -387,6 +387,20 @@ pub enum SavedKind {
         vector: Option<String>,
         factor: f32,
     },
+    Integrate {
+        attribute: Option<String>,
+        /// "data", "plane" or "iso".
+        #[serde(default)]
+        over: String,
+        #[serde(default)]
+        origin: [f32; 3],
+        #[serde(default)]
+        normal: [f32; 3],
+        #[serde(default)]
+        iso_attribute: Option<String>,
+        #[serde(default)]
+        level: f32,
+    },
     Gradient {
         attribute: Option<String>,
         #[serde(default)]
@@ -700,6 +714,14 @@ impl SavedModifier {
                 }
             }
             ModifierKind::Displace(x) => SavedKind::Displace { vector: x.vector.clone(), factor: x.factor },
+            ModifierKind::Integrate(x) => {
+                let (over, origin, normal, iso_attribute, level) = match &x.over {
+                    IntegrateOver::Data => ("data", Vec3::ZERO, Vec3::Z, None, 0.0),
+                    IntegrateOver::Plane { origin, normal } => ("plane", *origin, *normal, None, 0.0),
+                    IntegrateOver::Iso { attribute, level } => ("iso", Vec3::ZERO, Vec3::Z, attribute.clone(), *level),
+                };
+                SavedKind::Integrate { attribute: x.attribute.clone(), over: over.into(), origin: origin.to_array(), normal: normal.to_array(), iso_attribute, level }
+            }
             ModifierKind::Gradient(g) => SavedKind::Gradient {
                 attribute: g.attribute.clone(),
                 least_squares: g.method == kf_core::gradient::Method::LeastSquares,
@@ -751,6 +773,15 @@ impl SavedModifier {
                 },
             }),
             SavedKind::Displace { vector, factor } => ModifierKind::Displace(Displace::sanitised(vector.clone(), *factor)),
+            SavedKind::Integrate { attribute, over, origin, normal, iso_attribute, level } => {
+                let (origin, normal) = (Vec3::from(*origin), Vec3::from(*normal));
+                let over = match over.as_str() {
+                    "plane" if origin.is_finite() && normal.is_finite() && normal.length_squared() > 1e-12 => IntegrateOver::Plane { origin, normal },
+                    "iso" => IntegrateOver::Iso { attribute: iso_attribute.clone(), level: if level.is_finite() { *level } else { 0.0 } },
+                    _ => IntegrateOver::Data,
+                };
+                ModifierKind::Integrate(Integrate { attribute: attribute.clone(), over })
+            }
             SavedKind::Gradient { attribute, least_squares, q, vorticity, lambda2, divergence, tensor } => ModifierKind::Gradient(Gradient {
                 attribute: attribute.clone(),
                 method: if *least_squares { kf_core::gradient::Method::LeastSquares } else { kf_core::gradient::Method::GreenGauss },
@@ -1300,6 +1331,25 @@ mod tests {
                 outline: false,
             }),
         }
+    }
+
+    #[test]
+    fn an_integral_modifier_survives_saving_and_a_bad_plane_in_a_file_becomes_the_data() {
+        let kinds = [
+            IntegrateOver::Data,
+            IntegrateOver::Plane { origin: Vec3::new(1.0, 2.0, 3.0), normal: Vec3::Y },
+            IntegrateOver::Iso { attribute: Some("p".into()), level: 2.5 },
+        ];
+        for over in kinds {
+            let m = Modifier { id: 1, enabled: true, parent: None, kind: ModifierKind::Integrate(Integrate { attribute: Some("u".into()), over }) };
+            let saved = SavedModifier::of(&m);
+            let json = serde_json::to_string(&saved).unwrap();
+            let back: SavedModifier = serde_json::from_str(&json).unwrap();
+            assert_eq!(back.to_kind(), m.kind);
+        }
+        let flat = SavedKind::Integrate { attribute: None, over: "plane".into(), origin: [0.0; 3], normal: [0.0; 3], iso_attribute: None, level: f32::NAN };
+        let flat = SavedModifier { id: 1, parent: None, enabled: true, kind: flat };
+        assert_eq!(flat.to_kind(), ModifierKind::Integrate(Integrate { attribute: None, over: IntegrateOver::Data }));
     }
 
     #[test]
