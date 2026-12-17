@@ -488,7 +488,12 @@ fn eval(node: &Node, cols: &[&[f32]], tensors: &[[&[f32]; 9]], i: usize) -> f32 
             }
         }
         Node::Call(f, args) => {
-            let a = |k: usize| eval(&args[k], cols, tensors, i);
+            // (Each argument once: a function that uses one twice must not make a nest of them take 2^depth.)
+            let mut values = [0.0f32; 3];
+            for (v, arg) in values.iter_mut().zip(args) {
+                *v = eval(arg, cols, tensors, i);
+            }
+            let a = |k: usize| values[k];
             match f {
                 Func::Sqrt => a(0).sqrt(),
                 Func::Abs => a(0).abs(),
@@ -551,6 +556,19 @@ fn eval(node: &Node, cols: &[&[f32]], tensors: &[[&[f32]; 9]], i: usize) -> f32 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nested_calls_that_use_an_argument_twice_do_not_take_exponential_time() {
+        // Found by fuzzing: `sign`, `fract`, `clamp` and others read an argument more than once.
+        for f in ["sign(", "fract(", "mix(1, 2, ", "clamp(1, 2, ", "step(1, ", "mag(1, 2, "] {
+            let text = format!("{}1{}", f.repeat(40), ")".repeat(40));
+            let started = std::time::Instant::now();
+            if let Ok(e) = Expr::parse(&text) {
+                let _ = e.eval_columns(&[], 1);
+            }
+            assert!(started.elapsed().as_secs() < 2, "{f}: {:?}", started.elapsed());
+        }
+    }
 
     #[test]
     fn tensor_functions_take_the_name_of_a_tensor() {

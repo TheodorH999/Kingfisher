@@ -203,6 +203,10 @@ pub(crate) fn push_components(out: &mut Vec<(String, Vec<f32>)>, name: &str, nco
         return;
     }
     let n = values.len() / ncomp;
+    // (A component count that the values cannot fill is no reason to make that many attributes of nothing.)
+    if n == 0 {
+        return;
+    }
     for c in 0..ncomp {
         let suffix = if ncomp == 3 { ["x", "y", "z"][c].to_string() } else { c.to_string() };
         out.push((format!("{name}_{suffix}"), (0..n).map(|i| values[i * ncomp + c]).collect()));
