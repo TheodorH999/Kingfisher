@@ -653,7 +653,7 @@ pub fn load(path: &Path) -> Result<Geometry, LoadError> {
     if mesh.types.is_empty() {
         return err("the case has no cells");
     }
-    let mut cells = Cells { types: mesh.types.clone(), offsets: vec![0], conn: mesh.conn.clone() };
+    let mut cells = Cells { types: mesh.types.clone(), offsets: vec![0], conn: mesh.conn.clone(), grid: None };
     for &t in &mesh.types {
         let last = *cells.offsets.last().unwrap_or(&0);
         cells.offsets.push(last + kf_core::volume::nodes_of(t).unwrap_or(0));

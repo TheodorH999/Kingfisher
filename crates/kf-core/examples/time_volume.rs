@@ -1,5 +1,5 @@
 //! Dev tool: times the work done on a volume mesh of n x n x n hexahedra (default 100): iso-surface, cell data to points,
-//! a slice and a cut by a plane. Usage: time_volume [n]
+//! a slice and a cut by a plane. Usage: time_volume [n] [grid]: with `grid` the cells are kept as the dimensions of a structured grid, not listed.
 use glam::Vec3;
 use kf_core::volume::HEX;
 use kf_core::{Attribute, Volume};
@@ -34,6 +34,11 @@ fn main() {
                 ]);
             }
         }
+    }
+    if std::env::args().nth(2).is_some_and(|a| a == "grid") {
+        v.conn = Default::default();
+        v.grid = Some([p as u32; 3]);
+        println!("(kept as a grid)");
     }
     let wave: Vec<f32> = v.positions.iter().map(|q| (q.x * 9.0).sin() * (q.y * 7.0).cos() + q.z).collect();
     v.point_attrs.push(Attribute::new("wave".to_string(), wave.clone()));

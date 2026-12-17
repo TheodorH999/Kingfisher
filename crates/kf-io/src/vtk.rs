@@ -113,17 +113,29 @@ pub(crate) struct Cells {
     /// `offsets[i]..offsets[i + 1]` is the slice of `conn` for cell `i`.
     pub offsets: Vec<usize>,
     pub conn: Vec<u32>,
+    /// Set for the hexahedra of a structured grid (the number of points along each axis), which are not listed: that
+    /// would take 8 numbers for each, where the dimensions say it all. Only `len` and `build` know them; anything
+    /// else that goes through the cells one by one must call `materialize` first.
+    pub grid: Option<[usize; 3]>,
 }
 
 impl Cells {
     pub fn len(&self) -> usize {
-        self.types.len()
+        self.grid.map_or(self.types.len(), crate::grid::cell_count)
     }
     pub fn cell(&self, i: usize) -> &[u32] {
+        debug_assert!(self.grid.is_none(), "the cells of a grid are not listed");
         &self.conn[self.offsets[i]..self.offsets[i + 1]]
+    }
+    /// List the cells of a grid, as for any other mesh.
+    pub fn materialize(&mut self) {
+        if let Some(dims) = self.grid.take() {
+            *self = crate::grid::block_cells(dims);
+        }
     }
     /// Keep the cells `keep` says to keep.
     pub fn retain(&mut self, keep: &[bool]) {
+        self.materialize();
         let mut kept = Cells { offsets: vec![0], ..Default::default() };
         for i in (0..self.len()).filter(|&i| keep[i]) {
             kept.types.push(self.types[i]);
@@ -132,7 +144,9 @@ impl Cells {
         }
         *self = kept;
     }
-    pub fn append(&mut self, other: Cells) {
+    pub fn append(&mut self, mut other: Cells) {
+        self.materialize();
+        other.materialize();
         if self.offsets.is_empty() {
             self.offsets.push(0);
         }
@@ -348,7 +362,7 @@ pub fn load(path: &Path) -> Result<Geometry, LoadError> {
         if points.len() != d[0] * d[1] * d[2] {
             return err(format!("{} points for the dimensions {} x {} x {}", points.len(), d[0], d[1], d[2]));
         }
-        cells = crate::grid::block_cells(d);
+        cells = crate::grid::block_grid(d);
         structured_cells = crate::grid::cell_count(d);
         if cells.len() != structured_cells {
             // (A line or a point has no cells to show, and so no use for their data.)
@@ -388,6 +402,9 @@ pub fn load(path: &Path) -> Result<Geometry, LoadError> {
 
 /// Triangles for the surface of `cells`, as a mesh, or the points alone if there are none.
 pub(crate) fn build(points: Vec<Vec3>, cells: &Cells, data: Section) -> Geometry {
+    if let Some(dims) = cells.grid {
+        return crate::grid::structured(points, dims, data);
+    }
     let npts = points.len() as u32;
     // Cells with the same cell data may share points; others get their own copy.
     let class: Vec<u64> = (0..cells.len())
@@ -474,6 +491,28 @@ pub(crate) fn build(points: Vec<Vec3>, cells: &Cells, data: Section) -> Geometry
         face(&f, c, &mut indices);
     }
 
+    assemble(points, data, origin, indices, diagonals, VolumeParts { types: vol_types, conn: vol_conn, cells: Some(vol_cells), grid: None })
+}
+
+/// What the surface does not hold of a volume: its cells, as listed (`conn`) or as a grid, and which cells of the file
+/// they are (`None`: all, in order).
+pub(crate) struct VolumeParts {
+    pub types: Vec<u8>,
+    pub conn: Vec<u32>,
+    pub cells: Option<Vec<usize>>,
+    pub grid: Option<[u32; 3]>,
+}
+
+/// The mesh of a surface (`indices` over the vertices `origin`, each a point and the cell it belongs to) with the data
+/// of the points and cells, and the volume behind it if there is one.
+pub(crate) fn assemble(
+    points: Vec<Vec3>,
+    data: Section,
+    origin: Vec<(u32, u32)>,
+    indices: Vec<u32>,
+    diagonals: FxHashSet<(u32, u32)>,
+    parts: VolumeParts,
+) -> Geometry {
     if indices.is_empty() {
         let attrs = data.point.into_iter().map(|(n, v)| Attribute::new(n, v)).collect();
         return Geometry::Points(PointCloud { positions: points, colors: None, attrs });
@@ -490,13 +529,20 @@ pub(crate) fn build(points: Vec<Vec3>, cells: &Cells, data: Section) -> Geometry
     for ((_, v), name) in data.cell.iter().zip(&names[data.point.len()..]) {
         attrs.push(Attribute::new(name.clone(), origin.iter().map(|&(_, c)| v[c as usize]).collect()));
     }
+    let VolumeParts { types: vol_types, conn: vol_conn, cells: vol_cells, grid } = parts;
     let volume = (!vol_types.is_empty()).then(|| {
         let np = data.point.len();
         let mut v = Volume {
             point_attrs: data.point.iter().zip(&names).map(|((_, v), n)| Attribute::new(n.clone(), v.clone())).collect(),
-            cell_attrs: data.cell.iter().zip(&names[np..]).map(|((_, v), n)| Attribute::new(n.clone(), vol_cells.iter().map(|&c| v[c]).collect())).collect(),
+            cell_attrs: data
+                .cell
+                .iter()
+                .zip(&names[np..])
+                .map(|((_, v), n)| Attribute::new(n.clone(), vol_cells.as_ref().map_or_else(|| v.clone(), |cells| cells.iter().map(|&c| v[c]).collect())))
+                .collect(),
             types: Arc::new(vol_types),
             conn: Arc::new(vol_conn),
+            grid,
             positions: Arc::default(),
         };
         // The magnitudes of vectors too, so that they can be cut and thresholded by like the surface's.
@@ -672,6 +718,8 @@ mod tests {
         let v = m.volume.expect("cells");
         assert_eq!((v.types.to_vec(), v.positions.len(), v.positions[11]), (vec![12, 12], 12, Vec3::new(2.0, 1.0, 2.0)));
         assert_eq!(v.cell_attrs.iter().find(|a| a.name == "c").unwrap().values, vec![10.0, 20.0]);
+        // The cells are the dimensions, not a list of points.
+        assert_eq!((v.grid, v.conn.len(), v.cell(1).unwrap().1.to_vec()), (Some([3, 2, 2]), 0, vec![1, 2, 5, 4, 7, 8, 11, 10]));
         let r = write(
             "rg.vtk",
             b"# vtk DataFile Version 3.0\nx\nASCII\nDATASET RECTILINEAR_GRID\nDIMENSIONS 2 2 1\nX_COORDINATES 2 float\n0 4\nY_COORDINATES 2 float\n0 3\nZ_COORDINATES 1 float\n5\n",

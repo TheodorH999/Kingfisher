@@ -62,7 +62,7 @@ impl Locator {
             starts.push(at);
             let k = nodes_of(ty)?;
             let (mut a, mut b) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
-            for &i in volume.conn.get(at..at + k)? {
+            for &i in volume.nodes(at, k)?.iter() {
                 let p = *volume.positions.get(i as usize)?;
                 (a, b) = (a.min(p), b.max(p));
             }
@@ -150,7 +150,7 @@ impl Locator {
         }
         for &c in &self.items[self.offsets[at] as usize..self.offsets[at + 1] as usize] {
             let ty = v.types[c as usize];
-            let conn = &v.conn[self.starts[c as usize]..];
+            let conn = v.nodes_at(self.starts[c as usize], nodes_of(ty).unwrap_or(0));
             for tet in tets_of(ty) {
                 let nodes = tet.map(|k| conn[k]);
                 if let Some(weights) = barycentric(nodes.map(|i| v.positions[i as usize].as_dvec3()), q) {

@@ -72,7 +72,7 @@ pub fn resample(volume: &Volume, values: CellValues, keep: Option<&[bool]>, long
                 let mut corners = [DVec3::ZERO; 8];
                 for (c, &ty) in volume.types.iter().enumerate() {
                     let count = nodes_of(ty).unwrap_or(0);
-                    let Some(cell) = volume.conn.get(at..at + count) else { break };
+                    let Some(cell) = volume.nodes(at, count) else { break };
                     at += count;
                     if keep.is_some_and(|k| !k.get(c).copied().unwrap_or(false)) || count > corners.len() {
                         continue;
@@ -81,7 +81,7 @@ pub fn resample(volume: &Volume, values: CellValues, keep: Option<&[bool]>, long
                         continue;
                     }
                     let (mut lo, mut hi) = (DVec3::INFINITY, DVec3::NEG_INFINITY);
-                    for (corner, &p) in corners.iter_mut().zip(cell) {
+                    for (corner, &p) in corners.iter_mut().zip(cell.iter()) {
                         *corner = to_grid(volume.positions[p as usize]);
                         lo = lo.min(*corner);
                         hi = hi.max(*corner);

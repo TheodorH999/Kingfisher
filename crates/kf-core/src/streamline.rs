@@ -67,7 +67,7 @@ impl Locator {
             at += nodes_of(t)? as u32;
         }
         offsets.push(at);
-        if at as usize > vol.conn.len() {
+        if at as usize > vol.conn_len() {
             return None;
         }
         let kept = |c: usize| keep.is_none_or(|k| k.get(c).copied().unwrap_or(true));
@@ -75,7 +75,7 @@ impl Locator {
         let (mut lo, mut hi) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
         let mut cells = 0usize;
         let bbox = |c: usize| {
-            let nodes = &vol.conn[offsets[c] as usize..offsets[c + 1] as usize];
+            let nodes = vol.nodes_at(offsets[c] as usize, (offsets[c + 1] - offsets[c]) as usize);
             nodes.iter().fold((Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)), |(l, h), &n| {
                 let p = vol.positions.get(n as usize).copied().unwrap_or(Vec3::NAN);
                 (l.min(p), h.max(p))
@@ -139,13 +139,15 @@ impl Locator {
         if self.kept.as_deref() != keep {
             return false;
         }
-        Arc::ptr_eq(&self.vol, vol) || (self.vol.types == vol.types && self.vol.conn == vol.conn && self.vol.positions == vol.positions)
+        Arc::ptr_eq(&self.vol, vol)
+            || (self.vol.types == vol.types && self.vol.grid == vol.grid && self.vol.conn == vol.conn && self.vol.positions == vol.positions)
     }
 
     fn in_cell(&self, c: u32, p: Vec3) -> Option<Hit> {
         let c = c as usize;
         let (ty, at) = (*self.vol.types.get(c)?, self.offsets[c] as usize);
-        let node = |i: usize| self.vol.conn[at + i];
+        let cell = self.vol.nodes_at(at, nodes_of(ty).unwrap_or(0));
+        let node = |i: usize| cell[i];
         let pos = |i: usize| self.vol.positions[node(i) as usize];
         tets_of(ty).iter().find_map(|t| {
             weights(pos(t[0]), pos(t[1]), pos(t[2]), pos(t[3]), p).map(|w| Hit {
@@ -385,7 +387,7 @@ pub fn cells_to_points(vol: &Volume, values: &[f32]) -> Vec<f32> {
     for (c, &ty) in vol.types.iter().enumerate() {
         let n = nodes_of(ty).unwrap_or(0);
         let v = values.get(c).copied().unwrap_or(f32::NAN);
-        for &p in vol.conn.get(at..at + n).unwrap_or(&[]) {
+        for &p in vol.nodes(at, n).as_deref().unwrap_or(&[]) {
             if let (Some(s), Some(k)) = (sum.get_mut(p as usize), count.get_mut(p as usize))
                 && v.is_finite()
             {

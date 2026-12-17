@@ -86,7 +86,7 @@ impl Volume {
         let mut seen: HashSet<(u32, u32)> = HashSet::new();
         for &ty in self.types.iter() {
             let count = nodes_of(ty).unwrap_or(0);
-            let cell = &self.conn[at..at + count];
+            let cell = self.nodes_at(at, count);
             at += count;
             let p = |i: usize| self.positions[cell[i] as usize];
             volume.push(tets_of(ty).iter().map(|t| (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0])).dot(p(t[3]) - p(t[0])).abs() / 6.0).sum());

@@ -401,7 +401,7 @@ impl Session {
             corners: nodes.len(),
             point: nodes[corner],
             edges: edges.into_iter().map(|(a, b)| [world[a], world[b]]).collect(),
-            remeshed: picked.nodes != nodes,
+            remeshed: picked.nodes != *nodes,
         });
         Some(info)
     }

@@ -40,7 +40,7 @@ fn neighbours(v: &Volume, first_face: &[usize]) -> Vec<u32> {
     let mut at = 0usize;
     for (c, &ty) in v.types.iter().enumerate() {
         let n = nodes_of(ty).unwrap_or(0);
-        let conn = &v.conn[at..at + n];
+        let conn = v.nodes_at(at, n);
         for (k, f) in faces_of(ty).iter().enumerate() {
             let mut key = [u32::MAX; 4];
             for (slot, &i) in f.iter().enumerate() {
@@ -93,7 +93,7 @@ struct Cell {
 
 fn cell_of(v: &Volume, start: usize, ty: u8) -> Option<(Cell, Vec<DVec3>)> {
     let n = nodes_of(ty)?;
-    let p: Vec<DVec3> = v.conn[start..start + n].iter().map(|&i| v.positions[i as usize].as_dvec3()).collect();
+    let p: Vec<DVec3> = v.nodes_at(start, n).iter().map(|&i| v.positions[i as usize].as_dvec3()).collect();
     let center = p.iter().sum::<DVec3>() / n as f64;
     let mut volume = 0.0;
     let faces = faces_of(ty)
@@ -131,7 +131,7 @@ pub fn gradients(v: &Volume, field: &Field, method: Method) -> Vec<Gradient> {
     let across = if field.at_points { vec![] } else { neighbours(v, &first_face) };
     let centre = |c: usize| -> DVec3 {
         let k = nodes_of(v.types[c]).unwrap_or(1);
-        v.conn[starts[c]..starts[c] + k].iter().map(|&i| v.positions[i as usize].as_dvec3()).sum::<DVec3>() / k as f64
+        v.nodes_at(starts[c], k).iter().map(|&i| v.positions[i as usize].as_dvec3()).sum::<DVec3>() / k as f64
     };
 
     let one = |c: usize| -> Gradient {
@@ -140,7 +140,7 @@ pub fn gradients(v: &Volume, field: &Field, method: Method) -> Vec<Gradient> {
         if cell.volume.is_nan() || cell.volume <= 0.0 {
             return out;
         }
-        let nodes = &v.conn[starts[c]..];
+        let nodes = v.nodes_at(starts[c], nodes_of(v.types[c]).unwrap_or(0));
         // The value of a column on the face `f` of this cell.
         let on_face = |col: usize, f: usize, middle: DVec3, area: DVec3, slots: &[usize]| -> f64 {
             let values = field.columns[col];

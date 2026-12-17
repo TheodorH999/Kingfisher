@@ -118,7 +118,7 @@ impl Volume {
         let mut at = 0;
         for &ty in self.types.iter() {
             let n = nodes_of(ty).unwrap_or(0);
-            let points: Option<Vec<Vec3>> = self.conn.get(at..at + n).and_then(|c| c.iter().map(|&p| self.positions.get(p as usize).copied()).collect());
+            let points: Option<Vec<Vec3>> = self.nodes(at, n).and_then(|c| c.iter().map(|&p| self.positions.get(p as usize).copied()).collect());
             at += n;
             let Some(p) = points.filter(|p| !p.is_empty()) else {
                 for list in [&mut q.edge_ratio, &mut q.scaled_jacobian, &mut q.min_angle, &mut q.max_angle] {

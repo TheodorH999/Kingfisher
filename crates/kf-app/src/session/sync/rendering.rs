@@ -45,7 +45,7 @@ pub(in crate::session) fn cell_values(volume: &Volume, calcs: &[Calc], name: &st
     let mut at = 0;
     for &ty in volume.types.iter() {
         let n = kf_core::volume::nodes_of(ty).unwrap_or(0);
-        let points = volume.conn.get(at..at + n)?;
+        let points = volume.nodes(at, n)?;
         at += n;
         centres.push(points.iter().map(|&p| volume.positions[p as usize]).sum::<Vec3>() / n.max(1) as f32);
         cells.push(points);
@@ -55,7 +55,7 @@ pub(in crate::session) fn cell_values(volume: &Volume, calcs: &[Calc], name: &st
     }
     let mut count = vec![0u32; volume.positions.len()];
     for points in &cells {
-        for &p in *points {
+        for &p in points.iter() {
             count[p as usize] += 1;
         }
     }
@@ -63,7 +63,7 @@ pub(in crate::session) fn cell_values(volume: &Volume, calcs: &[Calc], name: &st
     mixed.extend(volume.cell_attrs.iter().map(|a| {
         let mut sum = vec![0.0f32; volume.positions.len()];
         for (points, v) in cells.iter().zip(&a.values) {
-            for &p in *points {
+            for &p in points.iter() {
                 sum[p as usize] += v;
             }
         }

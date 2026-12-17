@@ -298,7 +298,7 @@ fn cells_of(fmt: &Format, parent: &Node, types: Option<&Node>, fixed: u8) -> Res
     let mut offsets = Vec::with_capacity(ends.len() + 1);
     offsets.push(0);
     offsets.extend(ends);
-    Ok(Cells { types, offsets, conn })
+    Ok(Cells { types, offsets, conn, grid: None })
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -375,7 +375,7 @@ fn piece(fmt: &Format, grid: &Node, piece: &Node, kind: Kind) -> Result<(Vec<Vec
                 c.as_chunks::<3>().0.iter().map(|c| Vec3::new(c[0], c[1], c[2])).collect()
             }
         };
-        cells = crate::grid::block_cells(dims);
+        cells = crate::grid::block_grid(dims);
         ncells = crate::grid::cell_count(dims);
     }
 
@@ -432,11 +432,21 @@ type Parts = (Vec<Vec3>, Cells, Section);
 /// are one (the pieces of a parallel run meet at their borders).
 fn join(parts: Vec<Parts>, weld: bool) -> Result<Parts, LoadError> {
     let (mut points, mut cells, mut data): (Vec<Vec3>, Cells, Option<Section>) = (vec![], Cells::default(), None);
+    let single = parts.len() == 1;
     for (pts, mut cs, d) in parts {
-        let base = points.len() as u32;
-        cs.conn.iter_mut().for_each(|i| *i += base);
-        points.extend(pts);
-        cells.append(cs);
+        if single {
+            // (One piece is the file's own; a grid stays a grid.)
+            if weld {
+                cs.materialize();
+            }
+            (points, cells) = (pts, cs);
+        } else {
+            let base = points.len() as u32;
+            cs.materialize();
+            cs.conn.iter_mut().for_each(|i| *i += base);
+            points.extend(pts);
+            cells.append(cs);
+        }
         match &mut data {
             None => data = Some(d),
             Some(all) => {

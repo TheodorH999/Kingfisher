@@ -19,7 +19,7 @@ fn cell_ranges(vol: &Volume, values: &[f32]) -> Vec<[f32; 2]> {
             scope.spawn(move || {
                 for (k, slot) in chunk.iter_mut().enumerate() {
                     let c = first + k;
-                    for &p in vol.conn.get(starts[c]..starts[c + 1]).unwrap_or(&[]) {
+                    for &p in vol.nodes(starts[c], starts[c + 1] - starts[c]).as_deref().unwrap_or(&[]) {
                         let v = values.get(p as usize).copied().unwrap_or(f32::NAN);
                         if v.is_finite() {
                             *slot = [slot[0].min(v), slot[1].max(v)];
@@ -80,7 +80,7 @@ impl Volume {
         let mut at = 0;
         for (cell, &ty) in self.types.iter().enumerate() {
             let n = nodes_of(ty).unwrap_or(0);
-            let points = self.conn.get(at..at + n);
+            let points = self.nodes(at, n);
             at += n;
             let Some(points) = points else { break };
             // (A tetrahedron has a surface in it if some value is above the level and some is not.)

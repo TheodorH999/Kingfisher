@@ -127,11 +127,11 @@ fn tet_planes(p: [Vec3; 4]) -> Option<[(Vec3, f32); 4]> {
 }
 
 /// Every cell with its type and points.
-fn cells(v: &Volume) -> impl Iterator<Item = (usize, u8, &[u32])> {
+fn cells(v: &Volume) -> impl Iterator<Item = (usize, u8, kf_core::volume::Nodes<'_>)> {
     let mut at = 0;
     v.types.iter().enumerate().filter_map(move |(i, &ty)| {
         let n = nodes_of(ty)?;
-        let nodes = v.conn.get(at..at + n)?;
+        let nodes = v.nodes(at, n)?;
         at += n;
         Some((i, ty, nodes))
     })
@@ -147,7 +147,7 @@ pub fn pick_cell(v: &Volume, origin: Vec3, dir: Vec3, keep: Option<&[bool]>, pla
         }
         // The box around the cell first: most cells are nowhere near the line.
         let (mut lo, mut hi) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
-        for &n in nodes {
+        for &n in nodes.iter() {
             let p = v.positions[n as usize];
             lo = lo.min(p);
             hi = hi.max(p);

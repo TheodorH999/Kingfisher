@@ -53,8 +53,12 @@ pub struct Volume {
     pub positions: Arc<Vec<Vec3>>,
     /// Type of each cell (`TET`, `HEX`, `WEDGE` or `PYRAMID`).
     pub types: Arc<Vec<u8>>,
-    /// The points of all cells one after the other (`nodes_of(type)` each).
+    /// The points of all cells one after the other (`nodes_of(type)` each). Empty for a grid (see `grid`).
     pub conn: Arc<Vec<u32>>,
+    /// Set for a structured grid: the number of points along each axis (the points are `i + nx * (j + ny * k)`, the
+    /// first axis running fastest). Its cells are all hexahedra and follow from this, so `conn` stays empty: a grid of
+    /// ten million cells would otherwise hold 320 MB of numbers that say what the dimensions already do.
+    pub grid: Option<[u32; 3]>,
     /// Data at the points.
     pub point_attrs: Vec<Attribute>,
     /// Data on the cells (one value per entry of `types`).
@@ -98,7 +102,59 @@ pub fn polygon_edges(indices: &[u32], point_of: &[u32], diagonals: &FxHashSet<(u
 /// A corner of a cut face: where it is, as weights of the four points of its tetrahedron.
 type Corner = [f32; 4];
 
+/// The points of one cell: borrowed from `conn`, or worked out for a grid.
+pub enum Nodes<'a> {
+    Listed(&'a [u32]),
+    Grid([u32; 8]),
+}
+
+impl std::ops::Deref for Nodes<'_> {
+    type Target = [u32];
+    fn deref(&self) -> &[u32] {
+        match self {
+            Nodes::Listed(s) => s,
+            Nodes::Grid(a) => a,
+        }
+    }
+}
+
+impl<'a> IntoIterator for &'a Nodes<'_> {
+    type Item = &'a u32;
+    type IntoIter = std::slice::Iter<'a, u32>;
+    fn into_iter(self) -> Self::IntoIter {
+        (**self).iter()
+    }
+}
+
+/// The eight points of cell `c` of a grid with `dims` points, in the order of a hexahedron.
+pub fn grid_cell(dims: [u32; 3], c: usize) -> [u32; 8] {
+    let (nx, ny) = (dims[0] as usize, dims[1] as usize);
+    let (cx, cy) = ((nx - 1).max(1), (ny - 1).max(1));
+    let (i, j, k) = (c % cx, (c / cx) % cy, c / (cx * cy));
+    let at = |i: usize, j: usize, k: usize| (i + nx * (j + ny * k)) as u32;
+    [at(i, j, k), at(i + 1, j, k), at(i + 1, j + 1, k), at(i, j + 1, k), at(i, j, k + 1), at(i + 1, j, k + 1), at(i + 1, j + 1, k + 1), at(i, j + 1, k + 1)]
+}
+
 impl Volume {
+    /// The `n` points that start at `at` in the list of all cells' points (what `conn[at..at + n]` is for a mesh of
+    /// listed cells; for a grid, `at` is 8 times the cell). `None` if there are not that many.
+    pub fn nodes(&self, at: usize, n: usize) -> Option<Nodes<'_>> {
+        match self.grid {
+            None => self.conn.get(at..at.checked_add(n)?).map(Nodes::Listed),
+            Some(d) => (n == 8 && at.is_multiple_of(8) && at / 8 < self.types.len()).then(|| Nodes::Grid(grid_cell(d, at / 8))),
+        }
+    }
+
+    /// Like [`Volume::nodes`], for cells known to be there.
+    pub fn nodes_at(&self, at: usize, n: usize) -> Nodes<'_> {
+        self.nodes(at, n).expect("the cell is in the volume")
+    }
+
+    /// How many numbers the points of all cells make.
+    pub fn conn_len(&self) -> usize {
+        if self.grid.is_some() { self.types.len() * 8 } else { self.conn.len() }
+    }
+
     /// About how much memory the cells and their data take.
     pub fn byte_size(&self) -> usize {
         self.positions.len() * std::mem::size_of::<Vec3>() + self.types.len() + self.conn.len() * 4 + self.attrs_byte_size()
@@ -114,10 +170,10 @@ impl Volume {
     }
 
     /// The type and the points of cell `i`.
-    pub fn cell(&self, i: usize) -> Option<(u8, &[u32])> {
+    pub fn cell(&self, i: usize) -> Option<(u8, Nodes<'_>)> {
         let ty = *self.types.get(i)?;
-        let at: usize = self.types[..i].iter().map(|&t| nodes_of(t).unwrap_or(0)).sum();
-        Some((ty, self.conn.get(at..at + nodes_of(ty)?)?))
+        let at: usize = if self.grid.is_some() { i * 8 } else { self.types[..i].iter().map(|&t| nodes_of(t).unwrap_or(0)).sum() };
+        Some((ty, self.nodes(at, nodes_of(ty)?)?))
     }
 
     /// Whether every cell is a tetrahedron.
@@ -140,7 +196,7 @@ impl Volume {
                 .iter()
                 .map(|&ty| {
                     let n = nodes_of(ty).unwrap_or(0);
-                    let ok = self.conn[at..at + n].iter().all(|&p| inside(a.values[p as usize])) != invert;
+                    let ok = self.nodes_at(at, n).iter().all(|&p| inside(a.values[p as usize])) != invert;
                     at += n;
                     ok
                 })
@@ -157,7 +213,7 @@ impl Volume {
             let mut at = 0;
             for (c, &ty) in self.types.iter().enumerate() {
                 let count = nodes_of(ty).unwrap_or(0);
-                if !self.conn[at..at + count].iter().any(|&p| inside[p as usize]) {
+                if !self.nodes_at(at, count).iter().any(|&p| inside[p as usize]) {
                     keep[c] = false;
                 }
                 at += count;
@@ -185,7 +241,7 @@ impl Volume {
             for (slot, f) in faces_of(ty).iter().enumerate() {
                 let mut key = [u32::MAX; 4];
                 for (k, &i) in f.iter().enumerate() {
-                    key[k] = self.conn[at + i];
+                    key[k] = self.nodes_at(at, n)[i];
                 }
                 key[..f.len()].sort_unstable();
                 if open.remove(&key).is_none() {
@@ -203,12 +259,12 @@ impl Volume {
         for (c, slot) in outer {
             let c = c as usize;
             let ty = self.types[c];
-            let cell = &self.conn[starts[c]..starts[c] + nodes_of(ty).unwrap_or(0)];
+            let cell = self.nodes_at(starts[c], nodes_of(ty).unwrap_or(0));
             let mut f: Vec<u32> = faces_of(ty)[slot as usize].iter().map(|&i| cell[i]).collect();
             // Make the face point out of its cell.
             let at = |k: &[u32]| k.iter().map(|&p| self.positions[p as usize]).sum::<Vec3>() / k.len() as f32;
             let (p0, p1, p2) = (self.positions[f[0] as usize], self.positions[f[1] as usize], self.positions[f[2] as usize]);
-            if (p1 - p0).cross(p2 - p0).dot(at(&f) - at(cell)) < 0.0 {
+            if (p1 - p0).cross(p2 - p0).dot(at(&f) - at(&cell)) < 0.0 {
                 f.reverse();
             }
             for i in 2..f.len() - 1 {
@@ -274,13 +330,13 @@ impl Volume {
             let mut at = 0;
             for (ci, &ty) in self.types.iter().enumerate() {
                 let Some(count) = nodes_of(ty) else { continue };
-                let cell = &self.conn[at..at + count];
+                let cell = self.nodes_at(at, count);
                 at += count;
                 if keep.is_some_and(|k| !k[ci]) {
                     continue;
                 }
                 let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
-                for &p in cell {
+                for &p in cell.iter() {
                     lo = lo.min(s[p as usize]);
                     hi = hi.max(s[p as usize]);
                 }
@@ -399,6 +455,7 @@ mod tests {
             .map(|p| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32))
             .collect();
         Volume {
+            grid: None,
             point_attrs: vec![Attribute::new("x", positions.iter().map(|p| p.x).collect())],
             cell_attrs: vec![Attribute::new("id", vec![5.0])],
             positions: positions.into(),
@@ -449,6 +506,7 @@ mod tests {
         // Copies of a point (cells with different data) are one point to the edges.
         let positions: Vec<Vec3> = (0..3).flat_map(|x| [[0, 0], [1, 0], [1, 1], [0, 1]].map(|p| Vec3::new(x as f32, p[0] as f32, p[1] as f32))).collect();
         let two = Volume {
+            grid: None,
             cell_attrs: vec![Attribute::new("id", vec![0.0, 1.0])],
             positions: positions.into(),
             types: vec![HEX; 2].into(),
@@ -503,6 +561,7 @@ mod tests {
         // Two tetrahedra sharing the face 1-2-3.
         let positions = vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z, Vec3::ONE];
         let v = Volume {
+            grid: None,
             point_attrs: vec![Attribute::new("t", vec![0.0, 0.0, 0.0, 0.0, 9.0])],
             cell_attrs: vec![Attribute::new("id", vec![1.0, 2.0])],
             positions: positions.into(),

@@ -267,7 +267,7 @@ fn cells_to_points(volume: &Volume, per_cell: &[f32]) -> Vec<f32> {
     let mut at = 0;
     for (cell, &ty) in volume.types.iter().enumerate() {
         let n = kf_core::volume::nodes_of(ty).unwrap_or(0);
-        for &p in volume.conn.get(at..at + n).unwrap_or(&[]) {
+        for &p in volume.nodes(at, n).as_deref().unwrap_or(&[]) {
             sum[p as usize] += per_cell.get(cell).copied().unwrap_or(f32::NAN);
             count[p as usize] += 1;
         }
