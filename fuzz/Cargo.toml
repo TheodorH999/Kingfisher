@@ -1,0 +1,76 @@
+[package]
+name = "kingfisher-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+kf-io = { path = "../crates/kf-io" }
+kf-core = { path = "../crates/kf-core" }
+
+# Not a member of the program's workspace: it needs the nightly compiler.
+[workspace]
+
+[[bin]]
+name = "ply"
+path = "fuzz_targets/ply.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "vtk"
+path = "fuzz_targets/vtk.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "vtu"
+path = "fuzz_targets/vtu.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "msh"
+path = "fuzz_targets/msh.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "su2"
+path = "fuzz_targets/su2.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "stl"
+path = "fuzz_targets/stl.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "obj"
+path = "fuzz_targets/obj.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "ensight"
+path = "fuzz_targets/ensight.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "foam"
+path = "fuzz_targets/foam.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "expr"
+path = "fuzz_targets/expr.rs"
+test = false
+doc = false

@@ -18,12 +18,62 @@ mod vtu;
 #[cfg(test)]
 mod hostile;
 
-/// The most that one array of a file may inflate to (bytes). A few bytes of compressed data can stand for gigabytes,
-/// so what a file says it holds is not believed beyond this.
-pub(crate) const MAX_INFLATED: usize = 4 << 30;
+/// What a file is not believed beyond. A few bytes of compressed data can stand for gigabytes, and a few bytes that only
+/// give the sizes of a grid can stand for any number of points, so these are set by the machine (or by the user).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    /// The most that one array of a file may inflate to (bytes).
+    pub inflated: usize,
+    /// The most points a grid that is only given by its sizes may have.
+    pub grid_points: usize,
+}
 
-/// The most points a grid that is only given by its sizes may have (a few bytes of file can declare any number).
-pub(crate) const MAX_GRID_POINTS: usize = 1 << 28;
+impl Limits {
+    /// What can be set at all: below the lowest a real file does not fit, above the highest there is no protection.
+    pub const INFLATED_RANGE: (usize, usize) = (64 << 20, 64 << 30);
+    pub const GRID_POINTS_RANGE: (usize, usize) = (1 << 20, 1 << 31);
+
+    /// The limits that suit a machine with `total` bytes of memory: an array may inflate to a quarter of it, and a grid
+    /// may have as many points as take that much at about 48 bytes each (the points, the cells and their data).
+    pub fn for_memory(total: u64) -> Limits {
+        let inflated = (total / 4).clamp(256 << 20, 16 << 30) as usize;
+        Limits { inflated, grid_points: inflated / 48 }.clamped()
+    }
+
+    /// The same, brought into [`Self::INFLATED_RANGE`] and [`Self::GRID_POINTS_RANGE`].
+    pub fn clamped(self) -> Limits {
+        Limits {
+            inflated: self.inflated.clamp(Self::INFLATED_RANGE.0, Self::INFLATED_RANGE.1),
+            grid_points: self.grid_points.clamp(Self::GRID_POINTS_RANGE.0, Self::GRID_POINTS_RANGE.1),
+        }
+    }
+}
+
+impl Default for Limits {
+    /// Before anything is set: what suits a machine of 16 GB.
+    fn default() -> Self {
+        Limits { inflated: 4 << 30, grid_points: 1 << 28 }
+    }
+}
+
+static INFLATED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(4 << 30);
+static GRID_POINTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1 << 28);
+
+/// Set the limits the readers keep to (for readers that are running, from the next array on).
+pub fn set_limits(l: Limits) {
+    let l = l.clamped();
+    INFLATED.store(l.inflated, std::sync::atomic::Ordering::Relaxed);
+    GRID_POINTS.store(l.grid_points, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The limits the readers keep to now.
+pub fn limits() -> Limits {
+    Limits { inflated: INFLATED.load(std::sync::atomic::Ordering::Relaxed), grid_points: GRID_POINTS.load(std::sync::atomic::Ordering::Relaxed) }
+}
+
+pub(crate) fn max_inflated() -> usize {
+    limits().inflated
+}
 
 /// How much to reserve for a list that a file says has `n` items, when `left` bytes of the file are left to hold them:
 /// no more than they could be, so that a file that lies about its counts runs out of data, not memory.
@@ -98,6 +148,12 @@ pub fn load_lite(path: &Path) -> Result<Geometry, LoadError> {
 /// Run a reader; if it panics, that is an error of the file.
 fn guarded(read: impl FnOnce() -> Result<Geometry, LoadError> + std::panic::UnwindSafe) -> Result<Geometry, LoadError> {
     std::panic::catch_unwind(read).unwrap_or_else(|_| Err(LoadError::Format("the file could not be read (the reader failed on it)".into())))
+}
+
+/// [`load_lite`] without the net that catches a failing reader, for the fuzz targets (a panic is what they look for).
+#[doc(hidden)]
+pub fn load_unguarded(path: &Path) -> Result<Geometry, LoadError> {
+    read_file(path)
 }
 
 fn read_file(path: &Path) -> Result<Geometry, LoadError> {

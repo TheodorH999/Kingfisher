@@ -210,7 +210,7 @@ impl Format<'_> {
         let (head, _) = take(pos, 3 * hs)?;
         let blocks = self.size_field(&head);
         // No block inflates to more than the header says (nor, whatever it says, to more than a limit).
-        let limit = self.size_field(&head[hs..]).max(self.size_field(&head[2 * hs..])).min(crate::MAX_INFLATED);
+        let limit = self.size_field(&head[hs..]).max(self.size_field(&head[2 * hs..])).min(crate::max_inflated());
         if blocks > s.len() {
             return err("more compressed blocks than the file has bytes");
         }
@@ -222,7 +222,7 @@ impl Format<'_> {
         for size in sizes {
             let part = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&data[at..at + size], limit)
                 .or_else(|e| err(format!("a compressed block is broken or larger than the header says ({:?})", e.status)))?;
-            if out.len() + part.len() > crate::MAX_INFLATED {
+            if out.len() + part.len() > crate::max_inflated() {
                 return err("the data is larger than a file can be believed to hold");
             }
             out.extend(part);

@@ -39,6 +39,8 @@ pub(crate) struct App {
     pub(crate) layout: persist::Layout,
     /// The settings as last written, to write them again only when they change.
     pub(crate) last_settings: Option<persist::Settings>,
+    /// What a data file is not believed beyond (from the machine's memory, or as the user set it).
+    pub(crate) file_limits: persist::SavedLimits,
     pub(crate) viewport: Viewport,
     pub(crate) texture_id: egui::TextureId,
     pub(crate) session: Session,
@@ -242,6 +244,7 @@ impl App {
         let saved = persist::load_settings();
         let hidden_colormaps = saved.hidden_colormaps;
         let saved_layout = saved.layout;
+        let file_limits = saved.limits;
         let mut app = Self {
             add_view: false,
             close_view: None,
@@ -255,6 +258,7 @@ impl App {
             edit_layout: false,
             layout: persist::Layout { hidden: saved_layout.hidden, ..Default::default() },
             last_settings: None,
+            file_limits,
             viewport,
             texture_id,
             session: Session::new(&rs.device, &rs.queue),
@@ -320,6 +324,7 @@ impl App {
             app.welcome = true;
         }
         app.session.hidden_colormaps = hidden_colormaps;
+        app.apply_file_limits();
         app.restore_layout(rs, saved_layout);
         Some(app)
     }
@@ -652,6 +657,27 @@ impl App {
                 self.reset_layout();
             }
             ui.separator();
+            ui.label("Data files");
+            let before = self.file_limits.clone();
+            let total = self.memory.guard.total;
+            ui.checkbox(&mut self.file_limits.automatic, "Limits from this machine's memory").on_hover_text(
+                "What a data file may ask for is limited, so that a damaged or hostile file cannot use up the memory: an array may not inflate to more than the first, and a grid that is only given by its sizes may not have more points than the second",
+            );
+            if self.file_limits.automatic {
+                let l = self.file_limits.limits(total);
+                ui.weak(format!("{} per array, {} million grid points", fmt_bytes(l.inflated as u64), l.grid_points / 1_000_000));
+            } else {
+                // (Start from what the machine would give, so that the numbers are in the right place.)
+                ui.horizontal(|ui| {
+                    ui.add(egui::DragValue::new(&mut self.file_limits.inflated_mb).range(64..=65536).speed(16).suffix(" MB per array"));
+                    ui.add(egui::DragValue::new(&mut self.file_limits.grid_million).range(1..=2147).suffix(" million grid points"));
+                });
+                ui.weak("Higher limits let a file use more memory than the machine may have. Kept in these settings, not in sessions.");
+            }
+            if self.file_limits != before {
+                self.apply_file_limits();
+            }
+            ui.separator();
             if ui
                 .button("Reset Kingfisher")
                 .on_hover_text("Put every setting back to its default: the view, the look of the data, and the built-in colormaps you deleted. Your data, modifiers and own colormaps stay.")
@@ -666,9 +692,16 @@ impl App {
         self.settings_open = open;
     }
 
+    /// Give the readers the limits the settings call for.
+    pub(crate) fn apply_file_limits(&self) {
+        kf_io::set_limits(self.file_limits.limits(self.memory.guard.total));
+    }
+
     /// Every value that can be chosen in the program goes back to its default.
     fn reset_settings(&mut self) {
         self.session.hidden_colormaps.clear();
+        self.file_limits = Default::default();
+        self.apply_file_limits();
         self.save_settings();
         self.session.reset_display();
         let cam = Camera::default();
@@ -698,7 +731,7 @@ impl App {
     /// Write the settings, if they are not what was written last.
     pub(crate) fn save_settings(&mut self) {
         let layout = self.saved_layout();
-        let settings = persist::Settings { hidden_colormaps: self.session.hidden_colormaps.clone(), layout };
+        let settings = persist::Settings { hidden_colormaps: self.session.hidden_colormaps.clone(), layout, limits: self.file_limits.clone() };
         if self.last_settings.as_ref() != Some(&settings) {
             persist::save_settings(&settings);
             self.last_settings = Some(settings);

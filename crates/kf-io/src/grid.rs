@@ -17,12 +17,12 @@ pub(crate) fn cell_count(dims: [usize; 3]) -> usize {
 }
 
 /// How many points a block of `dims` has, if that is a number a file can be believed to mean (see
-/// [`crate::MAX_GRID_POINTS`]): the sizes of a grid are numbers in a header, and their product can be anything.
+/// [`crate::limits().grid_points`]): the sizes of a grid are numbers in a header, and their product can be anything.
 pub(crate) fn points_in(dims: [usize; 3]) -> Result<usize, crate::LoadError> {
     dims[0]
         .checked_mul(dims[1])
         .and_then(|n| n.checked_mul(dims[2]))
-        .filter(|&n| n <= crate::MAX_GRID_POINTS)
+        .filter(|&n| n <= crate::limits().grid_points)
         .ok_or_else(|| crate::LoadError::Format(format!("a grid of {} x {} x {} points is too large", dims[0], dims[1], dims[2])))
 }
 

@@ -62,7 +62,7 @@ pub fn numbers(times: &[(f64, PathBuf)]) -> Vec<i64> {
 // ---- reading files ----
 
 fn gunzip(b: &[u8]) -> Result<Vec<u8>, LoadError> {
-    gunzip_limited(b, crate::MAX_INFLATED)
+    gunzip_limited(b, crate::max_inflated())
 }
 
 /// The contents of a gzip file, if they are no more than `limit` bytes.

@@ -1,0 +1,8 @@
+NDIME= 2
+NELEM= 1
+5 0 1 2 0
+NPOIN= 3
+0 0 0
+1 0 1
+0 1 2
+NMARK= 0

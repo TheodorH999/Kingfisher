@@ -369,7 +369,7 @@ mod tests {
         layout.tiles = Some(tree);
         layout.hidden[2] = true;
         layout.views = vec![persist::SavedExtraView { number: 2, camera: [1.0, 2.0, 3.0, 4.0, 0.5, 0.25], ortho: true, up_axis: 1 }];
-        let json = serde_json::to_string(&persist::Settings { hidden_colormaps: vec!["x".into()], layout }).unwrap();
+        let json = serde_json::to_string(&persist::Settings { hidden_colormaps: vec!["x".into()], layout, ..Default::default() }).unwrap();
         let back: persist::Settings = serde_json::from_str(&json).unwrap();
         assert!(back.layout.tiles.as_ref().is_some_and(|t| fits(t, &[2])));
         assert_eq!((back.layout.hidden, back.layout.views[0].up_axis, back.hidden_colormaps.len()), ([false, false, true], 1, 1));

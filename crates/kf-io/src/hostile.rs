@@ -132,3 +132,17 @@ fn a_cell_number_that_no_faces_account_for_is_an_error() {
     assert!(started.elapsed().as_secs() < 5);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_limits_follow_the_memory_of_the_machine_and_stay_within_what_can_be_set() {
+    let gb = |n: u64| n << 30;
+    assert_eq!(Limits::for_memory(gb(16)), Limits { inflated: 4 << 30, grid_points: (4usize << 30) / 48 });
+    let (small, big) = (Limits::for_memory(gb(1)), Limits::for_memory(gb(1024)));
+    assert_eq!(small.inflated, 256 << 20, "no lower than a real file needs");
+    assert_eq!(big.inflated, 16 << 30, "no higher than is wise, however much memory there is");
+    assert!(small.grid_points < Limits::for_memory(gb(16)).grid_points && Limits::for_memory(gb(16)).grid_points < big.grid_points);
+    // Whatever is asked for is brought into range.
+    let wild = Limits { inflated: 0, grid_points: usize::MAX }.clamped();
+    assert_eq!((wild.inflated, wild.grid_points), (Limits::INFLATED_RANGE.0, Limits::GRID_POINTS_RANGE.1));
+    assert_eq!(Limits::default().clamped(), Limits::default());
+}

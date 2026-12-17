@@ -891,6 +891,38 @@ pub struct Settings {
     /// How the window is laid out.
     #[serde(default)]
     pub layout: Layout,
+    /// What a data file is not believed beyond.
+    #[serde(default)]
+    pub limits: SavedLimits,
+}
+
+/// The limits that the readers keep to, which are the program's own (kept with its settings, never in a session: a
+/// session that came from somebody else must not be able to raise them).
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct SavedLimits {
+    /// Taken from the machine's memory (the choice, unless the user sets them).
+    pub automatic: bool,
+    /// The most that one array of a file may inflate to, in megabytes.
+    pub inflated_mb: u32,
+    /// The most points a grid that is only given by its sizes may have, in millions.
+    pub grid_million: u32,
+}
+
+impl Default for SavedLimits {
+    fn default() -> Self {
+        Self { automatic: true, inflated_mb: 4096, grid_million: 268 }
+    }
+}
+
+impl SavedLimits {
+    /// What the readers are to keep to, on a machine with `total` bytes of memory.
+    pub fn limits(&self, total: u64) -> kf_io::Limits {
+        if self.automatic {
+            return kf_io::Limits::for_memory(total);
+        }
+        kf_io::Limits { inflated: (self.inflated_mb as usize) << 20, grid_points: (self.grid_million as usize) * 1_000_000 }.clamped()
+    }
 }
 
 /// A value that is `None` when it cannot be read, so that one thing that changed does not lose the rest of the settings.
@@ -1438,5 +1470,24 @@ mod tests {
             serde_json::from_str(r#"{"Transform":{"pivot":[0,0,0],"translate":[0,0,0],"rotation":[0,0,0,1],"scale":3.0,"show_widget":true}}"#).unwrap();
         let ModifierKind::Transform(t) = (SavedModifier { id: 1, parent: None, enabled: true, kind: old }).to_kind() else { panic!("a transform") };
         assert_eq!((t.scale, t.uniform), (Vec3::splat(3.0), true));
+    }
+
+    #[test]
+    fn the_file_limits_are_automatic_unless_set_and_set_ones_stay_in_range() {
+        // Settings from before there were limits: from the machine.
+        let old: Settings = serde_json::from_str(r#"{"hidden_colormaps":[]}"#).unwrap();
+        assert!(old.limits.automatic);
+        let gb = |n: u64| n << 30;
+        assert_eq!(old.limits.limits(gb(32)), kf_io::Limits::for_memory(gb(32)));
+        assert!(old.limits.limits(gb(8)).inflated < old.limits.limits(gb(64)).inflated);
+        // Set by the user: as set, but only within what can be set (a settings file may say anything).
+        let set = SavedLimits { automatic: false, inflated_mb: 1000, grid_million: 50 };
+        assert_eq!(set.limits(gb(2)), kf_io::Limits { inflated: 1000 << 20, grid_points: 50_000_000 });
+        let wild = SavedLimits { automatic: false, inflated_mb: 0, grid_million: u32::MAX };
+        let l = wild.limits(gb(2));
+        assert_eq!((l.inflated, l.grid_points), (kf_io::Limits::INFLATED_RANGE.0, kf_io::Limits::GRID_POINTS_RANGE.1));
+        // They survive the file.
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&Settings { limits: set.clone(), ..Default::default() }).unwrap()).unwrap();
+        assert_eq!(back.limits, set);
     }
 }
