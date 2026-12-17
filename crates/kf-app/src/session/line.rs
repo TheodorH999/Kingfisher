@@ -1,7 +1,10 @@
 //! Plot over line: the values of datasets at evenly spaced places along a ruler.
 use super::sync::rendering::cell_values;
 use super::*;
-use crate::line_plot::{Curve, LinePlot, Samples};
+use crate::line_plot::{Curve, LinePlot, MAX_KEPT, Samples, Sweep};
+
+/// How long a frame is waited for while the timeline is stepped through before it is left out.
+const SWEEP_PATIENCE_SECONDS: u64 = 30;
 use glam::Vec3;
 use kf_core::locate::Locator;
 use std::hash::{Hash, Hasher};
@@ -48,6 +51,7 @@ impl Session {
         }
         let key = h.finish();
         if plot.key == Some(key) {
+            self.step_line_sweep(plot);
             return;
         }
         let time = self.line_time(plot);
@@ -65,6 +69,46 @@ impl Session {
         // (The present is not also in the past.)
         plot.history.retain(|p| Some(p.time) != time);
         plot.samples = self.sample_line(plot, a, b, device, queue);
+        self.step_line_sweep(plot);
+    }
+
+    /// Step through the timeline to sample the line at every frame: the plot keeps what it finds, and the timeline goes back
+    /// to where it was.
+    pub fn start_line_sweep(&mut self, plot: &mut LinePlot) {
+        let of = self.timeline.times.len();
+        if of < 2 {
+            return;
+        }
+        self.timeline.playing = false;
+        plot.sweep = Some(Sweep { target: 0, of, original: self.timeline.cur, since: std::time::Instant::now() });
+        plot.keep = plot.keep.max(of.min(MAX_KEPT));
+        self.timeline.cur = 0;
+    }
+
+    pub fn stop_line_sweep(&mut self, plot: &mut LinePlot) {
+        if let Some(sweep) = plot.sweep.take() {
+            self.timeline.cur = sweep.original.min(self.timeline.times.len().saturating_sub(1));
+        }
+    }
+
+    /// One step of the sweep: once the frame that is wanted has been sampled (or has not come for a long time), the next.
+    fn step_line_sweep(&mut self, plot: &mut LinePlot) {
+        let Some(sweep) = &mut plot.sweep else { return };
+        let wanted = self.timeline.times.get(sweep.target).copied();
+        if wanted.is_none() || self.timeline.times.len() != sweep.of {
+            self.stop_line_sweep(plot);
+            return;
+        }
+        if plot.time != wanted && sweep.since.elapsed().as_secs() < SWEEP_PATIENCE_SECONDS {
+            return;
+        }
+        sweep.target += 1;
+        sweep.since = std::time::Instant::now();
+        if sweep.target >= sweep.of {
+            self.stop_line_sweep(plot);
+        } else {
+            self.timeline.cur = sweep.target;
+        }
     }
 
     fn sample_line(&self, plot: &mut LinePlot, a: Vec3, b: Vec3, device: &wgpu::Device, queue: &wgpu::Queue) -> Samples {

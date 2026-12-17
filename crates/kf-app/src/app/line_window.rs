@@ -194,9 +194,27 @@ impl App {
                         });
                         if plot.view != line_plot::TimeView::Now {
                             ui.add(egui::DragValue::new(&mut plot.keep).range(1..=line_plot::MAX_KEPT).prefix("last ").suffix(" times"))
-                                .on_hover_text("How many of the times before the current one are shown. They are what the line had when the timeline was there: play or step through the frames to fill them in");
-                            if ui.button("Forget").on_hover_text("Clear the times before").clicked() {
+                                .on_hover_text("How many times are shown, the nearest to the current one. They are what the line had when the timeline was there: play or step through the frames, or sample all of them");
+                            if ui.button("Forget").on_hover_text("Clear the times kept").clicked() {
                                 plot.history.clear();
+                            }
+                            match plot.sweep.as_ref().map(|s| (s.target, s.of)) {
+                                Some((at, of)) => {
+                                    ui.label(format!("Sampling frame {} of {of}", at + 1));
+                                    if ui.button("Stop").clicked() {
+                                        self.session.stop_line_sweep(&mut plot);
+                                    }
+                                    ui.ctx().request_repaint();
+                                }
+                                None => {
+                                    if ui
+                                        .add_enabled(self.session.timeline.times.len() > 1, egui::Button::new("Sample all frames"))
+                                        .on_hover_text("Step the timeline through every frame to fill in all the times, then return to this one")
+                                        .clicked()
+                                    {
+                                        self.session.start_line_sweep(&mut plot);
+                                    }
+                                }
                             }
                         }
                     });

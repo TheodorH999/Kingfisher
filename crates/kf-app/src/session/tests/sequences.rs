@@ -614,6 +614,25 @@ fn a_plot_over_a_line_keeps_what_the_line_had_at_the_times_before() {
     at(&mut s, 1, &mut plot);
     assert_eq!(plot.past().iter().map(|(p, _)| p.time).collect::<Vec<_>>(), vec![1]);
     assert_eq!(plot.history.len(), 2, "3 was remembered, 2 is the present");
+    // Sampling all the frames steps the timeline through them and puts it back.
+    plot.history.clear();
+    s.start_line_sweep(&mut plot);
+    assert!(plot.sweep.is_some());
+    for _ in 0..200 {
+        s.update(&ctx, &dev, &q, 0.0);
+        s.update_line_plot(&mut plot, &dev, &q);
+        if plot.sweep.is_none() {
+            break;
+        }
+    }
+    assert!(plot.sweep.is_none(), "the sweep ends");
+    assert_eq!(s.timeline.cur, 1, "the timeline is where it was");
+    pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].shown == Some(1));
+    s.update_line_plot(&mut plot, &dev, &q);
+    assert_eq!(plot.time, Some(2));
+    assert_eq!(plot.history.iter().map(|p| (p.time, p.samples.curves[0].values[0])).collect::<Vec<_>>(), vec![(1, 10.0), (3, 30.0)]);
+    // The 3D view has the times on both sides of the present, oldest first.
+    assert_eq!(plot.around().iter().map(|(p, _)| p.time).collect::<Vec<_>>(), vec![1, 3]);
     // A different line is another plot: what was kept does not belong to it.
     s.rulers[0].b = Vec3::new(0.2, 0.1, 0.1);
     s.update_line_plot(&mut plot, &dev, &q);

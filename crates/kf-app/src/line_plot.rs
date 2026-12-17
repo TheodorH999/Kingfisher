@@ -201,6 +201,18 @@ pub struct LinePlot {
     /// How the 3D view is turned.
     pub yaw: f32,
     pub pitch: f32,
+    /// Set while the timeline is being stepped through to sample every frame.
+    pub sweep: Option<Sweep>,
+}
+
+/// Stepping through the frames of the timeline to fill the times before and after: which frame is wanted, where the
+/// timeline was, and since when this one has been waited for (a frame that cannot be read is given up on).
+#[derive(Clone, Debug)]
+pub struct Sweep {
+    pub target: usize,
+    pub of: usize,
+    pub original: usize,
+    pub since: std::time::Instant,
 }
 
 pub const DEFAULT_YAW: f32 = -0.55;
@@ -228,6 +240,19 @@ impl LinePlot {
         before.enumerate().map(|(i, p)| (p, 0.75 * (keep - i) as f32 / (keep + 1) as f32)).collect()
     }
 
+    /// The times kept that are nearest to the current one, before it and after it, the oldest first, with how strongly
+    /// they are drawn (the further from now the fainter): what the 3D view shows once the frames have been sampled.
+    pub fn around(&self) -> Vec<(&Past, f32)> {
+        let now = self.time.unwrap_or(0);
+        let keep = self.keep.clamp(1, MAX_KEPT);
+        let mut near: Vec<&Past> = self.history.iter().collect();
+        near.sort_by_key(|p| (p.time - now).abs());
+        near.truncate(keep);
+        let mut ranked: Vec<(&Past, f32)> = near.into_iter().enumerate().map(|(i, p)| (p, 0.75 * (keep - i) as f32 / (keep + 1) as f32)).collect();
+        ranked.sort_by_key(|(p, _)| p.time);
+        ranked
+    }
+
     pub fn new(ruler: u64, spec: Spec) -> Self {
         Self {
             ruler,
@@ -245,6 +270,7 @@ impl LinePlot {
             shape: None,
             yaw: DEFAULT_YAW,
             pitch: DEFAULT_PITCH,
+            sweep: None,
         }
     }
 }
@@ -402,7 +428,7 @@ pub fn draw_waterfall(ui: &mut egui::Ui, plot: &mut LinePlot, datasets: usize, n
     if response.double_clicked() {
         (plot.yaw, plot.pitch) = (DEFAULT_YAW, DEFAULT_PITCH);
     }
-    let past = plot.past();
+    let past = plot.around();
     let s = &plot.samples;
     let length = s.distance.last().copied().unwrap_or(0.0);
     let range = plot.y_range.filter(|r| r.1 > r.0).or_else(|| auto_range(s, &past, None));
@@ -412,11 +438,12 @@ pub fn draw_waterfall(ui: &mut egui::Ui, plot: &mut LinePlot, datasets: usize, n
     };
     // The slices, the oldest first. Time is its own number when the frames are not evenly spaced; the box is as deep
     // as the span, or square if there is only one time.
-    let mut slices: Vec<(i64, &Samples, f32)> = past.iter().rev().map(|(p, k)| (p.time, &p.samples, *k)).collect();
+    let mut slices: Vec<(i64, &Samples, f32)> = past.iter().map(|(p, k)| (p.time, &p.samples, *k)).collect();
     let now = plot.time.unwrap_or(0);
-    slices.push((now, s, 1.0));
-    let first = slices[0].0;
-    let span = (now - first).max(0) as f32;
+    let at = slices.partition_point(|s| s.0 < now);
+    slices.insert(at, (now, s, 1.0));
+    let (first, last) = (slices[0].0, slices[slices.len() - 1].0);
+    let span = (last - first).max(0) as f32;
     // The box is 1 wide, 0.6 high and as deep as it is wide at most.
     let (w, h, depth) = (1.0f32, 0.6f32, if span > 0.0 { 0.9 } else { 0.0 });
     let (sy, cy) = plot.yaw.sin_cos();
@@ -434,7 +461,7 @@ pub fn draw_waterfall(ui: &mut egui::Ui, plot: &mut LinePlot, datasets: usize, n
     };
     let along = |d: f32| d / length * w;
     let up = |v: f32| (v - lo_y) / (hi_y - lo_y) * h;
-    let depth_of = |t: i64| if span > 0.0 { (now - t) as f32 / span * depth } else { 0.0 };
+    let depth_of = |t: i64| if span > 0.0 { (last - t) as f32 / span * depth } else { 0.0 };
     let frame = Stroke::new(1.0, ink.gamma_multiply(0.45));
     let faint = Stroke::new(1.0, ink.gamma_multiply(0.2));
     // The floor and the back wall of the box, with the ticks of the distance and the value.
@@ -461,7 +488,7 @@ pub fn draw_waterfall(ui: &mut egui::Ui, plot: &mut LinePlot, datasets: usize, n
     painter.text(project(w, 0.0, 0.0) + vec2(6.0, 4.0), egui::Align2::LEFT_TOP, "distance", font.clone(), ink);
     if span > 0.0 {
         painter.text(project(w, 0.0, depth) + vec2(6.0, 0.0), egui::Align2::LEFT_CENTER, format!("time {first}"), font.clone(), ink);
-        painter.text(project(w, 0.0, 0.0) + vec2(6.0, 18.0), egui::Align2::LEFT_TOP, format!("now {now}"), font.clone(), ink);
+        painter.text(project(w, 0.0, 0.0) + vec2(6.0, 18.0), egui::Align2::LEFT_TOP, format!("time {last}"), font.clone(), ink);
     }
     // The oldest (furthest) first, so that the nearer curves are drawn over them.
     for (t, samples, strength) in &slices {
