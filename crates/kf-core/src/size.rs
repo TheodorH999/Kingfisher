@@ -2,7 +2,6 @@
 use crate::volume::{faces_of, nodes_of, tets_of};
 use crate::{Attribute, Volume, build_edges};
 use glam::Vec3;
-use std::collections::HashSet;
 
 /// The smallest, largest and average of a list of values.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -81,32 +80,28 @@ impl Volume {
     /// Volume and edge lengths of every cell.
     pub fn cell_sizes(&self) -> CellSizes {
         let n = self.cell_count();
-        let (mut volume, mut min_edge, mut max_edge) = (Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n));
-        let mut at = 0;
-        let mut seen: HashSet<(u32, u32)> = HashSet::new();
-        for &ty in self.types.iter() {
-            let count = nodes_of(ty).unwrap_or(0);
-            let cell = self.nodes_at(at, count);
-            at += count;
-            let p = |i: usize| self.positions[cell[i] as usize];
-            volume.push(tets_of(ty).iter().map(|t| (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0])).dot(p(t[3]) - p(t[0])).abs() / 6.0).sum());
-            // The edges are the sides of the faces, each counted once.
-            seen.clear();
-            let (mut lo, mut hi) = (f32::INFINITY, 0.0f32);
-            for face in faces_of(ty) {
-                for k in 0..face.len() {
-                    let (a, b) = (cell[face[k]], cell[face[(k + 1) % face.len()]]);
-                    if seen.insert((a.min(b), a.max(b))) {
-                        let l = (self.positions[a as usize] - self.positions[b as usize]).length();
+        let starts = self.cell_starts();
+        let rows: Vec<[f32; 3]> = crate::par::ranges(n, |r| {
+            r.map(|c| {
+                let ty = self.types[c];
+                let count = nodes_of(ty).unwrap_or(0);
+                let cell = self.nodes_at(starts[c], count);
+                let p = |i: usize| self.positions[cell[i] as usize];
+                let volume = tets_of(ty).iter().map(|t| (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0])).dot(p(t[3]) - p(t[0])).abs() / 6.0).sum();
+                // The edges are the sides of the faces (an edge met twice does not change the shortest or the longest).
+                let (mut lo, mut hi) = (f32::INFINITY, 0.0f32);
+                for face in faces_of(ty) {
+                    for k in 0..face.len() {
+                        let l = (self.positions[cell[face[k]] as usize] - self.positions[cell[face[(k + 1) % face.len()]] as usize]).length();
                         lo = lo.min(l);
                         hi = hi.max(l);
                     }
                 }
-            }
-            min_edge.push(if lo.is_finite() { lo } else { 0.0 });
-            max_edge.push(hi);
-        }
-        CellSizes { volume, min_edge, max_edge }
+                [volume, if lo.is_finite() { lo } else { 0.0 }, hi]
+            })
+            .collect()
+        });
+        CellSizes { volume: rows.iter().map(|r| r[0]).collect(), min_edge: rows.iter().map(|r| r[1]).collect(), max_edge: rows.iter().map(|r| r[2]).collect() }
     }
 
     /// The same cells with the sizes of the cells added as data on the cells.

@@ -64,4 +64,31 @@ fn perf_a_big_volume_in_the_session() {
         });
     }
     step(&mut s, "quality", NewModifier::Quality, &|_| {});
+    step(&mut s, "size", NewModifier::Size, &|_| {});
+    if let Some(a) = attr {
+        let range = s.datasets[0].attribute_ranges().into_iter().find(|r| r.0 == a).map(|r| r.1).unwrap_or((0.0, 1.0));
+        let middle = (range.0 + range.1) * 0.5;
+        step(&mut s, "threshold (upper half)", NewModifier::Threshold, &|m| {
+            if let ModifierKind::Threshold(t) = &mut m.kind {
+                (t.attribute, t.lo, t.hi) = (Some(a.clone()), middle, range.1);
+            }
+        });
+        step(&mut s, "integral over the cells", NewModifier::Integrate, &|m| {
+            if let ModifierKind::Integrate(x) = &mut m.kind {
+                x.attribute = Some(a.clone());
+            }
+        });
+        step(&mut s, "integral over a plane", NewModifier::Integrate, &|m| {
+            if let ModifierKind::Integrate(x) = &mut m.kind {
+                x.attribute = Some(a.clone());
+                x.over = IntegrateOver::Plane { origin: Vec3::splat(0.5), normal: Vec3::X };
+            }
+        });
+        step(&mut s, "integral over an iso-surface", NewModifier::Integrate, &|m| {
+            if let ModifierKind::Integrate(x) = &mut m.kind {
+                x.attribute = Some(a.clone());
+                x.over = IntegrateOver::Iso { attribute: Some(a.clone()), level: middle };
+            }
+        });
+    }
 }
