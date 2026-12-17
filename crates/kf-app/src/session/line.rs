@@ -8,7 +8,7 @@ use std::hash::{Hash, Hasher};
 impl Session {
     /// The ruler whose line is plotted, if it is still there.
     pub fn line_of(&self, ruler: u64) -> Option<(Vec3, Vec3)> {
-        self.rulers.iter().find(|r| r.id == ruler && r.corner.is_none()).map(|r| (r.a, r.b))
+        self.rulers.iter().find(|r| r.id == ruler && r.line && r.corner.is_none()).map(|r| (r.a, r.b))
     }
 
     /// The attributes the datasets offer for the plot: what they hold, and what modifiers made of them.

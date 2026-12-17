@@ -451,6 +451,8 @@ pub(crate) enum Icon {
     Plot,
     /// The values along a line (a plot with the line they are read on).
     LinePlot,
+    /// A line to plot along: a dashed stroke with a dot at either end.
+    Line,
     /// A command of the command palette (a prompt).
     Command,
     /// A file from the list of those opened before (a page with a clock).
@@ -635,6 +637,12 @@ pub(crate) fn paint_icon(ui: &egui::Ui, rect: egui::Rect, kind: Icon) {
                 let len = if k % 2 == 0 { 3.2 } else { 2.0 };
                 painter.line_segment([p0, p0 + egui::vec2(len * 0.7, len * 0.7)], Stroke::new(1.0, orange));
             }
+        }
+        Icon::Line => {
+            let orange = Color32::from_rgb(240, 150, 90);
+            painter.line_segment([at(3.0, 13.0), at(13.0, 3.0)], Stroke::new(1.6, orange));
+            dot(painter, at(3.0, 13.0), 1.9, orange);
+            dot(painter, at(13.0, 3.0), 1.9, orange);
         }
         Icon::Protractor => {
             // A half disc with ticks around its rim.

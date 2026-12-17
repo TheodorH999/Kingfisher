@@ -67,6 +67,9 @@ pub struct SavedRuler {
     /// Set for a protractor.
     #[serde(default)]
     pub corner: Option<[f32; 3]>,
+    /// Set for a line to plot along (a ruler that shows no length).
+    #[serde(default)]
+    pub line: bool,
     pub visible: bool,
     /// Its color; older sessions have none, and the ruler gets a new one.
     #[serde(default)]
@@ -1188,6 +1191,7 @@ mod tests {
                 a: [0.0, 1.0, 2.0],
                 b: [3.0, 1.0, 2.0],
                 corner: Some([0.0, 0.0, 2.0]),
+                line: false,
                 visible: false,
                 color: Some([10, 200, 30]),
                 group: None,

@@ -181,6 +181,33 @@ fn rulers_have_a_length_and_are_saved_with_the_session() {
 }
 
 #[test]
+fn a_line_is_a_ruler_that_shows_no_length_and_is_what_a_plot_over_a_line_runs_along() {
+    let Some((dev, q)) = gpu() else { return };
+    let ctx = egui::Context::default();
+    let mut s = Session::new(&dev, &q);
+    let ruler = s.add_ruler(Vec3::ZERO, Vec3::X);
+    let line = s.add_line(Vec3::ZERO, Vec3::Y);
+    let name = |s: &Session, id: u64| s.rulers.iter().find(|r| r.id == id).unwrap().name.clone();
+    assert_eq!((name(&s, ruler), name(&s, line)), (format!("Ruler {ruler}"), format!("Line {line}")));
+    assert!(s.line_of(ruler).is_none() && s.line_of(line).is_some(), "only a line is plotted along");
+    // A ruler becomes a line, and its default name goes along; a name that was chosen stays.
+    s.rulers[0].set_line(true);
+    assert_eq!((name(&s, ruler), s.line_of(ruler).is_some()), (format!("Line {ruler}"), true));
+    s.rulers[0].name = "inlet".into();
+    s.rulers[0].set_line(false);
+    assert_eq!((name(&s, ruler), s.line_of(ruler).is_some()), ("inlet".to_string(), false));
+    s.rulers[0].set_line(true);
+    // Saved with the session, and a protractor never becomes one.
+    let saved = s.capture();
+    let mut t = Session::new(&dev, &q);
+    t.restore(&ctx, &saved);
+    assert_eq!(t.rulers.iter().map(|r| (r.kind(), r.line)).collect::<Vec<_>>(), [("Line", true), ("Line", true)]);
+    let p = t.add_protractor(Vec3::ZERO, Vec3::X, Vec3::Y);
+    t.rulers.iter_mut().find(|r| r.id == p).unwrap().set_line(true);
+    assert_eq!(t.rulers.iter().find(|r| r.id == p).unwrap().kind(), "Protractor");
+}
+
+#[test]
 fn edit_states_can_be_put_back_exactly_and_ignore_what_is_only_ui() {
     let Some((dev, q)) = gpu() else { return };
     let dir = std::env::temp_dir().join(format!("kf-undo-{}", std::process::id()));

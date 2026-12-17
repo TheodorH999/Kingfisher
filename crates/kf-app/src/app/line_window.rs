@@ -24,7 +24,7 @@ impl App {
                 let mut e = a;
                 a[axis] = b.min[axis];
                 e[axis] = b.max[axis];
-                let id = self.session.add_ruler(a, e);
+                let id = self.session.add_line(a, e);
                 self.selected_ruler = Some(id);
                 id
             }

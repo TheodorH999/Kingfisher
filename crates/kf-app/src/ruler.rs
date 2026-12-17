@@ -93,6 +93,10 @@ pub fn show(ui: &egui::Ui, camera: &Camera, area: Rect, r: &mut Ruler, selected:
         crate::dot(&painter, p, HANDLE, if hot[i] { Color32::WHITE } else { colour });
         painter.circle_stroke(p, HANDLE, Stroke::new(if selected { 2.0 } else { 1.5 }, ring));
     }
+    // (A line shows no reading.)
+    if text.is_empty() {
+        return grabbed;
+    }
     let galley = painter.layout_no_wrap(text.to_owned(), FontId::monospace(12.0), Color32::WHITE);
     let centre = match at.get(2) {
         // The angle, just outside the middle of its arc.
@@ -138,6 +142,7 @@ mod tests {
             a: Vec3::new(1.0, 2.0, 3.0),
             b: Vec3::new(4.0, 6.0, 3.0),
             corner: None,
+            line: false,
             visible: true,
             color: [255; 3],
             group: None,
@@ -155,6 +160,7 @@ mod tests {
             a: corner + a,
             b: corner + b,
             corner: Some(corner),
+            line: false,
             visible: true,
             color: [255; 3],
             group: None,

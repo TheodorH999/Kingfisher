@@ -161,6 +161,7 @@ impl Session {
             a: r.a.to_array(),
             b: r.b.to_array(),
             corner: r.corner.map(|c| c.to_array()),
+            line: r.line,
             visible: r.visible,
             color: Some(r.color),
             group: r.group,
@@ -266,6 +267,7 @@ impl Session {
                 a: Vec3::from(r.a),
                 b: Vec3::from(r.b),
                 corner: r.corner.map(Vec3::from),
+                line: r.line,
                 visible: r.visible,
                 color: r.color.unwrap_or_else(|| ruler_color(*id)),
                 group: r.group,
@@ -373,7 +375,7 @@ impl Session {
             let (a, b) = (Vec3::from(r.a), Vec3::from(r.b));
             let corner = r.corner.map(Vec3::from);
             if a.is_finite() && b.is_finite() && corner.is_none_or(Vec3::is_finite) {
-                let id = self.add_measure(corner, a, b);
+                let id = self.add_measure(corner, r.line && corner.is_none(), a, b);
                 if let Some(x) = self.rulers.iter_mut().find(|x| x.id == id) {
                     x.name = r.name.clone();
                     x.visible = r.visible;

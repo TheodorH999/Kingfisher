@@ -35,6 +35,8 @@ pub struct Ruler {
     pub a: Vec3,
     pub b: Vec3,
     pub corner: Option<Vec3>,
+    /// A plain line (to plot along): it has no length shown, and is not called a ruler.
+    pub line: bool,
     pub visible: bool,
     /// The color it is drawn in (sRGB).
     pub color: [u8; 3],
@@ -80,7 +82,25 @@ impl Ruler {
 
     /// What it is, for lists and headings.
     pub fn kind(&self) -> &'static str {
-        if self.corner.is_some() { "Protractor" } else { "Ruler" }
+        if self.corner.is_some() {
+            "Protractor"
+        } else if self.line {
+            "Line"
+        } else {
+            "Ruler"
+        }
+    }
+
+    /// Make a ruler a line or a line a ruler. A name it was given by default goes along with it.
+    pub fn set_line(&mut self, line: bool) {
+        if self.corner.is_some() || self.line == line {
+            return;
+        }
+        let old = format!("{} {}", self.kind(), self.id);
+        self.line = line;
+        if self.name == old {
+            self.name = format!("{} {}", self.kind(), self.id);
+        }
     }
 
     /// The angle of a protractor in degrees, 0 to 180. `None` for a ruler, or while an arm has no length.
@@ -95,18 +115,23 @@ impl Ruler {
 impl Session {
     /// Put a ruler between two points; returns its id.
     pub fn add_ruler(&mut self, a: Vec3, b: Vec3) -> u64 {
-        self.add_measure(None, a, b)
+        self.add_measure(None, false, a, b)
+    }
+
+    /// Put a line (to plot along) between two points; returns its id.
+    pub fn add_line(&mut self, a: Vec3, b: Vec3) -> u64 {
+        self.add_measure(None, true, a, b)
     }
 
     /// Put a protractor with its corner and the ends of its arms there; returns its id.
     pub fn add_protractor(&mut self, corner: Vec3, a: Vec3, b: Vec3) -> u64 {
-        self.add_measure(Some(corner), a, b)
+        self.add_measure(Some(corner), false, a, b)
     }
 
-    pub(in crate::session) fn add_measure(&mut self, corner: Option<Vec3>, a: Vec3, b: Vec3) -> u64 {
+    pub(in crate::session) fn add_measure(&mut self, corner: Option<Vec3>, line: bool, a: Vec3, b: Vec3) -> u64 {
         let id = self.next_ruler;
         self.next_ruler += 1;
-        let mut r = Ruler { id, name: String::new(), a, b, corner, visible: true, color: ruler_color(id), group: None, place: Place::End };
+        let mut r = Ruler { id, name: String::new(), a, b, corner, line, visible: true, color: ruler_color(id), group: None, place: Place::End };
         r.name = format!("{} {id}", r.kind());
         self.status = format!("Added {}", r.name);
         self.rulers.push(r);

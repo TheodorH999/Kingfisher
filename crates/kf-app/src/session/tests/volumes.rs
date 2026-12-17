@@ -758,7 +758,7 @@ fn a_plot_over_a_line_reads_a_volume_where_the_line_runs_and_leaves_a_gap_outsid
     pump(&mut s, &ctx, &dev, &q, 0.0, |s| s.datasets[0].object.is_some());
     let ds = s.datasets[0].id;
     // From inside the box, out of it at the far side: u_y = x there.
-    let ruler = s.add_ruler(glam::Vec3::new(0.1, 0.5, 0.5), glam::Vec3::new(1.5, 0.5, 0.5));
+    let ruler = s.add_line(glam::Vec3::new(0.1, 0.5, 0.5), glam::Vec3::new(1.5, 0.5, 0.5));
     assert_eq!(s.line_of(ruler), Some((glam::Vec3::new(0.1, 0.5, 0.5), glam::Vec3::new(1.5, 0.5, 0.5))));
     assert!(s.line_is_volume(ds));
     assert!(s.line_attributes(ds).iter().any(|n| n == "u_y"));

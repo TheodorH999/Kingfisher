@@ -5,6 +5,9 @@ use std::collections::HashMap;
 
 /// What a ruler or protractor measures, as written.
 pub(crate) fn reading(r: &Ruler) -> String {
+    if r.line {
+        return String::new();
+    }
     if r.corner.is_none() {
         return length_text(r.length());
     }
@@ -61,7 +64,17 @@ pub(crate) fn ruler_rows(
                 gutter(ui);
             }
             member_indent(ui, look.depth);
-            icon(ui, if r.corner.is_some() { Icon::Protractor } else { Icon::Ruler }).on_hover_text(r.kind());
+            icon(
+                ui,
+                if r.corner.is_some() {
+                    Icon::Protractor
+                } else if r.line {
+                    Icon::Line
+                } else {
+                    Icon::Ruler
+                },
+            )
+            .on_hover_text(r.kind());
             // Its color, as in the views.
             let (swatch, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
             ui.painter().circle_filled(swatch.center(), 4.0, egui::Color32::from_rgb(r.color[0], r.color[1], r.color[2]));
@@ -89,8 +102,7 @@ pub(crate) fn ruler_rows(
 
 /// The properties of a ruler or protractor: its name, its points, and what it measures.
 pub(crate) fn ruler_panel(ui: &mut egui::Ui, r: &mut Ruler) -> bool {
-    let kind = r.kind();
-    ui.heading(kind);
+    ui.heading(r.kind());
     ui.horizontal(|ui| {
         ui.label("Name");
         ui.text_edit_singleline(&mut r.name);
@@ -118,14 +130,27 @@ pub(crate) fn ruler_panel(ui: &mut egui::Ui, r: &mut Ruler) -> bool {
             ui.label(format!("Arms {} and {}", length_text(c.distance(r.a)), length_text(c.distance(r.b))));
         }
         None => {
-            ui.label(format!("Length {}", reading(r)));
-            plot = ui.button("Plot over this line").on_hover_text("Values of the data along the line, to compare with a reference").clicked();
+            if !r.line {
+                ui.label(format!("Length {}", reading(r)));
+            }
+            let hint = if r.line {
+                "Values of the data along the line, to compare with a reference"
+            } else {
+                "Make this ruler a line (it then shows no length) and plot the values of the data along it"
+            };
+            if ui.button("Plot over this line").on_hover_text(hint).clicked() {
+                r.set_line(true);
+                plot = true;
+            }
+            if r.line && ui.button("Make it a ruler").on_hover_text("Show its length again").clicked() {
+                r.set_line(false);
+            }
         }
     }
     ui.weak(format!(
         "Drag the {} in the viewport; hold Ctrl (or Cmd) to snap to the nearest vertex or particle. X removes the {}.",
         if protractor { "points" } else { "end points" },
-        kind.to_lowercase()
+        r.kind().to_lowercase()
     ));
     plot
 }
@@ -781,6 +806,7 @@ pub(crate) fn dataset_row(
                 | Icon::Folder
                 | Icon::File
                 | Icon::Ruler
+                | Icon::Line
                 | Icon::Protractor
                 | Icon::Size
                 | Icon::Plane
