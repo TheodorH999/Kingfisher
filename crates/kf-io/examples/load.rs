@@ -2,7 +2,12 @@
 use kf_core::Geometry;
 fn main() {
     // The limits the program would keep to on this machine (macOS and Linux).
-    let total = std::process::Command::new("sysctl").args(["-n", "hw.memsize"]).output().ok().and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u64>().ok()).unwrap_or(16 << 30);
+    let total = std::process::Command::new("sysctl")
+        .args(["-n", "hw.memsize"])
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u64>().ok())
+        .unwrap_or(16 << 30);
     kf_io::set_limits(kf_io::Limits::for_memory(total));
     println!("limits: {:?}", kf_io::limits());
     for p in std::env::args().skip(1) {

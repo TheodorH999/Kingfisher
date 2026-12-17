@@ -146,3 +146,14 @@ fn the_limits_follow_the_memory_of_the_machine_and_stay_within_what_can_be_set()
     assert_eq!((wild.inflated, wild.grid_points), (Limits::INFLATED_RANGE.0, Limits::GRID_POINTS_RANGE.1));
     assert_eq!(Limits::default().clamped(), Limits::default());
 }
+
+/// Found by the fuzz run: inputs that made a reader panic (an index past the end, an overflowing size). They must be
+/// an error, or read, but not a panic: they run without the net `load` has.
+#[test]
+fn inputs_found_by_fuzzing_do_not_panic() {
+    let msh: &[u8] = b"$MeshFormat\x0a2.2 0 8\x0e\xee\xfe\xff\xff\xff\xff\xff\xff\xff\xee\xca\xca\xca\xca\xca\xca\xca\xca\x0a$\xca\xca\xca\xca\xee2 1 0 0\x0a3 001 0*$EndNo$de";
+    let vtk: &[u8] = b"# vtk DataFile Version 3.00001603011364165517523\x0aseed\x0aASCII\x0aDATASET POlYDATA\x0aPOINTS 0000016030113641655175230\x0a\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f\x8f";
+    for (name, bytes) in [("fuzz_a.msh", msh), ("fuzz_b.vtk", vtk)] {
+        let _ = load_unguarded(&write(name, bytes));
+    }
+}

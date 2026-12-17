@@ -252,7 +252,7 @@ pub fn load(path: &Path) -> Result<Geometry, LoadError> {
             "POINTS" => {
                 let n = r.number()?;
                 let ty = r.word()?.to_string();
-                let v = r.array(n * 3, &ty, |v| v as f32)?;
+                let v = r.array(n.checked_mul(3).ok_or_else(|| LoadError::Format("too many points".into()))?, &ty, |v| v as f32)?;
                 points = v.as_chunks::<3>().0.iter().map(|c| Vec3::new(c[0], c[1], c[2])).collect();
             }
             "CELLS" => cells = read_cells(&mut r, 0)?,
@@ -289,26 +289,26 @@ pub fn load(path: &Path) -> Result<Geometry, LoadError> {
                     return err("LOOKUP_TABLE expected after SCALARS");
                 }
                 r.word()?;
-                let values = r.array(section_n * ncomp, &ty, |v| v as f32)?;
+                let values = r.array(section_n.saturating_mul(ncomp), &ty, |v| v as f32)?;
                 push_components(if in_cells { &mut data.cell } else { &mut data.point }, &name, ncomp, values);
             }
             "COLOR_SCALARS" => {
                 let name = r.word()?.to_string();
                 let ncomp = r.number()?;
-                let values = r.array(section_n * ncomp, if r.binary { "unsigned_char" } else { "float" }, |v| v as f32)?;
+                let values = r.array(section_n.saturating_mul(ncomp), if r.binary { "unsigned_char" } else { "float" }, |v| v as f32)?;
                 let scale = if r.binary { 1.0 / 255.0 } else { 1.0 };
                 push_components(if in_cells { &mut data.cell } else { &mut data.point }, &name, ncomp, values.into_iter().map(|v| v * scale).collect());
             }
             "LOOKUP_TABLE" => {
                 r.word()?;
                 let n = r.number()?;
-                r.array(n * 4, if r.binary { "unsigned_char" } else { "float" }, |v| v)?;
+                r.array(n.saturating_mul(4), if r.binary { "unsigned_char" } else { "float" }, |v| v)?;
             }
             "VECTORS" | "NORMALS" | "TENSORS" => {
                 let name = r.word()?.to_string();
                 let ty = r.word()?.to_string();
                 let ncomp = if key == "TENSORS" { 9 } else { 3 };
-                let values = r.array(section_n * ncomp, &ty, |v| v as f32)?;
+                let values = r.array(section_n.saturating_mul(ncomp), &ty, |v| v as f32)?;
                 push_components(if in_cells { &mut data.cell } else { &mut data.point }, &name, ncomp, values);
             }
             "FIELD" => {

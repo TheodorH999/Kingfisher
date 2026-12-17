@@ -118,7 +118,7 @@ impl<'a> Cur<'a> {
     /// Past the text of a section, to what follows its `$End` line.
     fn skip_section(&mut self, name: &str) {
         let end = format!("$End{name}");
-        match self.b[self.pos..].windows(end.len()).position(|w| w == end.as_bytes()) {
+        match self.b.get(self.pos..).unwrap_or_default().windows(end.len()).position(|w| w == end.as_bytes()) {
             Some(p) => {
                 self.pos += p + end.len();
                 // (The rest of the `$End` line, and not the line after it.)
@@ -171,7 +171,7 @@ fn read_nodes(c: &mut Cur, mesh: &mut Mesh) -> Result<(), LoadError> {
     } else {
         let n = c.word()?.parse::<usize>().or_else(|_| err("the number of nodes is no number"))?;
         if c.binary {
-            c.pos += 1;
+            c.pos = (c.pos + 1).min(c.b.len());
         }
         for _ in 0..n {
             let tag = c.int()?;
@@ -231,7 +231,7 @@ fn read_elements(c: &mut Cur, mesh: &mut Mesh) -> Result<(), LoadError> {
     } else {
         let n = c.word()?.parse::<usize>().or_else(|_| err("the number of elements is no number"))?;
         if c.binary {
-            c.pos += 1;
+            c.pos = (c.pos + 1).min(c.b.len());
             let mut left = n;
             while left > 0 {
                 let (ty, count, ntags) = (c.int()?, c.int()? as usize, c.int()? as usize);
@@ -305,7 +305,7 @@ fn read_view(c: &mut Cur) -> Result<View, LoadError> {
     }
     let (ncomp, n) = (head.get(1).copied().unwrap_or(1).max(1) as usize, head.get(2).copied().unwrap_or(0).max(0) as usize);
     if c.binary {
-        c.pos += 1;
+        c.pos = (c.pos + 1).min(c.b.len());
     }
     let mut entries = Vec::with_capacity(crate::reserve(n, c.b.len().saturating_sub(c.pos)));
     for _ in 0..n {
