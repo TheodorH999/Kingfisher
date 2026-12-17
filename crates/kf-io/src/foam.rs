@@ -634,7 +634,7 @@ fn read_field(path: &Path, cells: usize) -> Result<Option<Components>, LoadError
 }
 
 /// A case at one of its times (or without fields if `at` is the case itself).
-pub fn load(path: &Path) -> Result<Geometry, LoadError> {
+pub fn load(path: &Path, select: &crate::Select) -> Result<Geometry, LoadError> {
     let Some(case) = case_of(path) else { return err("not an OpenFOAM case") };
     let mesh = mesh_of(&case)?;
     let mut data = Section::default();
@@ -642,6 +642,10 @@ pub fn load(path: &Path) -> Result<Geometry, LoadError> {
         let mut files: Vec<PathBuf> = std::fs::read_dir(path)?.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.is_file()).collect();
         files.sort();
         for f in files {
+            // (A field that is not wanted is not even read.)
+            if !f.file_name().and_then(|n| n.to_str()).is_some_and(|n| select.wants_field(n.trim_end_matches(".gz"))) {
+                continue;
+            }
             // (What is not a field of cells, or cannot be read, is not shown.)
             if let Ok(Some(parts)) = read_field(&f, mesh.cells) {
                 for (name, v) in parts {
@@ -843,6 +847,25 @@ mod tests {
         assert!(is_case(&d));
         check_two_cells(&crate::load(&d.join("2")).unwrap(), [3.0, 4.0]);
         check_two_cells(&crate::load(&d.join("0")).unwrap(), [1.0, 2.0]);
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn fields_that_are_not_wanted_are_not_read() {
+        let d = tmp("select");
+        write_case(&d, false, false);
+        write_time(&d, "0", false);
+        let names = |s: &crate::Select| -> Vec<String> {
+            let g = crate::load_select(&d.join("0"), s).unwrap();
+            let Geometry::Mesh(m) = g else { panic!() };
+            let v = m.volume.unwrap();
+            v.cell_attrs.iter().map(|a| a.name.clone()).collect()
+        };
+        let all = names(&crate::Select::All);
+        assert!(all.len() >= 2, "{all:?}");
+        let first = all[0].clone();
+        assert_eq!(names(&crate::Select::only([first.clone()])), [first]);
+        assert!(names(&crate::Select::only([])).is_empty());
         std::fs::remove_dir_all(d).ok();
     }
 

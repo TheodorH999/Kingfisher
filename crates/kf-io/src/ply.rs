@@ -167,6 +167,8 @@ struct Out {
     saw_vertex: bool,
     /// Extra numeric vertex properties (name, values), in file order.
     attrs: Vec<(String, Vec<f32>)>,
+    /// Which of them are read at all.
+    select: crate::Select,
 }
 
 #[inline]
@@ -180,13 +182,18 @@ fn fan(out: &mut Vec<u32>, poly: &[u32]) {
     }
 }
 
-pub fn load(path: &Path) -> Result<Geometry, LoadError> {
-    parse(&std::fs::read(path)?)
+pub fn load(path: &Path, select: &crate::Select) -> Result<Geometry, LoadError> {
+    parse_with(&std::fs::read(path)?, select)
 }
 
+#[cfg(test)]
 pub(crate) fn parse(data: &[u8]) -> Result<Geometry, LoadError> {
+    parse_with(data, &crate::Select::All)
+}
+
+fn parse_with(data: &[u8], select: &crate::Select) -> Result<Geometry, LoadError> {
     let (format, elements, body) = parse_header(data)?;
-    let mut out = Out::default();
+    let mut out = Out { select: select.clone(), ..Default::default() };
     if format == Format::Ascii {
         read_ascii(&data[body..], &elements, &mut out)?;
     } else {
@@ -246,7 +253,7 @@ fn read_binary(d: &[u8], be: bool, elements: &[Element], out: &mut Out) -> Resul
                 let mut cols: Vec<(usize, Ty)> = vec![];
                 let mut off = 0;
                 for p in &el.props {
-                    if p.role == Role::Other {
+                    if p.role == Role::Other && out.select.wants(&p.name) {
                         out.attrs.push((p.name.clone(), Vec::with_capacity(el.count)));
                         cols.push((off, p.ty));
                     }
@@ -324,7 +331,7 @@ fn read_ascii(d: &[u8], elements: &[Element], out: &mut Out) -> Result<(), LoadE
         if el.name == "vertex" {
             out.saw_vertex = true;
             for (pi, p) in el.props.iter().enumerate() {
-                if p.role == Role::Other && p.list_count.is_none() {
+                if p.role == Role::Other && p.list_count.is_none() && out.select.wants(&p.name) {
                     attr_of[pi] = Some(out.attrs.len());
                     out.attrs.push((p.name.clone(), Vec::with_capacity(crate::reserve(el.count, d.len()))));
                 }

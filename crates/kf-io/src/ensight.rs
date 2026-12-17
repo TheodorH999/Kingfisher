@@ -638,7 +638,7 @@ fn read_variable(path: &Path, var: &Var, geo: &Geo) -> Result<Vec<Vec<f32>>, Loa
 }
 
 /// A case at one time step.
-pub fn load(path: &Path) -> Result<Geometry, LoadError> {
+pub fn load(path: &Path, select: &crate::Select) -> Result<Geometry, LoadError> {
     let Some((case_file, step)) = case_of(path) else { return err("not an EnSight case") };
     let text = String::from_utf8_lossy(&std::fs::read(&case_file)?).into_owned();
     let case = parse_case(&text);
@@ -649,6 +649,10 @@ pub fn load(path: &Path) -> Result<Geometry, LoadError> {
     let geo = geometry(&geo_file)?;
     let mut data = Section::default();
     for var in &case.vars {
+        // (A variable that is not wanted is not even read.)
+        if !select.wants_field(&var.name) {
+            continue;
+        }
         // (A variable that is not there for this step, or lies outside the folder, is left out.)
         let Some(file) = crate::inside(dir, &file_name(&var.file, var.time_set.and_then(|n| case.set(n)), step)) else { continue };
         let Ok(cols) = read_variable(&file, var, &geo) else { continue };

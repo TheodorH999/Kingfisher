@@ -10,6 +10,7 @@ mod highorder;
 mod highorder_tables;
 mod obj;
 mod ply;
+mod select;
 mod sequence;
 mod stl;
 mod su2;
@@ -103,6 +104,7 @@ pub(crate) fn inside(dir: &Path, name: &str) -> Option<std::path::PathBuf> {
     (depth > 0).then(|| dir.join(rel))
 }
 
+pub use select::Select;
 pub use sequence::{FrameFile, Group, expand_dirs, find_siblings, group, is_supported, sequence_of};
 
 #[derive(Debug)]
@@ -131,7 +133,12 @@ impl From<std::io::Error> for LoadError {
 /// Load a geometry file, dispatching on the extension. Meshes also get their edge
 /// adjacency (used for wireframe and feature edges).
 pub fn load(path: &Path) -> Result<Geometry, LoadError> {
-    let mut g = load_lite(path)?;
+    load_select(path, &Select::All)
+}
+
+/// Like [`load`], reading only the attributes `select` wants.
+pub fn load_select(path: &Path, select: &Select) -> Result<Geometry, LoadError> {
+    let mut g = load_lite_select(path, select)?;
     // (A volume mesh brings its own: the outlines of its cells' faces.)
     if let Geometry::Mesh(m) = &mut g
         && m.edges.is_empty()
@@ -143,8 +150,13 @@ pub fn load(path: &Path) -> Result<Geometry, LoadError> {
 
 /// Like [`load`] but without edge adjacency: for per-frame data that reuses the first frame's edges.
 pub fn load_lite(path: &Path) -> Result<Geometry, LoadError> {
+    load_lite_select(path, &Select::All)
+}
+
+/// Like [`load_lite`], reading only the attributes `select` wants.
+pub fn load_lite_select(path: &Path, select: &Select) -> Result<Geometry, LoadError> {
     // A reader that fails on a file it did not expect (a bug) is an error of that file, not of the program.
-    guarded(|| read_file(path))
+    guarded(|| read_file(path, select))
 }
 
 /// Run a reader; if it panics, that is an error of the file.
@@ -155,31 +167,52 @@ fn guarded(read: impl FnOnce() -> Result<Geometry, LoadError> + std::panic::Unwi
 /// [`load_lite`] without the net that catches a failing reader, for the fuzz targets (a panic is what they look for).
 #[doc(hidden)]
 pub fn load_unguarded(path: &Path) -> Result<Geometry, LoadError> {
-    read_file(path)
+    read_file(path, &Select::All)
 }
 
-fn read_file(path: &Path) -> Result<Geometry, LoadError> {
+/// The names of the attributes a file has (before vectors get a magnitude), so that some can be chosen to be read.
+pub fn attribute_names(path: &Path) -> Result<Vec<String>, LoadError> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let skips = foam::case_of(path).is_some()
+        || ensight::case_of(path).is_some()
+        || matches!(ext.as_str(), "ply" | "vtk" | "vtu" | "vtp" | "vti" | "vts" | "vtr" | "pvtu" | "pvtp" | "pvti" | "pvts" | "pvtr");
+    if !skips {
+        // (The readers of the other formats read everything anyway.)
+        return guarded(|| read_raw(path, &Select::All)).map(|g| g.attrs().iter().map(|a| a.name.clone()).collect());
+    }
+    let names = select::Names::default();
+    let scan = Select::Scan(names.clone());
+    guarded(|| read_raw(path, &scan)).map(|_| names.list())
+}
+
+fn read_file(path: &Path, select: &Select) -> Result<Geometry, LoadError> {
+    let mut g = read_raw(path, select)?;
+    // Vectors stored as three scalar properties also get a magnitude to colour or filter by.
+    kf_core::add_vector_magnitudes(g.attrs_mut());
+    Ok(g)
+}
+
+fn read_raw(path: &Path, select: &Select) -> Result<Geometry, LoadError> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let mut g = if foam::case_of(path).is_some() {
-        foam::load(path)
+        foam::load(path, select)
     } else if ensight::case_of(path).is_some() {
-        ensight::load(path)
+        ensight::load(path, select)
     } else if su2_solution::is_solution(path) {
         su2_solution::load(path)
     } else {
         match ext.as_str() {
             "stl" => stl::load(path),
-            "ply" => ply::load(path),
+            "ply" => ply::load(path, select),
             "obj" => obj::load(path),
             "msh" => gmsh::load(path),
             "su2" => su2::load(path),
-            "vtk" => vtk::load(path),
-            "vtu" | "vtp" | "vti" | "vts" | "vtr" | "pvtu" | "pvtp" | "pvti" | "pvts" | "pvtr" => vtu::load(path),
+            "vtk" => vtk::load(path, select),
+            "vtu" | "vtp" | "vti" | "vts" | "vtr" | "pvtu" | "pvtp" | "pvti" | "pvts" | "pvtr" => vtu::load(path, select),
             _ => Err(LoadError::UnsupportedExtension(ext)),
         }
     }?;
-    // Vectors stored as three scalar properties also get a magnitude to colour or filter by.
-    kf_core::add_vector_magnitudes(g.attrs_mut());
+    select.apply(&mut g);
     Ok(g)
 }
 
@@ -201,7 +234,12 @@ pub fn frame_of(path: &Path, g: Geometry) -> FrameData {
 
 /// Load one frame of a sequence, validating it against the sequence topology.
 pub fn load_frame(path: &Path, topology: &Topology) -> Result<FrameData, LoadError> {
-    let g = load_lite(path)?;
+    load_frame_select(path, topology, &Select::All)
+}
+
+/// Like [`load_frame`], reading only the attributes `select` wants.
+pub fn load_frame_select(path: &Path, topology: &Topology, select: &Select) -> Result<FrameData, LoadError> {
+    let g = load_lite_select(path, select)?;
     topology.check(&g, meshes_may_change(path)).map_err(LoadError::Format)?;
     Ok(frame_of(path, g))
 }

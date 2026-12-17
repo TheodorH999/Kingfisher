@@ -56,6 +56,23 @@ impl<'a> Reader<'a> {
         w.parse().or_else(|_| err(format!("expected a number, found '{w}'")))
     }
 
+    /// Go past `n` values of the VTK type `ty` without reading them.
+    fn skip(&mut self, n: usize, ty: &str) -> Result<(), LoadError> {
+        if !self.binary {
+            for _ in 0..n {
+                self.word()?;
+            }
+            return Ok(());
+        }
+        while self.pos < self.b.len() && self.b[self.pos] != b'\n' {
+            self.pos += 1;
+        }
+        self.pos = (self.pos + 1).min(self.b.len());
+        let Some(bytes) = n.checked_mul(type_size(ty)?).filter(|b| self.pos + b <= self.b.len()) else { return err("the file ends inside a data block") };
+        self.pos += bytes;
+        Ok(())
+    }
+
     /// `n` values of the VTK type `ty`, converted by `f`.
     fn array<T>(&mut self, n: usize, ty: &str, f: impl Fn(f64) -> T) -> Result<Vec<T>, LoadError> {
         let mut out = Vec::with_capacity(crate::reserve(n, self.b.len().saturating_sub(self.pos)));
@@ -210,6 +227,20 @@ pub(crate) struct Section {
     pub cell: Vec<(String, Vec<f32>)>,
 }
 
+/// The name of component `c` of `ncomp` of the attribute `name`.
+pub(crate) fn component_name(name: &str, ncomp: usize, c: usize) -> String {
+    if ncomp == 1 {
+        name.to_string()
+    } else {
+        format!("{name}_{}", if ncomp == 3 { ["x", "y", "z"][c].to_string() } else { c.to_string() })
+    }
+}
+
+/// Whether any component of the attribute is wanted.
+pub(crate) fn wanted(select: &crate::Select, name: &str, ncomp: usize) -> bool {
+    select.is_all() || (0..ncomp).any(|c| select.wants(&component_name(name, ncomp, c)))
+}
+
 /// Split interleaved `ncomp`-component values into one attribute per component.
 pub(crate) fn push_components(out: &mut Vec<(String, Vec<f32>)>, name: &str, ncomp: usize, values: Vec<f32>) {
     if ncomp == 1 {
@@ -227,7 +258,7 @@ pub(crate) fn push_components(out: &mut Vec<(String, Vec<f32>)>, name: &str, nco
     }
 }
 
-pub fn load(path: &Path) -> Result<Geometry, LoadError> {
+pub fn load(path: &Path, select: &crate::Select) -> Result<Geometry, LoadError> {
     let bytes = std::fs::read(path)?;
     let mut r = Reader { b: &bytes, pos: 0, binary: false };
     let magic = r.line();
@@ -307,12 +338,20 @@ pub fn load(path: &Path) -> Result<Geometry, LoadError> {
                     return err("LOOKUP_TABLE expected after SCALARS");
                 }
                 r.word()?;
+                if !wanted(select, &name, ncomp) {
+                    r.skip(section_n.saturating_mul(ncomp), &ty)?;
+                    continue;
+                }
                 let values = r.array(section_n.saturating_mul(ncomp), &ty, |v| v as f32)?;
                 push_components(if in_cells { &mut data.cell } else { &mut data.point }, &name, ncomp, values);
             }
             "COLOR_SCALARS" => {
                 let name = r.word()?.to_string();
                 let ncomp = r.number()?;
+                if !wanted(select, &name, ncomp) {
+                    r.skip(section_n.saturating_mul(ncomp), if r.binary { "unsigned_char" } else { "float" })?;
+                    continue;
+                }
                 let values = r.array(section_n.saturating_mul(ncomp), if r.binary { "unsigned_char" } else { "float" }, |v| v as f32)?;
                 let scale = if r.binary { 1.0 / 255.0 } else { 1.0 };
                 push_components(if in_cells { &mut data.cell } else { &mut data.point }, &name, ncomp, values.into_iter().map(|v| v * scale).collect());
@@ -326,6 +365,10 @@ pub fn load(path: &Path) -> Result<Geometry, LoadError> {
                 let name = r.word()?.to_string();
                 let ty = r.word()?.to_string();
                 let ncomp = if key == "TENSORS" { 9 } else { 3 };
+                if !wanted(select, &name, ncomp) {
+                    r.skip(section_n.saturating_mul(ncomp), &ty)?;
+                    continue;
+                }
                 let values = r.array(section_n.saturating_mul(ncomp), &ty, |v| v as f32)?;
                 push_components(if in_cells { &mut data.cell } else { &mut data.point }, &name, ncomp, values);
             }
@@ -336,6 +379,10 @@ pub fn load(path: &Path) -> Result<Geometry, LoadError> {
                     let ncomp = r.number()?.max(1);
                     let tuples = r.number()?;
                     let ty = r.word()?.to_string();
+                    if !wanted(select, &name, ncomp) {
+                        r.skip(tuples.saturating_mul(ncomp), &ty)?;
+                        continue;
+                    }
                     let values = r.array(tuples * ncomp, &ty, |v| v as f32)?;
                     push_components(if in_cells { &mut data.cell } else { &mut data.point }, &name, ncomp, values);
                 }
@@ -567,7 +614,11 @@ pub(crate) fn assemble(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{load as load_selected, *};
+
+    fn load(path: &Path) -> Result<Geometry, LoadError> {
+        load_selected(path, &crate::Select::All)
+    }
 
     fn write(name: &str, bytes: &[u8]) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("kf_vtk_{}_{name}", std::process::id()));
@@ -748,5 +799,36 @@ mod tests {
             })
             .sum();
         assert!((total - 1.0 / 6.0).abs() < 1e-6, "{total}");
+    }
+
+    #[test]
+    fn attributes_that_are_not_wanted_are_gone_past_in_the_file_and_the_others_still_read_right() {
+        let head = "# vtk DataFile Version 3.0\nc\nASCII\nDATASET POLYDATA\nPOINTS 3 float\n0 0 0 1 1 1 2 2 2\nVERTICES 1 4\n3 0 1 2\nPOINT_DATA 3\n";
+        let text = format!(
+            "{head}SCALARS a float 1\nLOOKUP_TABLE default\n1 2 3\nVECTORS v float\n1 0 0 0 1 0 0 0 1\nFIELD data 1\nj 2 3 float\n5 6 7 8 9 10\nSCALARS b float 1\nLOOKUP_TABLE default\n7 8 9\n"
+        );
+        let path = write("select.vtk", text.as_bytes());
+        let names = |s: &crate::Select| -> Vec<(String, Vec<f32>)> {
+            let Geometry::Points(p) = load_selected(&path, s).unwrap() else { panic!("points") };
+            p.attrs.into_iter().map(|a| (a.name, a.values)).collect()
+        };
+        assert_eq!(names(&crate::Select::All).len(), 1 + 3 + 2 + 1);
+        assert_eq!(names(&crate::Select::only(["b".to_string()])), vec![("b".to_string(), vec![7.0, 8.0, 9.0])]);
+        // (An attribute with some of its components wanted is read whole here; `crate::load_select` leaves out the others.)
+        let some = names(&crate::Select::only(["a", "v_z"].map(String::from)));
+        assert_eq!(some.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["a", "v_x", "v_y", "v_z"]);
+        assert_eq!(some[3].1, vec![0.0, 0.0, 1.0]);
+        // The same in binary: the skipped block is skipped by its size.
+        let mut b = b"# vtk DataFile Version 3.0\nc\nBINARY\nDATASET POLYDATA\nPOINTS 3 float\n".to_vec();
+        b.extend([0.0f32, 0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0].iter().flat_map(|v| v.to_be_bytes()));
+        b.extend(b"\nPOINT_DATA 3\n");
+        b.extend(b"SCALARS a float 1\nLOOKUP_TABLE default\n");
+        b.extend([1.0f32, 2.0, 3.0].iter().flat_map(|v| v.to_be_bytes()));
+        b.extend(b"\nSCALARS b float 1\nLOOKUP_TABLE default\n");
+        b.extend([7.0f32, 8.0, 9.0].iter().flat_map(|v| v.to_be_bytes()));
+        let path = write("select_binary.vtk", &b);
+        let Geometry::Points(p) = load_selected(&path, &crate::Select::only(["b".to_string()])).unwrap() else { panic!("points") };
+        assert_eq!(p.attrs.len(), 1);
+        assert_eq!(p.attrs[0].values, vec![7.0, 8.0, 9.0]);
     }
 }

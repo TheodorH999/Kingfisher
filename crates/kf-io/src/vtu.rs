@@ -321,7 +321,7 @@ fn numbers<T: std::str::FromStr, const N: usize>(node: &Node, key: &str) -> Resu
 }
 
 /// The points, cells and data of one `Piece` of a data set `grid`.
-fn piece(fmt: &Format, grid: &Node, piece: &Node, kind: Kind) -> Result<(Vec<Vec3>, Cells, Section), LoadError> {
+fn piece(fmt: &Format, grid: &Node, piece: &Node, kind: Kind, select: &crate::Select) -> Result<(Vec<Vec3>, Cells, Section), LoadError> {
     let (points, mut cells, npts, ncells);
     if matches!(kind, Kind::Unstructured | Kind::Poly) {
         npts = piece.number("NumberOfPoints")?;
@@ -388,6 +388,9 @@ fn piece(fmt: &Format, grid: &Node, piece: &Node, kind: Kind) -> Result<(Vec<Vec
             }
             let name = array.attr("Name").unwrap_or("data");
             let ncomp = array.attr("NumberOfComponents").and_then(|n| n.trim().parse().ok()).unwrap_or(1usize).max(1);
+            if !crate::vtk::wanted(select, name, ncomp) && name != GHOST {
+                continue;
+            }
             let values = fmt.array(array, |v| v as f32)?;
             if values.len() != count * ncomp {
                 return err(format!("'{name}' has {} values for {count} {}", values.len(), if tag == "PointData" { "points" } else { "cells" }));
@@ -492,7 +495,7 @@ fn join(parts: Vec<Parts>, weld: bool) -> Result<Parts, LoadError> {
 }
 
 /// The points, cells and data of a VTK XML file; of a parallel one (`.pvtu`, `.pvtp`, `.pvti`, `.pvts`, `.pvtr`), of all the pieces it names.
-pub(crate) fn read(path: &Path) -> Result<Parts, LoadError> {
+pub(crate) fn read(path: &Path, select: &crate::Select) -> Result<Parts, LoadError> {
     let bytes = std::fs::read(path)?;
     // The appended data is not XML: it begins after an underscore and may hold anything.
     let appended_tag = find(&bytes, b"<AppendedData");
@@ -511,7 +514,7 @@ pub(crate) fn read(path: &Path) -> Result<Parts, LoadError> {
             let mut parts = vec![];
             for p in grid.children.iter().filter(|c| c.name == "Piece") {
                 let Some(source) = p.attr("Source") else { return err("a piece names no file") };
-                parts.push(read(&dir.join(source))?);
+                parts.push(read(&dir.join(source), select)?);
             }
             return join(parts, true);
         }
@@ -548,7 +551,7 @@ pub(crate) fn read(path: &Path) -> Result<Parts, LoadError> {
         Kind::Structured => "StructuredGrid",
     };
     let Some(grid) = file.children.iter().find(|c| c.name == name) else { return err("the file holds no data set") };
-    let parts = grid.children.iter().filter(|c| c.name == "Piece").map(|p| piece(&fmt, grid, p, kind)).collect::<Result<Vec<_>, _>>()?;
+    let parts = grid.children.iter().filter(|c| c.name == "Piece").map(|p| piece(&fmt, grid, p, kind, select)).collect::<Result<Vec<_>, _>>()?;
     join(parts, false)
 }
 
@@ -589,8 +592,8 @@ pub(crate) fn pieces_of(path: &Path) -> Vec<std::path::PathBuf> {
     grid.children.iter().filter(|c| c.name == "Piece").filter_map(|p| p.attr("Source")).filter_map(|s| crate::inside(dir, s)).collect()
 }
 
-pub fn load(path: &Path) -> Result<Geometry, LoadError> {
-    let (points, cells, data) = read(path)?;
+pub fn load(path: &Path, select: &crate::Select) -> Result<Geometry, LoadError> {
+    let (points, cells, data) = read(path, select)?;
     Ok(build(points, &cells, data))
 }
 
@@ -717,6 +720,21 @@ mod tests {
         let p = write("ascii.vtu", ascii_file().as_bytes());
         let g = crate::load(&p).unwrap();
         check(g);
+    }
+
+    #[test]
+    fn only_the_wanted_arrays_of_a_volume_mesh_are_read() {
+        let p = write("select.vtu", ascii_file().as_bytes());
+        let all = crate::load(&p).unwrap();
+        let names: Vec<String> = all.attrs().iter().map(|a| a.name.clone()).collect();
+        assert!(names.len() > 2, "{names:?}");
+        let one = names.iter().find(|n| !n.contains("magnitude")).unwrap().clone();
+        let g = crate::load_select(&p, &crate::Select::only([one.clone()])).unwrap();
+        assert_eq!(g.attrs().iter().map(|a| a.name.clone()).collect::<Vec<_>>(), std::slice::from_ref(&one));
+        let Geometry::Mesh(m) = g else { panic!("a mesh") };
+        let v = m.volume.expect("the cells are still there");
+        assert_eq!(v.point_attrs.iter().chain(&v.cell_attrs).map(|a| a.name.clone()).collect::<Vec<_>>(), [one]);
+        assert_eq!(v.cell_count(), 2);
     }
 
     #[test]
@@ -1100,7 +1118,7 @@ mod tests {
             (25, 20, 2, 8, 48),
             (24, 10, 2, 8, 16),
         ] {
-            let m = match load(&write("ho.vtu", higher_order(ty, n).as_bytes())).unwrap() {
+            let m = match load(&write("ho.vtu", higher_order(ty, n).as_bytes()), &crate::Select::All).unwrap() {
                 Geometry::Mesh(m) => m,
                 _ => panic!("a mesh"),
             };
