@@ -1,5 +1,6 @@
 //! Gmsh meshes (`.msh`, versions 2.2 and 4.1, text or binary): nodes, elements (points, lines, triangles,
-//! quadrilaterals, tetrahedra, hexahedra, prisms and pyramids; of higher order the corner nodes are used) and the
+//! quadrilaterals, tetrahedra, hexahedra, prisms and pyramids; those of higher order are cut into linear cells at their
+//! nodes (see `highorder`), but for pyramids and the incomplete elements of order 3 and more, which show their corners) and the
 //! post-processing data of `$NodeData` and `$ElementData`.
 //!
 //! Only the elements of the highest dimension are shown: the triangles that mark the boundary of a tetrahedral mesh
@@ -37,8 +38,38 @@ fn element(ty: i64) -> Option<(usize, usize, u8, u8)> {
         17 => (20, 8, 12, 3),
         18 => (15, 6, 13, 3),
         19 => (13, 5, 14, 3),
+        // Lines of orders 3 to 10: the boundaries of the elements of higher order (not shown).
+        26 => (4, 2, 3, 1),
+        27 => (5, 2, 3, 1),
+        28 => (6, 2, 3, 1),
+        62..=66 => (ty as usize - 55, 2, 3, 1),
+        // Elements of order 3 and more that are incomplete or are not cut: shown by their corners.
+        20 => (9, 3, 5, 2),
+        22 => (12, 3, 5, 2),
+        24 => (15, 3, 5, 2),
+        52..=56 => (18 + 3 * (ty as usize - 52), 3, 5, 2),
+        39 => (12, 4, 9, 2),
+        40 => (16, 4, 9, 2),
+        41 => (20, 4, 9, 2),
+        57..=61 => (24 + 4 * (ty as usize - 57), 4, 9, 2),
+        32 => (22, 4, 10, 3),
+        33 => (28, 4, 10, 3),
+        79..=83 => (34 + 6 * (ty as usize - 79), 4, 10, 3),
+        137 => (16, 4, 10, 3),
+        99..=105 => (32 + 12 * (ty as usize - 99), 8, 12, 3),
+        118..=124 => ([30, 55, 91, 140, 204, 285, 385][ty as usize - 118], 5, 14, 3),
+        125..=131 => (21 + 8 * (ty as usize - 125), 5, 14, 3),
         _ => return None,
     })
+}
+
+/// Like `element`, but the cell types of order 2 and more that can be cut (see `highorder`) keep all their nodes, and
+/// become the Lagrange or quadratic type of VTK that has them.
+fn shape(ty: i64) -> Option<(usize, usize, u8, u8)> {
+    match crate::highorder::gmsh_cell(ty) {
+        Some(g) => Some((g.nodes, g.nodes, g.vtk, g.dim)),
+        None => element(ty),
+    }
 }
 
 struct Cur<'a> {
@@ -142,6 +173,8 @@ struct Mesh {
     tags: Vec<u64>,
     /// Per element: Gmsh type, corner nodes (as indices of `positions`), element tag, physical tag and entity tag.
     types: Vec<u8>,
+    /// How many nodes of `conn` each element has.
+    counts: Vec<u32>,
     conn: Vec<u32>,
     element_tags: Vec<u64>,
     physical: Vec<i64>,
@@ -201,11 +234,18 @@ fn node_index(tags: &[u64]) -> impl Fn(u64) -> Option<u32> + use<> {
 fn read_elements(c: &mut Cur, mesh: &mut Mesh) -> Result<(), LoadError> {
     let find = node_index(&mesh.tags);
     let add = |mesh: &mut Mesh, ty: i64, tag: u64, phys: i64, entity: i64, nodes: &[u64]| -> Result<(), LoadError> {
-        let Some((_, corners, vtk, _)) = element(ty) else { return err(format!("element type {ty} is not supported")) };
-        for &t in &nodes[..corners] {
+        let Some((_, corners, vtk, _)) = shape(ty) else { return err(format!("element type {ty} is not supported")) };
+        // The nodes in the order of VTK's cell of that type.
+        let order: Vec<usize> = match crate::highorder::gmsh_cell(ty) {
+            Some(g) => g.perm.iter().map(|&i| i as usize).collect(),
+            None => (0..corners).collect(),
+        };
+        for &k in &order {
+            let t = nodes[k];
             let Some(i) = find(t) else { return err(format!("an element names node {t}, which is not there")) };
             mesh.conn.push(i);
         }
+        mesh.counts.push(order.len() as u32);
         mesh.types.push(vtk);
         mesh.element_tags.push(tag);
         mesh.physical.push(phys);
@@ -218,7 +258,7 @@ fn read_elements(c: &mut Cur, mesh: &mut Mesh) -> Result<(), LoadError> {
         let (blocks, _, _, _) = (c.size()?, c.size()?, c.size()?, c.size()?);
         for _ in 0..blocks {
             let (_dim, entity, ty, n) = (c.int()?, c.int()?, c.int()?, c.size()? as usize);
-            let Some((npe, ..)) = element(ty) else { return err(format!("element type {ty} is not supported")) };
+            let Some((npe, ..)) = shape(ty) else { return err(format!("element type {ty} is not supported")) };
             for _ in 0..n {
                 let tag = c.size()?;
                 nodes.clear();
@@ -235,7 +275,7 @@ fn read_elements(c: &mut Cur, mesh: &mut Mesh) -> Result<(), LoadError> {
             let mut left = n;
             while left > 0 {
                 let (ty, count, ntags) = (c.int()?, c.int()? as usize, c.int()? as usize);
-                let Some((npe, ..)) = element(ty) else { return err(format!("element type {ty} is not supported")) };
+                let Some((npe, ..)) = shape(ty) else { return err(format!("element type {ty} is not supported")) };
                 for _ in 0..count.min(left) {
                     let tag = c.int()?;
                     let tags: Vec<i64> = (0..ntags).map(|_| c.int()).collect::<Result<_, _>>()?;
@@ -250,7 +290,7 @@ fn read_elements(c: &mut Cur, mesh: &mut Mesh) -> Result<(), LoadError> {
         } else {
             for _ in 0..n {
                 let (tag, ty, ntags) = (c.int()?, c.int()?, c.int()? as usize);
-                let Some((npe, ..)) = element(ty) else { return err(format!("element type {ty} is not supported")) };
+                let Some((npe, ..)) = shape(ty) else { return err(format!("element type {ty} is not supported")) };
                 let tags: Vec<i64> = (0..ntags).map(|_| c.int()).collect::<Result<_, _>>()?;
                 nodes.clear();
                 for _ in 0..npe {
@@ -269,7 +309,7 @@ fn dimension(vtk: u8) -> u8 {
     match vtk {
         1 => 0,
         3 => 1,
-        5 | 9 => 2,
+        5 | 9 | 22 | 23 | 28 | 69 | 70 => 2,
         _ => 3,
     }
 }
@@ -340,7 +380,8 @@ pub fn load(path: &Path) -> Result<Geometry, LoadError> {
         c.pos += 4;
     }
     c.skip_section("MeshFormat");
-    let mut mesh = Mesh { positions: vec![], tags: vec![], types: vec![], conn: vec![], element_tags: vec![], physical: vec![], entity: vec![], version };
+    let mut mesh =
+        Mesh { positions: vec![], tags: vec![], types: vec![], counts: vec![], conn: vec![], element_tags: vec![], physical: vec![], entity: vec![], version };
     let (mut node_views, mut element_views) = (vec![], vec![]);
     while let Some(l) = c.line() {
         match l {
@@ -366,13 +407,7 @@ pub fn load(path: &Path) -> Result<Geometry, LoadError> {
     let mut cells = Cells { offsets: vec![0], ..Default::default() };
     let (mut kept, mut at) = (vec![], 0);
     for (e, &t) in mesh.types.iter().enumerate() {
-        let n = match t {
-            1 => 1,
-            3 => 2,
-            5 => 3,
-            9 | 10 => 4,
-            other => kf_core::volume::nodes_of(other).unwrap_or(4),
-        };
+        let n = mesh.counts[e] as usize;
         if dimension(t) == top {
             cells.types.push(t);
             cells.conn.extend_from_slice(&mesh.conn[at..at + n]);
@@ -397,7 +432,9 @@ pub fn load(path: &Path) -> Result<Geometry, LoadError> {
     for (name, v) in view_columns(&element_views, |tag| element_slot.get(&tag).copied(), kept.len()) {
         data.cell.push((name, v));
     }
-    Ok(build(mesh.positions, &cells, data))
+    let mut positions = mesh.positions;
+    crate::highorder::expand(&mut cells, &mut positions, &mut data)?;
+    Ok(build(positions, &cells, data))
 }
 
 /// The place of a node tag, found by a table made once.
@@ -526,5 +563,65 @@ mod tests {
     fn unsupported_files_are_refused() {
         assert!(crate::load(&write("c.msh", b"$MeshFormat\n3.0 0 8\n$EndMeshFormat\n")).is_err());
         assert!(crate::load(&write("d.msh", b"hello")).is_err());
+    }
+
+    /// A mesh of version 2.2 of one element of the Gmsh type `id`, whose nodes are where Gmsh puts them in its reference element.
+    fn higher_order_mesh(id: i64) -> (String, usize, f32) {
+        let line = include_str!("highorder_gmsh.txt").lines().find(|l| l.split_whitespace().nth(1) == Some(&id.to_string())).unwrap();
+        let t: Vec<&str> = line.split_whitespace().collect();
+        let (name, order) = (t[0], t[2].parse::<f32>().unwrap());
+        let v: Vec<f32> = t[3..].iter().map(|x| x.parse::<f32>().unwrap() / order).collect();
+        let n = v.len() / 3;
+        let mut text = format!("$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n{n}\n");
+        for (i, c) in v.chunks(3).enumerate() {
+            text += &format!("{} {} {} {}\n", i + 1, c[0], c[1], c[2]);
+        }
+        text += &format!("$EndNodes\n$Elements\n1\n1 {id} 2 7 7 {}\n$EndElements\n", (1..=n).map(|i| i.to_string()).collect::<Vec<_>>().join(" "));
+        // The volume the element has: a tetrahedron is a sixth of the cube, a prism half of it.
+        let volume = match name {
+            "tet" => 1.0 / 6.0,
+            "prism" | "sprism" => 0.5,
+            "hex" | "shex" | "quad" | "squad" => 1.0,
+            _ => 0.5,
+        };
+        (text, n, volume)
+    }
+
+    #[test]
+    fn elements_of_higher_order_are_cut_into_linear_ones_for_the_orders_gmsh_has() {
+        // (Gmsh type, order, pieces)
+        for (id, order, pieces) in [
+            (11, 2, 8),
+            (29, 3, 27),
+            (30, 4, 64),
+            (31, 5, 125),
+            (73, 8, 512),
+            (75, 10, 1000),
+            (12, 2, 8),
+            (17, 2, 8),
+            (92, 3, 27),
+            (93, 4, 64),
+            (94, 5, 125),
+            (97, 8, 512),
+            (98, 9, 729),
+            (13, 2, 8),
+            (18, 2, 8),
+        ] {
+            let (text, n, volume) = higher_order_mesh(id);
+            let g = crate::load(&write(&format!("ho{id}.msh"), text.as_bytes())).unwrap();
+            let v = self::volume(&g);
+            assert_eq!(v.cell_count(), pieces, "type {id} (order {order}, {n} nodes)");
+            // Straight elements are filled exactly by their pieces, whatever the order.
+            let Geometry::Mesh(m) = &g else { panic!() };
+            let enclosed: f32 =
+                m.indices.chunks(3).map(|t| m.positions[t[0] as usize].dot(m.positions[t[1] as usize].cross(m.positions[t[2] as usize])) / 6.0).sum();
+            assert!((enclosed - volume).abs() < 1e-3 * volume, "type {id}: {enclosed} vs {volume}");
+        }
+        // A triangle of order 5 or a quadrilateral of order 3 shown alone (they are the highest dimension): cut into 25 and 9 pieces.
+        for (id, tris) in [(25, 25), (36, 9 * 2)] {
+            let (text, ..) = higher_order_mesh(id);
+            let Geometry::Mesh(m) = crate::load(&write(&format!("ho{id}.msh"), text.as_bytes())).unwrap() else { panic!() };
+            assert_eq!(m.indices.len() / 3, tris, "type {id}");
+        }
     }
 }

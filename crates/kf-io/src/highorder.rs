@@ -10,13 +10,16 @@
 //! the nodes), once for a face that two cells share.
 //!
 //! The order of the nodes is that of VTK. For the quadratic types it is a table (made from VTK itself, see
-//! `highorder_tables.rs`), for the Lagrange types the rule below; both are checked against VTK in the tests.
-//! Pyramids, Bézier cells and the other types of higher order are shown by their corners.
+//! `highorder_tables.rs`), for the Lagrange types the rule below; both are checked against VTK in the tests. The
+//! elements of Gmsh (`gmsh_cell`) have their own order, read from Gmsh itself (`highorder_gmsh.txt`) and put into that of
+//! VTK; those of EnSight with nodes on their edges have the order of VTK's quadratic types. Pyramids, Bézier cells and
+//! the other types of higher order are shown by their corners.
 use crate::LoadError;
 use crate::vtk::{Cells, Section};
 use glam::Vec3;
 use rustc_hash::FxHashMap;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Shape {
@@ -547,6 +550,56 @@ pub(crate) fn expand(cells: &mut Cells, points: &mut Vec<Vec3>, data: &mut Secti
     Ok(())
 }
 
+/// A cell type of Gmsh of higher order: the type it becomes (a Lagrange or quadratic type of VTK, see `kind`), its
+/// dimension and number of nodes, and `perm`: node `i` of the VTK cell is node `perm[i]` of the Gmsh element.
+pub(crate) struct GmshCell {
+    pub vtk: u8,
+    pub dim: u8,
+    pub nodes: usize,
+    pub perm: Vec<u32>,
+}
+
+/// The cell types of Gmsh of order 2 and more that can be cut: the complete triangles, quadrilaterals, tetrahedra
+/// and hexahedra of orders up to 10 (9 for the hexahedra), the complete prism of order 2, and the quadrilateral, hexahedron
+/// and prism that have only the nodes on their edges. The order of their nodes is Gmsh's (the nodes of
+/// `highorder_gmsh.txt` are from Gmsh itself: where `getElementProperties` puts them).
+pub(crate) fn gmsh_cell(ty: i64) -> Option<&'static GmshCell> {
+    static TABLE: OnceLock<HashMap<i64, GmshCell>> = OnceLock::new();
+    TABLE
+        .get_or_init(|| {
+            let mut table = HashMap::new();
+            for line in include_str!("highorder_gmsh.txt").lines() {
+                let t: Vec<&str> = line.split_whitespace().collect();
+                let (name, id, order) = (t[0], t[1].parse::<i64>().unwrap_or(0), t[2].parse::<usize>().unwrap_or(0));
+                let nodes: Vec<[u16; 3]> =
+                    t[3..].chunks(3).map(|c| [c[0].parse().unwrap_or(0), c[1].parse().unwrap_or(0), c[2].parse().unwrap_or(0)]).collect();
+                let (vtk, dim) = match name {
+                    "tri" => (69, 2),
+                    "quad" => (70, 2),
+                    "tet" => (71, 3),
+                    "hex" => (72, 3),
+                    "prism" => (73, 3),
+                    "squad" => (23, 2),
+                    "shex" => (25, 3),
+                    "sprism" => (26, 3),
+                    _ => continue,
+                };
+                if order < 2 {
+                    continue;
+                }
+                // The place of each node of the VTK cell among the Gmsh nodes.
+                let Some(lat) = lattice(vtk, nodes.len()) else { continue };
+                let at: HashMap<[u16; 3], u32> = nodes.iter().enumerate().map(|(i, &p)| (p, i as u32)).collect();
+                let perm: Option<Vec<u32>> = lat.nodes.iter().map(|p| at.get(p).copied()).collect();
+                if let Some(perm) = perm {
+                    table.insert(id, GmshCell { vtk, dim, nodes: nodes.len(), perm });
+                }
+            }
+            table
+        })
+        .get(&ty)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -766,5 +819,52 @@ mod tests {
         expand(&mut cells, &mut points, &mut data).unwrap();
         assert_eq!((cells.types.clone(), cells.conn.len()), (vec![14, 12], 13));
         assert_eq!(data.cell[0].1, vec![1.0, 3.0]);
+    }
+
+    /// Where the nodes of the edges begin: after the corners.
+    fn edges_start(id: i64) -> usize {
+        match id {
+            9 => 3,
+            16 | 11 => 4,
+            17 => 8,
+            _ => 6,
+        }
+    }
+
+    #[test]
+    fn gmsh_elements_of_higher_order_keep_the_order_of_gmsh_and_come_out_in_that_of_vtk() {
+        // The edges whose middles are the nodes after the corners (what the manual of Gmsh gives for order 2).
+        let edges: [(i64, &[(usize, usize)]); 6] = [
+            (9, &[(0, 1), (1, 2), (2, 0)]),
+            (16, &[(0, 1), (1, 2), (2, 3), (3, 0)]),
+            (11, &[(0, 1), (1, 2), (2, 0), (3, 0), (3, 2), (3, 1)]),
+            (17, &[(0, 1), (0, 3), (0, 4), (1, 2), (1, 5), (2, 3), (2, 6), (3, 7), (4, 5), (4, 7), (5, 6), (6, 7)]),
+            (18, &[(0, 1), (0, 2), (0, 3), (1, 2), (1, 4), (2, 5), (3, 4), (3, 5), (4, 5)]),
+            (13, &[(0, 1), (0, 2), (0, 3), (1, 2), (1, 4), (2, 5), (3, 4), (3, 5), (4, 5)]),
+        ];
+        let mut seen = 0;
+        for line in include_str!("highorder_gmsh.txt").lines() {
+            let t: Vec<&str> = line.split_whitespace().collect();
+            let (id, order) = (t[1].parse::<i64>().unwrap(), t[2].parse::<usize>().unwrap());
+            let v: Vec<u16> = t[3..].iter().map(|x| x.parse().unwrap()).collect();
+            let nodes: Vec<[u16; 3]> = v.chunks(3).map(|c| [c[0], c[1], c[2]]).collect();
+            if order >= 2 {
+                let g = gmsh_cell(id).unwrap_or_else(|| panic!("Gmsh type {id} has no cut"));
+                assert_eq!((g.nodes, g.perm.len()), (nodes.len(), nodes.len()));
+                let mut sorted = g.perm.clone();
+                sorted.sort_unstable();
+                assert!(sorted.iter().enumerate().all(|(i, &p)| p as usize == i), "type {id}: every node once");
+                seen += 1;
+            }
+            if let Some((_, list)) = edges.iter().find(|e| e.0 == id && order == 2) {
+                for (k, (a, b)) in list.iter().enumerate() {
+                    let mid: Vec<u16> = (0..3).map(|c| (nodes[*a][c] + nodes[*b][c]) / 2).collect();
+                    let first = edges_start(id);
+                    assert_eq!(nodes[first + k][..], mid[..], "type {id}: node {} is the middle of edge {a}-{b}", first + k);
+                }
+            }
+        }
+        // Triangles, quadrilaterals and tetrahedra to order 10, hexahedra to 9, one prism and the three with edge nodes only.
+        assert_eq!(seen, 9 + 9 + 9 + 8 + 1 + 3);
     }
 }

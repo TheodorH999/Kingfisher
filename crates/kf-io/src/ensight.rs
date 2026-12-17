@@ -1,8 +1,8 @@
 //! EnSight Gold cases (`.case` with its geometry and variable files, text or "C Binary").
 //!
 //! Parts of unstructured elements (triangles, quadrilaterals, tetrahedra, pyramids, prisms, hexahedra, polygons and
-//! polyhedra) and structured blocks are read, with scalars, vectors and tensors per node and per element. Of
-//! higher-order elements the corner nodes are used; polyhedra are cut into pieces as for OpenFOAM. Only the elements
+//! polyhedra) and structured blocks are read, with scalars, vectors and tensors per node and per element. Elements with
+//! nodes on their edges are cut into linear ones (see `highorder`; pyramids show their corners); polyhedra are cut into pieces as for OpenFOAM. Only the elements
 //! of the highest dimension are shown (the boundary parts of a volume mesh would lie on its surface). The time
 //! steps of the case are its frames, and a frame of a case with more than one is named `file.case#step`.
 use crate::LoadError;
@@ -341,24 +341,26 @@ struct Raw {
     block: Option<[usize; 3]>,
 }
 
-/// The VTK type of an element type, its node count in the file, and its corners; its dimension.
+/// The VTK type of an element type, its node count in the file, how many of its nodes are kept (all, but for the line
+/// of three nodes) and its dimension. The elements with nodes on their edges are VTK's quadratic types, whose order of
+/// nodes is the same (see `highorder`).
 fn element(ty: &str) -> Option<(u8, usize, usize, u8)> {
     Some(match ty {
         "point" => (1, 1, 1, 0),
         "bar2" => (3, 2, 2, 1),
         "bar3" => (3, 3, 2, 1),
         "tria3" => (5, 3, 3, 2),
-        "tria6" => (5, 6, 3, 2),
+        "tria6" => (22, 6, 6, 2),
         "quad4" => (9, 4, 4, 2),
-        "quad8" => (9, 8, 4, 2),
+        "quad8" => (23, 8, 8, 2),
         "tetra4" => (10, 4, 4, 3),
-        "tetra10" => (10, 10, 4, 3),
+        "tetra10" => (24, 10, 10, 3),
         "pyramid5" => (14, 5, 5, 3),
-        "pyramid13" => (14, 13, 5, 3),
+        "pyramid13" => (27, 13, 13, 3),
         "penta6" => (13, 6, 6, 3),
-        "penta15" => (13, 15, 6, 3),
+        "penta15" => (26, 15, 15, 3),
         "hexa8" => (12, 8, 8, 3),
-        "hexa20" => (12, 20, 8, 3),
+        "hexa20" => (25, 20, 20, 3),
         _ => return None,
     })
 }
@@ -665,6 +667,13 @@ pub fn load(path: &Path) -> Result<Geometry, LoadError> {
         let attrs = data.point.into_iter().map(|(n, v)| kf_core::Attribute::new(n, v)).collect();
         return Ok(Geometry::Points(kf_core::PointCloud { positions: geo.points.clone(), colors: None, attrs }));
     }
+    // The elements of higher order are cut into linear ones (what the geometry holds stays as it was, for the other steps).
+    if geo.cells.types.iter().any(|&t| crate::highorder::is_high_order(t)) {
+        let (mut points, mut cells) =
+            (geo.points.clone(), Cells { types: geo.cells.types.clone(), offsets: geo.cells.offsets.clone(), conn: geo.cells.conn.clone(), grid: None });
+        crate::highorder::expand(&mut cells, &mut points, &mut data)?;
+        return Ok(build(points, &cells, data));
+    }
     Ok(build(geo.points.clone(), &geo.cells, data))
 }
 
@@ -874,5 +883,71 @@ mod tests {
         assert_eq!(file_name("p.****", set, 9), "p.0009");
         assert_eq!(file_name("fixed.geo", set, 1), "fixed.geo");
         assert_eq!(c.frame_set().map(|(n, s)| (n, s.steps)), Some((2, 3)));
+    }
+
+    /// A case of one element of higher order whose nodes are on its lattice, with a variable at the nodes and one on the element.
+    fn higher_order_case(d: &Path, name: &str, vtk: u8, n: usize, binary: bool) -> PathBuf {
+        let lat = crate::highorder::lattice(vtk, n).unwrap();
+        let p = lat.degree as f32;
+        let coord = |k: usize| lat.nodes.iter().map(|c| f32::from(c[k]) / p).collect::<Vec<_>>();
+        let mut g = Out { binary, b: vec![] };
+        if binary {
+            g.text("C Binary");
+        }
+        g.text("one element")
+            .text("of higher order")
+            .text("node id off")
+            .text("element id off")
+            .text("part")
+            .ints(&[1])
+            .text("volume")
+            .text("coordinates")
+            .ints(&[n as i32]);
+        g.floats(&coord(0)).floats(&coord(1)).floats(&coord(2));
+        g.text(name).ints(&[1]).ints(&(1..=n as i32).collect::<Vec<_>>());
+        std::fs::write(d.join("e.geo"), g.b).unwrap();
+        let mut f = Out { binary, b: vec![] };
+        f.text("x").text("part").ints(&[1]).text("coordinates").floats(&coord(0));
+        std::fs::write(d.join("x.scl"), f.b).unwrap();
+        let mut e = Out { binary, b: vec![] };
+        e.text("id").text("part").ints(&[1]).text(name).floats(&[7.0]);
+        std::fs::write(d.join("id.scl"), e.b).unwrap();
+        let case = "FORMAT\ntype: ensight gold\n\nGEOMETRY\nmodel: e.geo\n\nVARIABLE\nscalar per node: x x.scl\nscalar per element: id id.scl\n";
+        let path = d.join("e.case");
+        std::fs::write(&path, case).unwrap();
+        path
+    }
+
+    #[test]
+    fn elements_with_nodes_on_their_edges_are_cut_into_linear_ones_with_their_data() {
+        // (name in the file, VTK type of the same order of nodes, nodes, pieces it is cut into, triangles of its surface)
+        for (name, vtk, n, pieces, tris) in
+            [("tria6", 22, 6, 4, 4), ("quad8", 23, 8, 8, 8), ("tetra10", 24, 10, 8, 16), ("penta15", 26, 15, 8, 2 * 4 + 3 * 4 * 2), ("hexa20", 25, 20, 8, 48)]
+        {
+            for binary in [false, true] {
+                let d = dir(&format!("ho_{name}_{binary}"));
+                let case = higher_order_case(&d, name, vtk, n, binary);
+                let g = crate::load(&case).unwrap();
+                let v = volume_or_surface(&g);
+                assert_eq!(v.0, pieces, "{name}: pieces");
+                assert_eq!(v.1, tris, "{name}: triangles");
+                std::fs::remove_dir_all(d).ok();
+            }
+        }
+    }
+
+    /// The pieces of a mesh (cells of its volume, or its triangles if it is a surface) and its triangles; the data at the
+    /// nodes and the cells is checked to be the data of the nodes' places and the one of the element.
+    fn volume_or_surface(g: &Geometry) -> (usize, usize) {
+        let Geometry::Mesh(m) = g else { panic!("a mesh") };
+        let x = m.attrs.iter().find(|a| a.name == "x").expect("data at the nodes");
+        for (p, v) in m.positions.iter().zip(&x.values) {
+            assert!((p.x - v).abs() < 1e-5);
+        }
+        assert!(m.attrs.iter().find(|a| a.name == "id").unwrap().values.iter().all(|&v| v == 7.0));
+        match &m.volume {
+            Some(v) => (v.cell_count(), m.indices.len() / 3),
+            None => (m.indices.len() / 3, m.indices.len() / 3),
+        }
     }
 }
