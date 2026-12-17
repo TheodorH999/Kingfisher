@@ -135,6 +135,31 @@ pub fn grid_cell(dims: [u32; 3], c: usize) -> [u32; 8] {
     [at(i, j, k), at(i + 1, j, k), at(i + 1, j + 1, k), at(i, j + 1, k), at(i, j, k + 1), at(i + 1, j, k + 1), at(i + 1, j + 1, k + 1), at(i, j + 1, k + 1)]
 }
 
+/// For each face of a hexahedron (in the order of [`faces_of`]): the axis it is across and whether it is on the high side.
+pub(crate) fn grid_faces() -> Vec<(usize, bool)> {
+    // A corner's bits: x is 1 for corners 1, 2, 5, 6; y for 2, 3, 6, 7; z for 4 to 7.
+    let bit = |corner: usize, axis: usize| match axis {
+        0 => matches!(corner, 1 | 2 | 5 | 6),
+        1 => matches!(corner, 2 | 3 | 6 | 7),
+        _ => corner >= 4,
+    };
+    faces_of(HEX)
+        .iter()
+        .map(|f| {
+            let axis = (0..3).find(|&a| f.iter().all(|&c| bit(c, a) == bit(f[0], a))).expect("a face of a hexahedron is flat on an axis");
+            (axis, bit(f[0], axis))
+        })
+        .collect()
+}
+
+/// The cell of a grid with `dims` points that shares a face (as `grid_faces` tells it) with cell `c`, if there is one.
+pub(crate) fn grid_across(dims: [u32; 3], c: usize, (axis, up): (usize, bool)) -> Option<usize> {
+    let counts = dims.map(|d| (d as usize - 1).max(1));
+    let stride = [1, counts[0], counts[0] * counts[1]][axis];
+    let at = [c % counts[0], (c / counts[0]) % counts[1], c / (counts[0] * counts[1])][axis];
+    if up { (at + 1 < counts[axis]).then(|| c + stride) } else { (at > 0).then(|| c - stride) }
+}
+
 impl Volume {
     /// The `n` points that start at `at` in the list of all cells' points (what `conn[at..at + n]` is for a mesh of
     /// listed cells; for a grid, `at` is 8 times the cell). `None` if there are not that many.
@@ -222,17 +247,28 @@ impl Volume {
         keep
     }
 
-    /// The outer surface of the (kept) cells: the faces that only one of them has. Points are shared
-    /// between faces whose cells have the same cell data, so that colouring by cell data keeps its edges.
-    pub fn surface(&self, keep: Option<&[bool]>) -> TriMesh {
-        let class: Vec<u64> = (0..self.cell_count())
-            .map(|c| self.cell_attrs.iter().fold(0u64, |h, a| (h.rotate_left(7) ^ a.values[c].to_bits() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)))
-            .collect();
+    /// The faces of the kept cells of a grid that have no kept cell on the other side, as (cell, face).
+    fn grid_outer(&self, dims: [u32; 3], keep: Option<&[bool]>) -> Vec<(u32, u8)> {
+        let faces = grid_faces();
+        let kept = |c: usize| keep.is_none_or(|k| k[c]);
+        crate::par::ranges(self.types.len(), |r| {
+            let mut out = vec![];
+            for c in r.filter(|&c| kept(c)) {
+                for (slot, &face) in faces.iter().enumerate() {
+                    if grid_across(dims, c, face).is_none_or(|n| !kept(n)) {
+                        out.push((c as u32, slot as u8));
+                    }
+                }
+            }
+            out
+        })
+    }
+
+    /// The faces of the kept cells that only one of them has, as (cell, face), found by matching the faces.
+    fn listed_outer(&self, keep: Option<&[bool]>) -> Vec<(u32, u8)> {
         let mut open: FxHashMap<[u32; 4], (u32, u8)> = FxHashMap::default();
-        let mut starts = Vec::with_capacity(self.cell_count());
         let mut at = 0;
         for (c, &ty) in self.types.iter().enumerate() {
-            starts.push(at);
             let n = nodes_of(ty).unwrap_or(0);
             if keep.is_some_and(|k| !k[c]) {
                 at += n;
@@ -250,8 +286,22 @@ impl Volume {
             }
             at += n;
         }
-        let mut outer: Vec<(u32, u8)> = open.into_values().collect();
+        open.into_values().collect()
+    }
+
+    /// The outer surface of the (kept) cells: the faces that only one of them has. Points are shared
+    /// between faces whose cells have the same cell data, so that colouring by cell data keeps its edges.
+    pub fn surface(&self, keep: Option<&[bool]>) -> TriMesh {
+        let class: Vec<u64> = crate::par::ranges(self.cell_count(), |r| {
+            r.map(|c| self.cell_attrs.iter().fold(0u64, |h, a| (h.rotate_left(7) ^ a.values[c].to_bits() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))).collect()
+        });
+        let mut outer = match self.grid {
+            Some(dims) => self.grid_outer(dims, keep),
+            None => self.listed_outer(keep),
+        };
         outer.sort_unstable();
+        let starts = if self.grid.is_some() { vec![] } else { self.cell_starts() };
+        let start = |c: usize| if self.grid.is_some() { c * 8 } else { starts[c] };
         let mut remap: FxHashMap<(u32, u64), u32> = FxHashMap::default();
         let mut origin: Vec<(u32, u32)> = vec![];
         let mut indices = vec![];
@@ -259,7 +309,7 @@ impl Volume {
         for (c, slot) in outer {
             let c = c as usize;
             let ty = self.types[c];
-            let cell = self.nodes_at(starts[c], nodes_of(ty).unwrap_or(0));
+            let cell = self.nodes_at(start(c), nodes_of(ty).unwrap_or(0));
             let mut f: Vec<u32> = faces_of(ty)[slot as usize].iter().map(|&i| cell[i]).collect();
             // Make the face point out of its cell.
             let at = |k: &[u32]| k.iter().map(|&p| self.positions[p as usize]).sum::<Vec3>() / k.len() as f32;
@@ -326,23 +376,34 @@ impl Volume {
             let n = Vec3::new(plane[0], plane[1], plane[2]);
             let dist = |p: Vec3| n.dot(p) + plane[3];
             let others: Vec<[f32; 4]> = planes.iter().enumerate().filter(|(i, _)| mutual && *i != pi).map(|(_, p)| *p).chain(limits.iter().copied()).collect();
-            let s: Vec<f32> = self.positions.iter().map(|&p| dist(p) - eps).collect();
-            let mut at = 0;
-            for (ci, &ty) in self.types.iter().enumerate() {
-                let Some(count) = nodes_of(ty) else { continue };
-                let cell = self.nodes_at(at, count);
-                at += count;
-                if keep.is_some_and(|k| !k[ci]) {
-                    continue;
+            let s: Vec<f32> = crate::par::ranges(self.positions.len(), |r| self.positions[r].iter().map(|&p| dist(p) - eps).collect());
+            // The cells the plane goes through, found on all threads; the cutting itself is in order, on this one.
+            let crossing: Vec<u32> = crate::par::ranges(self.types.len(), |r| {
+                let mut found = vec![];
+                let mut at = if self.grid.is_some() { r.start * 8 } else { self.types[..r.start].iter().map(|&t| nodes_of(t).unwrap_or(0)).sum() };
+                for ci in r {
+                    let Some(count) = nodes_of(self.types[ci]) else { continue };
+                    let cell = self.nodes_at(at, count);
+                    at += count;
+                    if keep.is_some_and(|k| !k[ci]) {
+                        continue;
+                    }
+                    let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+                    for &p in cell.iter() {
+                        lo = lo.min(s[p as usize]);
+                        hi = hi.max(s[p as usize]);
+                    }
+                    if lo < 0.0 && hi > 0.0 {
+                        found.push(ci as u32);
+                    }
                 }
-                let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
-                for &p in cell.iter() {
-                    lo = lo.min(s[p as usize]);
-                    hi = hi.max(s[p as usize]);
-                }
-                if !(lo < 0.0 && hi > 0.0) {
-                    continue;
-                }
+                found
+            });
+            let starts = (!crossing.is_empty()).then(|| self.cell_starts());
+            for ci in crossing.into_iter().map(|c| c as usize) {
+                let ty = self.types[ci];
+                let count = nodes_of(ty).unwrap_or(0);
+                let cell = self.nodes_at(starts.as_ref().map_or(0, |st| st[ci]), count);
                 for tet in tets_of(ty) {
                     let nodes = tet.map(|i| cell[i] as usize);
                     let Some(mut poly) = cut_tet(nodes.map(|p| s[p])) else { continue };

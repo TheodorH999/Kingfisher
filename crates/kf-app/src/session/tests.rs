@@ -6,6 +6,7 @@ mod analysis;
 mod arrows;
 mod cutting;
 mod groups;
+mod perf;
 mod probing;
 mod saved;
 mod sequences;

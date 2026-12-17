@@ -35,6 +35,9 @@ const NONE: u32 = u32::MAX;
 
 /// The cell on the other side of each face of each cell (`NONE` on the outside), numbered cell by cell, face by face.
 fn neighbours(v: &Volume, first_face: &[usize]) -> Vec<u32> {
+    if let Some(dims) = v.grid {
+        return grid_neighbours(dims, v.types.len());
+    }
     let total = *first_face.last().unwrap_or(&0);
     let mut faces: Vec<([u32; 4], u32)> = Vec::with_capacity(total);
     let mut at = 0usize;
@@ -62,6 +65,18 @@ fn neighbours(v: &Volume, first_face: &[usize]) -> Vec<u32> {
         }
     }
     across
+}
+
+/// `neighbours` for the cells of a structured grid: the next cell along an axis, with no search for shared faces.
+fn grid_neighbours(dims: [u32; 3], cells: usize) -> Vec<u32> {
+    let faces = crate::volume::grid_faces();
+    crate::par::ranges(cells, |r| {
+        let mut out = Vec::with_capacity(r.len() * faces.len());
+        for c in r {
+            out.extend(faces.iter().map(|&face| crate::volume::grid_across(dims, c, face).map_or(NONE, |n| n as u32)));
+        }
+        out
+    })
 }
 
 /// The 3 × 3 system `a x = b` by Cramer's rule, or `None` if it is (nearly) singular.
@@ -347,6 +362,47 @@ mod tests {
             }
         }
         Volume { positions: Arc::new(positions), types: Arc::new(types), conn: Arc::new(conn), ..Default::default() }
+    }
+
+    #[test]
+    fn the_neighbours_of_a_grid_kept_as_dimensions_are_those_found_by_matching_faces() {
+        let dims = [5u32, 4, 3];
+        let cells = 4 * 3 * 2;
+        let positions: Vec<Vec3> = (0..60).map(|q| Vec3::new((q % 5) as f32, (q / 5 % 4) as f32, (q / 20) as f32)).collect();
+        let conn: Vec<u32> = (0..cells).flat_map(|c| crate::volume::grid_cell(dims, c)).collect();
+        let listed = Volume { positions: Arc::new(positions.clone()), types: Arc::new(vec![HEX; cells]), conn: Arc::new(conn), ..Default::default() };
+        let kept = Volume { positions: Arc::new(positions), types: Arc::new(vec![HEX; cells]), grid: Some(dims), ..Default::default() };
+        let first_face: Vec<usize> = (0..=cells).map(|c| c * 6).collect();
+        let by_search = {
+            // (The search, whatever the volume says: the listed one has no grid.)
+            neighbours(&listed, &first_face)
+        };
+        assert_eq!(neighbours(&kept, &first_face), by_search);
+        assert!(by_search.contains(&NONE));
+    }
+
+    #[test]
+    fn the_surface_of_a_grid_kept_as_dimensions_is_that_of_the_listed_cells_with_or_without_a_mask() {
+        let dims = [5u32, 4, 3];
+        let cells = 4 * 3 * 2;
+        let positions: Vec<Vec3> = (0..60).map(|q| Vec3::new((q % 5) as f32, (q / 5 % 4) as f32, (q / 20) as f32)).collect();
+        let conn: Vec<u32> = (0..cells).flat_map(|c| crate::volume::grid_cell(dims, c)).collect();
+        let values: Vec<f32> = (0..cells).map(|c| (c % 5) as f32).collect();
+        let attr = vec![crate::Attribute::new("a", values)];
+        let listed = Volume {
+            positions: Arc::new(positions.clone()),
+            types: Arc::new(vec![HEX; cells]),
+            conn: Arc::new(conn),
+            cell_attrs: attr.clone(),
+            ..Default::default()
+        };
+        let kept = Volume { positions: Arc::new(positions), types: Arc::new(vec![HEX; cells]), grid: Some(dims), cell_attrs: attr, ..Default::default() };
+        let mask: Vec<bool> = (0..cells).map(|c| c % 7 != 3).collect();
+        for keep in [None, Some(&mask[..])] {
+            let (a, b) = (listed.surface(keep), kept.surface(keep));
+            assert_eq!((a.positions, a.indices), (b.positions, b.indices));
+            assert_eq!(a.attrs.iter().map(|x| (x.name.clone(), x.values.clone())).collect::<Vec<_>>(), b.attrs.iter().map(|x| (x.name.clone(), x.values.clone())).collect::<Vec<_>>());
+        }
     }
 
     /// A linear vector field: `u = (2x + y, −x + 3y + z, 0.5z − y)`, with the gradient written out.

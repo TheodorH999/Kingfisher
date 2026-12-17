@@ -113,47 +113,54 @@ fn angle(a: Vec3, b: Vec3, c: Vec3) -> f32 {
 impl Volume {
     /// The quality of every cell. A cell that has an unknown type or points outside the mesh gets NaN.
     pub fn quality(&self) -> Quality {
-        let mut q = Quality::default();
         let corners: Vec<(u8, Corners)> = [TET, HEX, VOXEL, WEDGE, PYRAMID].iter().map(|&t| (t, corners_of(t))).collect();
-        let mut at = 0;
-        for &ty in self.types.iter() {
-            let n = nodes_of(ty).unwrap_or(0);
-            let points: Option<Vec<Vec3>> = self.nodes(at, n).and_then(|c| c.iter().map(|&p| self.positions.get(p as usize).copied()).collect());
-            at += n;
-            let Some(p) = points.filter(|p| !p.is_empty()) else {
-                for list in [&mut q.edge_ratio, &mut q.scaled_jacobian, &mut q.min_angle, &mut q.max_angle] {
-                    list.push(f32::NAN);
-                }
-                continue;
-            };
-            let (mut shortest, mut longest, mut smallest, mut largest) = (f32::INFINITY, 0.0f32, f32::INFINITY, 0.0f32);
-            for face in faces_of(ty) {
-                for k in 0..face.len() {
-                    let (a, b, c) = (p[face[(k + face.len() - 1) % face.len()]], p[face[k]], p[face[(k + 1) % face.len()]]);
-                    let length = (c - b).length();
-                    shortest = shortest.min(length);
-                    longest = longest.max(length);
-                    let alpha = angle(a, b, c);
-                    smallest = smallest.min(alpha);
-                    largest = largest.max(alpha);
-                }
-            }
-            q.edge_ratio.push(if shortest > 0.0 { longest / shortest } else { f32::INFINITY });
-            q.min_angle.push(smallest);
-            q.max_angle.push(largest);
-            // The corners, turned the way the cell is: a good cell turns all of them the same way.
-            let list = &corners.iter().find(|c| c.0 == ty).map(|c| &c.1[..]).unwrap_or(&[]);
-            let scores: Vec<f32> = list
-                .iter()
-                .map(|&(c, [a, b, d])| {
-                    let (u, v, w) = (p[a] - p[c], p[b] - p[c], p[d] - p[c]);
-                    u.dot(v.cross(w)) / (u.length() * v.length() * w.length())
-                })
-                .collect();
-            let turn = if scores.iter().sum::<f32>() < 0.0 { -1.0 } else { 1.0 };
-            q.scaled_jacobian.push(scores.iter().map(|s| s * turn).fold(f32::INFINITY, f32::min) * scale_of(ty));
+        let starts = self.cell_starts();
+        let rows: Vec<[f32; 4]> = crate::par::ranges(self.types.len(), |r| r.map(|i| self.cell_quality(i, starts[i], &corners)).collect());
+        let mut q = Quality::default();
+        for [ratio, jacobian, low, high] in rows {
+            q.edge_ratio.push(ratio);
+            q.scaled_jacobian.push(jacobian);
+            q.min_angle.push(low);
+            q.max_angle.push(high);
         }
         q
+    }
+
+    /// The edge ratio, scaled Jacobian, smallest and largest angle of one cell, with no allocation.
+    fn cell_quality(&self, cell: usize, at: usize, corners: &[(u8, Corners)]) -> [f32; 4] {
+        const NONE: [f32; 4] = [f32::NAN; 4];
+        let ty = self.types[cell];
+        let n = nodes_of(ty).unwrap_or(0);
+        let Some(nodes) = self.nodes(at, n) else { return NONE };
+        if nodes.is_empty() || nodes.len() > 8 {
+            return NONE;
+        }
+        let mut p = [Vec3::ZERO; 8];
+        for (slot, &node) in p.iter_mut().zip(nodes.iter()) {
+            let Some(&point) = self.positions.get(node as usize) else { return NONE };
+            *slot = point;
+        }
+        let (mut shortest, mut longest, mut smallest, mut largest) = (f32::INFINITY, 0.0f32, f32::INFINITY, 0.0f32);
+        for face in faces_of(ty) {
+            for k in 0..face.len() {
+                let (a, b, c) = (p[face[(k + face.len() - 1) % face.len()]], p[face[k]], p[face[(k + 1) % face.len()]]);
+                let length = (c - b).length();
+                shortest = shortest.min(length);
+                longest = longest.max(length);
+                let alpha = angle(a, b, c);
+                smallest = smallest.min(alpha);
+                largest = largest.max(alpha);
+            }
+        }
+        // The corners, turned the way the cell is: a good cell turns all of them the same way.
+        let list = corners.iter().find(|c| c.0 == ty).map(|c| &c.1[..]).unwrap_or(&[]);
+        let score = |&(c, [a, b, d]): &(usize, [usize; 3])| {
+            let (u, v, w) = (p[a] - p[c], p[b] - p[c], p[d] - p[c]);
+            u.dot(v.cross(w)) / (u.length() * v.length() * w.length())
+        };
+        let turn = if list.iter().map(score).sum::<f32>() < 0.0 { -1.0 } else { 1.0 };
+        let jacobian = list.iter().map(|c| score(c) * turn).fold(f32::INFINITY, f32::min) * scale_of(ty);
+        [if shortest > 0.0 { longest / shortest } else { f32::INFINITY }, jacobian, smallest, largest]
     }
 
     /// The same cells with the quality of the cells added as data on the cells.
