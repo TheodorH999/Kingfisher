@@ -266,47 +266,83 @@ impl Volume {
 
     /// The faces of the kept cells that only one of them has, as (cell, face), found by matching the faces.
     fn listed_outer(&self, keep: Option<&[bool]>) -> Vec<(u32, u8)> {
-        let mut open: FxHashMap<[u32; 4], (u32, u8)> = FxHashMap::default();
-        let mut at = 0;
-        for (c, &ty) in self.types.iter().enumerate() {
-            let n = nodes_of(ty).unwrap_or(0);
-            if keep.is_some_and(|k| !k[c]) {
-                at += n;
-                continue;
-            }
-            for (slot, f) in faces_of(ty).iter().enumerate() {
-                let mut key = [u32::MAX; 4];
-                for (k, &i) in f.iter().enumerate() {
-                    key[k] = self.nodes_at(at, n)[i];
+        let starts = self.cell_starts();
+        // Each thread matches the faces of one part of the hash values: the threads that make the faces put each in the
+        // list of its part, and a part's thread then goes over those lists.
+        let threads = if self.types.len() < 20_000 { 1 } else { std::thread::available_parallelism().map_or(1, |t| t.get()).clamp(1, 16) };
+        let part = |key: &[u32; 4]| (key.iter().fold(0u64, |h, &v| (h.rotate_left(5) ^ u64::from(v)).wrapping_mul(0x9E37_79B9_7F4A_7C15)) >> 40) as usize % threads;
+        type Face = ([u32; 4], u32, u8);
+        let made: Vec<Vec<Vec<Face>>> = crate::par::ranges(self.types.len(), |r| {
+            let mut lists: Vec<Vec<Face>> = vec![vec![]; threads];
+            for c in r {
+                let ty = self.types[c];
+                let n = nodes_of(ty).unwrap_or(0);
+                if keep.is_some_and(|k| !k[c]) {
+                    continue;
                 }
-                key[..f.len()].sort_unstable();
-                if open.remove(&key).is_none() {
-                    open.insert(key, (c as u32, slot as u8));
+                let cell = self.nodes_at(starts[c], n);
+                for (slot, f) in faces_of(ty).iter().enumerate() {
+                    let mut key = [u32::MAX; 4];
+                    for (k, &i) in f.iter().enumerate() {
+                        key[k] = cell[i];
+                    }
+                    key[..f.len()].sort_unstable();
+                    lists[part(&key)].push((key, c as u32, slot as u8));
                 }
             }
-            at += n;
+            vec![lists]
+        });
+        let find = |t: usize| -> Vec<(u32, u8)> {
+            let mut open: FxHashMap<[u32; 4], (u32, u8)> = FxHashMap::default();
+            for lists in &made {
+                for (key, c, slot) in &lists[t] {
+                    if open.remove(key).is_none() {
+                        open.insert(*key, (*c, *slot));
+                    }
+                }
+            }
+            open.into_values().collect()
+        };
+        if threads == 1 {
+            return find(0);
         }
-        open.into_values().collect()
+        let find = &find;
+        std::thread::scope(|scope| {
+            let parts: Vec<_> = (0..threads).map(|t| scope.spawn(move || find(t))).collect();
+            parts.into_iter().flat_map(|p| p.join().expect("a worker thread")).collect()
+        })
     }
 
     /// The outer surface of the (kept) cells: the faces that only one of them has. Points are shared
     /// between faces whose cells have the same cell data, so that colouring by cell data keeps its edges.
     pub fn surface(&self, keep: Option<&[bool]>) -> TriMesh {
-        let class: Vec<u64> = crate::par::ranges(self.cell_count(), |r| {
-            r.map(|c| self.cell_attrs.iter().fold(0u64, |h, a| (h.rotate_left(7) ^ a.values[c].to_bits() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))).collect()
-        });
+        self.surface_of(&self.outer_faces(keep))
+    }
+
+    /// The faces of the (kept) cells that only one of them has, as (cell, face of the cell), in order. They depend on the
+    /// points' numbers and the cells, not on the data, so they can be kept for a frame that has the same cells and keeps
+    /// the same of them (see [`Volume::surface_of`]).
+    pub fn outer_faces(&self, keep: Option<&[bool]>) -> Vec<(u32, u8)> {
         let mut outer = match self.grid {
             Some(dims) => self.grid_outer(dims, keep),
             None => self.listed_outer(keep),
         };
         outer.sort_unstable();
+        outer
+    }
+
+    /// The surface made of these outer faces (from [`Volume::outer_faces`], of a mesh with the same cells).
+    pub fn surface_of(&self, outer: &[(u32, u8)]) -> TriMesh {
+        let class: Vec<u64> = crate::par::ranges(self.cell_count(), |r| {
+            r.map(|c| self.cell_attrs.iter().fold(0u64, |h, a| (h.rotate_left(7) ^ a.values[c].to_bits() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))).collect()
+        });
         let starts = if self.grid.is_some() { vec![] } else { self.cell_starts() };
         let start = |c: usize| if self.grid.is_some() { c * 8 } else { starts[c] };
         let mut remap: FxHashMap<(u32, u64), u32> = FxHashMap::default();
         let mut origin: Vec<(u32, u32)> = vec![];
         let mut indices = vec![];
         let mut diagonals = FxHashSet::default();
-        for (c, slot) in outer {
+        for &(c, slot) in outer {
             let c = c as usize;
             let ty = self.types[c];
             let cell = self.nodes_at(start(c), nodes_of(ty).unwrap_or(0));

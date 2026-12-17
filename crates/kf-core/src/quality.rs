@@ -178,23 +178,34 @@ impl Volume {
 /// The quality of every triangle: the edge ratio, the angles, and as the scaled Jacobian the smallest sine of an angle
 /// over that of a regular triangle (so that 1 is best and a needle or a flat triangle is near 0).
 pub fn triangle_quality(positions: &[Vec3], indices: &[u32]) -> Quality {
-    let mut q = Quality::default();
     let sine60 = 3.0f32.sqrt() / 2.0;
-    for t in indices.as_chunks::<3>().0 {
-        let p: Option<Vec<Vec3>> = t.iter().map(|&i| positions.get(i as usize).copied()).collect();
-        let Some(p) = p else {
-            for list in [&mut q.edge_ratio, &mut q.scaled_jacobian, &mut q.min_angle, &mut q.max_angle] {
-                list.push(f32::NAN);
-            }
-            continue;
-        };
-        let lengths = [(p[1] - p[0]).length(), (p[2] - p[1]).length(), (p[0] - p[2]).length()];
-        let (shortest, longest) = (lengths.iter().copied().fold(f32::INFINITY, f32::min), lengths.iter().copied().fold(0.0, f32::max));
-        let angles = [angle(p[2], p[0], p[1]), angle(p[0], p[1], p[2]), angle(p[1], p[2], p[0])];
-        q.edge_ratio.push(if shortest > 0.0 { longest / shortest } else { f32::INFINITY });
-        q.min_angle.push(angles.iter().copied().fold(f32::INFINITY, f32::min));
-        q.max_angle.push(angles.iter().copied().fold(0.0, f32::max));
-        q.scaled_jacobian.push(angles.iter().map(|a| a.to_radians().sin()).fold(f32::INFINITY, f32::min) / sine60);
+    let triangles = indices.as_chunks::<3>().0;
+    let rows: Vec<[f32; 4]> = crate::par::ranges(triangles.len(), |r| {
+        triangles[r]
+            .iter()
+            .map(|t| {
+                let (Some(&a), Some(&b), Some(&c)) = (positions.get(t[0] as usize), positions.get(t[1] as usize), positions.get(t[2] as usize)) else {
+                    return [f32::NAN; 4];
+                };
+                let p = [a, b, c];
+                let lengths = [(p[1] - p[0]).length(), (p[2] - p[1]).length(), (p[0] - p[2]).length()];
+                let (shortest, longest) = (lengths.iter().copied().fold(f32::INFINITY, f32::min), lengths.iter().copied().fold(0.0, f32::max));
+                let angles = [angle(p[2], p[0], p[1]), angle(p[0], p[1], p[2]), angle(p[1], p[2], p[0])];
+                [
+                    if shortest > 0.0 { longest / shortest } else { f32::INFINITY },
+                    angles.iter().map(|a| a.to_radians().sin()).fold(f32::INFINITY, f32::min) / sine60,
+                    angles.iter().copied().fold(f32::INFINITY, f32::min),
+                    angles.iter().copied().fold(0.0, f32::max),
+                ]
+            })
+            .collect()
+    });
+    let mut q = Quality::default();
+    for [ratio, jacobian, low, high] in rows {
+        q.edge_ratio.push(ratio);
+        q.scaled_jacobian.push(jacobian);
+        q.min_angle.push(low);
+        q.max_angle.push(high);
     }
     q
 }

@@ -36,9 +36,42 @@ pub(in crate::session) fn sync_size(renderer: &Renderer, device: &wgpu::Device, 
         && (d.sized_volume.is_none() || d.sized_key.as_ref() != Some(&key) || (sizes && d.sized_model != d.model))
     {
         // (The sizes are those of the cells as they are shown, so with the transform.)
-        let mut measured = if sizes { with_sizes_shown(&v, &d.model) } else { (*v).clone() };
         d.sized_model = d.model;
-        d.quality_report = quality.then(|| (0, Arc::new(measured.add_quality())));
+        let same = d.measure_cache.as_ref().filter(|c| {
+            Arc::ptr_eq(&c.positions, &v.positions)
+                && Arc::ptr_eq(&c.types, &v.types)
+                && Arc::ptr_eq(&c.conn, &v.conn)
+                && c.grid == v.grid
+                && (c.sizes, c.quality) == (sizes, quality)
+                && (!sizes || c.model == d.model)
+        });
+        let mut measured;
+        if let Some(c) = same {
+            // The same cells as the frame before: what was measured of them still holds.
+            measured = (*v).clone();
+            measured.cell_attrs.retain(|a| !c.attrs.iter().any(|k| k.name == a.name));
+            measured.cell_attrs.extend(c.attrs.iter().cloned());
+            d.quality_report = c.report.clone().map(|r| (0, r));
+        } else {
+            measured = if sizes { with_sizes_shown(&v, &d.model) } else { (*v).clone() };
+            d.quality_report = quality.then(|| (0, Arc::new(measured.add_quality())));
+            d.measure_cache = (sizes || quality).then(|| MeasureCache {
+                positions: v.positions.clone(),
+                types: v.types.clone(),
+                conn: v.conn.clone(),
+                grid: v.grid,
+                model: d.model,
+                sizes,
+                quality,
+                attrs: measured
+                    .cell_attrs
+                    .iter()
+                    .filter(|a| [kf_core::CELL_VOLUME, kf_core::CELL_MIN_EDGE, kf_core::CELL_MAX_EDGE].contains(&a.name.as_str()) || kf_core::QUALITY_NAMES.contains(&a.name.as_str()))
+                    .cloned()
+                    .collect(),
+                report: d.quality_report.as_ref().map(|r| r.1.clone()),
+            });
+        }
         // What the gradients make is data of the cells too; a name that is taken is not used twice.
         let mut taken: Vec<String> =
             measured.point_attrs.iter().chain(&measured.cell_attrs).map(|a| a.name.clone()).chain(d.attr_names.iter().cloned()).collect();
@@ -63,12 +96,12 @@ pub(in crate::session) fn sync_size(renderer: &Renderer, device: &wgpu::Device, 
     if !sizes {
         return;
     }
-    // (The frame and the transform the measures are of.)
+    // (What the measures are of: the points and the connectivity, which a frame may have as the one before, and the transform.)
     let key = d
         .model
         .to_cols_array()
         .iter()
-        .fold(d.shown.map_or(0, |f| f as u64 + 1), |h, v| h.rotate_left(7) ^ u64::from(v.to_bits()).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        .fold(geometry_key(d), |h, v| h.rotate_left(7) ^ u64::from(v.to_bits()).wrapping_mul(0x9E37_79B9_7F4A_7C15));
     if d.size_report.as_ref().is_some_and(|(k, _)| *k == key) {
         return;
     }
@@ -79,10 +112,33 @@ pub(in crate::session) fn sync_size(renderer: &Renderer, device: &wgpu::Device, 
     let positions = shown_positions(positions, &d.model);
     let report = match (&d.volume, &indices) {
         (Some(v), Some(i)) => shown_volume(v, &d.model).report((&positions, i)),
-        (None, Some(i)) => kf_core::surface_report(&positions, i),
+        (None, Some(i)) => {
+            let at = Arc::as_ptr(i) as usize;
+            let closed = match d.closed_cache {
+                Some((was, closed)) if was == at => closed,
+                _ => kf_core::surface_closed(i),
+            };
+            d.closed_cache = Some((at, closed));
+            kf_core::surface_report_with(&positions, i, closed)
+        }
         _ => kf_core::points_report(&positions),
     };
     d.size_report = Some((key, Arc::new(report)));
+}
+
+/// A number that is the same for two frames that have the same points and connectivity: of the cells' lists for a volume
+/// mesh (a frame shares them with the one before when they are equal), of the points' values for a sequence, else of the frame.
+pub(in crate::session) fn geometry_key(d: &Dataset) -> u64 {
+    let mix = |h: u64, v: u64| (h.rotate_left(5) ^ v).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    if let Some(v) = &d.volume {
+        return [Arc::as_ptr(&v.positions) as usize, Arc::as_ptr(&v.types) as usize, Arc::as_ptr(&v.conn) as usize].iter().fold(1, |h, &p| mix(h, p as u64));
+    }
+    let indices = d.topology.as_ref().and_then(|t| t.indices.as_ref()).map_or(0, |i| Arc::as_ptr(i) as usize as u64);
+    // (A point cloud is measured faster than its points could be compared, so it is measured again with every frame.)
+    match d.frame_positions().filter(|_| d.is_animated() && indices != 0) {
+        Some(p) => p.iter().fold(mix(2, indices), |h, p| mix(mix(mix(h, u64::from(p.x.to_bits())), u64::from(p.y.to_bits())), u64::from(p.z.to_bits()))),
+        None => mix(3, d.shown.map_or(0, |f| f as u64 + 1)),
+    }
 }
 
 /// The data the gradient `g` makes on the cells of `v`, with names that are not in `taken` (and now are). `None` if the
@@ -465,7 +521,7 @@ pub(in crate::session) fn sync_quality(renderer: &Renderer, device: &wgpu::Devic
         .model
         .to_cols_array()
         .iter()
-        .fold(d.shown.map_or(0, |f| f as u64 + 1), |h, v| h.rotate_left(7) ^ u64::from(v.to_bits()).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        .fold(geometry_key(d), |h, v| h.rotate_left(7) ^ u64::from(v.to_bits()).wrapping_mul(0x9E37_79B9_7F4A_7C15));
     if d.quality_report.as_ref().is_some_and(|(k, _)| *k == key) {
         return;
     }

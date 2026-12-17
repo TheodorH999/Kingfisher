@@ -55,7 +55,30 @@ pub(in crate::session) fn sync_volume(renderer: &mut Renderer, device: &wgpu::De
             let mask = Some(Arc::new(mask));
             let mut shell = Derived { object: None, key: shell_key, attrs: vec![], scalar: None, mask, arrow_places: None };
             if let Some(m) = &shell.mask {
-                let mut mesh = volume.surface(Some(m));
+                // (The faces on the outside depend on which cells are kept, not on their data: a frame with the same cells has them.)
+                let kept = m.iter().fold(m.len() as u64, |h, &k| (h.rotate_left(3) ^ u64::from(k)).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+                let faces = match d.outer_cache.as_ref().filter(|c| {
+                    Arc::ptr_eq(&c.positions, &volume.positions)
+                        && Arc::ptr_eq(&c.types, &volume.types)
+                        && Arc::ptr_eq(&c.conn, &volume.conn)
+                        && c.grid == volume.grid
+                        && c.kept == kept
+                }) {
+                    Some(c) => c.faces.clone(),
+                    None => {
+                        let faces = Arc::new(volume.outer_faces(Some(m)));
+                        d.outer_cache = Some(OuterCache {
+                            positions: volume.positions.clone(),
+                            types: volume.types.clone(),
+                            conn: volume.conn.clone(),
+                            grid: volume.grid,
+                            kept,
+                            faces: faces.clone(),
+                        });
+                        faces
+                    }
+                };
+                let mut mesh = volume.surface_of(&faces);
                 if !mesh.indices.is_empty() {
                     let mut attrs = std::mem::take(&mut mesh.attrs);
                     add_calcs(&mut attrs, &d.calcs, &mesh.positions);

@@ -19,7 +19,7 @@ pub use expr::{CONSTANTS, Expr, FunctionInfo, OPERATORS, TensorUse, functions};
 pub use inside::{InsideGrid, inside_grid};
 pub use integrate::{Direction, Integral, integrate_surface};
 pub use quality::{EDGE_RATIO, MAX_ANGLE, MIN_ANGLE, QUALITY_NAMES, Quality, QualityReport, SCALED_JACOBIAN, triangle_quality, worst_at_vertices};
-pub use size::{CELL_MAX_EDGE, CELL_MIN_EDGE, CELL_VOLUME, SizeKind, SizeReport, Stat, points_report, surface_report};
+pub use size::{CELL_MAX_EDGE, CELL_MIN_EDGE, CELL_VOLUME, SizeKind, SizeReport, Stat, points_report, surface_closed, surface_report, surface_report_with};
 pub use slice::{slice_points, slice_segments};
 pub use tensor::{tensor_components, tensors};
 pub use volume::{Section, Volume};

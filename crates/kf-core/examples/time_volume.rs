@@ -57,6 +57,7 @@ fn main() {
     time("cells to points", &|| kf_core::streamline::cells_to_points(&v, &per_cell).len());
     time("slice by a plane", &|| v.slice(&[[0.0, 0.0, 1.0, -0.5]], &[], None).indices.len() / 3);
     time("section by a plane", &|| v.section(&[[0.0, 0.0, 1.0, -0.5]], None).indices.len() / 3);
+    time("outer surface", &|| v.surface(None).indices.len() / 3);
     time("quality of the cells", &|| v.quality().edge_ratio.len());
     let q = v.quality();
     time("quality report", &|| q.report().count);

@@ -405,6 +405,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_big_listed_mesh_has_the_surface_of_the_same_cells_kept_as_a_grid() {
+        // 30³ cells: enough for the faces to be matched on several threads.
+        let n = 30usize;
+        let dims = [31u32; 3];
+        let cells = n * n * n;
+        let positions: Vec<Vec3> = (0..31 * 31 * 31).map(|q| Vec3::new((q % 31) as f32, (q / 31 % 31) as f32, (q / 961) as f32)).collect();
+        let conn: Vec<u32> = (0..cells).flat_map(|c| crate::volume::grid_cell(dims, c)).collect();
+        let listed = Volume { positions: Arc::new(positions.clone()), types: Arc::new(vec![HEX; cells]), conn: Arc::new(conn), ..Default::default() };
+        let kept = Volume { positions: Arc::new(positions), types: Arc::new(vec![HEX; cells]), grid: Some(dims), ..Default::default() };
+        let mask: Vec<bool> = (0..cells).map(|c| c % 11 != 3).collect();
+        for keep in [None, Some(&mask[..])] {
+            assert_eq!(listed.outer_faces(keep), kept.outer_faces(keep));
+            let (a, b) = (listed.surface(keep), kept.surface(keep));
+            assert_eq!((a.positions, a.indices), (b.positions, b.indices));
+        }
+        assert_eq!(listed.outer_faces(None).len(), 6 * n * n);
+    }
+
     /// A linear vector field: `u = (2x + y, −x + 3y + z, 0.5z − y)`, with the gradient written out.
     const LINEAR: [f32; 9] = [2.0, 1.0, 0.0, -1.0, 3.0, 1.0, 0.0, -1.0, 0.5];
     fn linear(p: Vec3) -> [f32; 3] {

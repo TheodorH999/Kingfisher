@@ -135,24 +135,37 @@ impl Volume {
     }
 }
 
+/// Whether every edge of the triangles has two of them (so that the surface encloses a volume). It depends on the
+/// connectivity only, so it can be kept while the points move.
+pub fn surface_closed(indices: &[u32]) -> bool {
+    !indices.is_empty() && build_edges(indices).iter().all(|e| e[3] != crate::EDGE_BOUNDARY && e[3] != crate::EDGE_NONMANIFOLD)
+}
+
 /// The measurements of a surface of triangles.
 pub fn surface_report(positions: &[Vec3], indices: &[u32]) -> SizeReport {
+    surface_report_with(positions, indices, surface_closed(indices))
+}
+
+/// Like [`surface_report`], for a surface already known to be closed or not.
+pub fn surface_report_with(positions: &[Vec3], indices: &[u32], closed: bool) -> SizeReport {
     let tris = indices.as_chunks::<3>().0;
     let at = |i: u32| positions.get(i as usize).copied().unwrap_or(Vec3::ZERO);
-    let areas: Vec<f32> = tris.iter().map(|&[a, b, c]| tri_area(at(a), at(b), at(c))).collect();
-    // Closed: every edge has two triangles.
-    let closed = !tris.is_empty() && build_edges(indices).iter().all(|e| e[3] != crate::EDGE_BOUNDARY && e[3] != crate::EDGE_NONMANIFOLD);
-    let signed: f32 = tris.iter().map(|&[a, b, c]| at(a).dot(at(b).cross(at(c))) / 6.0).sum();
-    let (mut lo, mut hi) = (f32::INFINITY, 0.0f32);
-    for &[a, b, c] in tris {
-        for (p, q) in [(a, b), (b, c), (c, a)] {
-            let l = (at(p) - at(q)).length();
-            if l > 0.0 {
-                lo = lo.min(l);
-            }
-            hi = hi.max(l);
-        }
-    }
+    // Per triangle, on all threads: its area, a sixth of the volume under it, and its shortest and longest edge.
+    let rows: Vec<[f32; 4]> = crate::par::ranges(tris.len(), |r| {
+        tris[r]
+            .iter()
+            .map(|&[a, b, c]| {
+                let (lo, hi) = [(a, b), (b, c), (c, a)].iter().map(|&(p, q)| (at(p) - at(q)).length()).fold((f32::INFINITY, 0.0f32), |(lo, hi), l| {
+                    (if l > 0.0 { lo.min(l) } else { lo }, hi.max(l))
+                });
+                [tri_area(at(a), at(b), at(c)), at(a).dot(at(b).cross(at(c))) / 6.0, lo, hi]
+            })
+            .collect()
+    });
+    let signed: f32 = rows.iter().map(|r| r[1]).sum();
+    let lo = rows.iter().map(|r| r[2]).fold(f32::INFINITY, f32::min);
+    let hi = rows.iter().map(|r| r[3]).fold(0.0f32, f32::max);
+    let areas: Vec<f32> = rows.iter().map(|r| r[0]).collect();
     let bounds = crate::Bounds::from_points(positions);
     SizeReport {
         kind: SizeKind::Surface { closed },

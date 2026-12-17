@@ -174,6 +174,31 @@ pub(in crate::session) fn compute_calc(c: &mut Calc, attrs: &[Attribute], positi
 }
 
 /// What the cells with the sizes, the quality and the gradients were made for.
+/// The measures of the shape of the cells (sizes, quality) of a mesh, kept while the next frame has the same cells: they depend on
+/// the points and the connectivity only, not on the data.
+pub(in crate::session) struct MeasureCache {
+    pub(in crate::session) positions: Arc<Vec<Vec3>>,
+    pub(in crate::session) types: Arc<Vec<u8>>,
+    pub(in crate::session) conn: Arc<Vec<u32>>,
+    pub(in crate::session) grid: Option<[u32; 3]>,
+    pub(in crate::session) model: glam::Mat4,
+    pub(in crate::session) sizes: bool,
+    pub(in crate::session) quality: bool,
+    pub(in crate::session) attrs: Vec<Attribute>,
+    pub(in crate::session) report: Option<Arc<kf_core::QualityReport>>,
+}
+
+/// The outer faces of the cells a threshold or a crinkle clip keeps, for the next frame that has the same cells and keeps the same.
+pub(in crate::session) struct OuterCache {
+    pub(in crate::session) positions: Arc<Vec<Vec3>>,
+    pub(in crate::session) types: Arc<Vec<u8>>,
+    pub(in crate::session) conn: Arc<Vec<u32>>,
+    pub(in crate::session) grid: Option<[u32; 3]>,
+    /// What cells are kept: a number made of the mask.
+    pub(in crate::session) kept: u64,
+    pub(in crate::session) faces: Arc<Vec<(u32, u8)>>,
+}
+
 pub(in crate::session) type SizedKey = (bool, bool, Vec<(u64, Gradient)>);
 
 /// A static dataset's points as loaded, and its cells if it has them.
@@ -263,6 +288,12 @@ pub struct Dataset {
     pub(in crate::session) sized_model: glam::Mat4,
     /// What `sized_volume` was made for: sizes, quality, and the gradients (by modifier).
     pub(in crate::session) sized_key: Option<SizedKey>,
+    /// The sizes and the quality of the cells of the last mesh measured, to use again for a frame with the same cells.
+    pub(in crate::session) measure_cache: Option<MeasureCache>,
+    /// The outer faces of the cells shown, to use again for a frame with the same cells.
+    pub(in crate::session) outer_cache: Option<OuterCache>,
+    /// Whether the surface (the connectivity, by the address of its list) is closed.
+    pub(in crate::session) closed_cache: Option<(usize, bool)>,
     /// The data each gradient modifier made on the cells: its id and the names.
     pub(in crate::session) made: Vec<(u64, Vec<String>)>,
     /// The grid of the cells while the dataset is shown as a volume.
@@ -358,6 +389,9 @@ impl Dataset {
             sized_volume: None,
             sized_model: glam::Mat4::IDENTITY,
             sized_key: None,
+            measure_cache: None,
+            outer_cache: None,
+            closed_cache: None,
             made: vec![],
             volume_view: None,
             size_report: None,
