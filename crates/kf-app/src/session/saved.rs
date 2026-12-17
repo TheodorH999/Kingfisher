@@ -86,6 +86,7 @@ impl Session {
             datasets,
             camera: None,
             layout: None,
+            line_plots: vec![],
             overlay: None,
             folders: self.folders.iter().map(|f| (f.path.clone(), f.seen.iter().cloned().collect())).collect(),
             frame_number: self.timeline.current_time(),
@@ -371,11 +372,13 @@ impl Session {
         self.folders = saved.folders.iter().map(|(path, seen)| Folder { path: path.clone(), seen: seen.iter().cloned().collect() }).collect();
         self.legacy_faces = saved.face_orientation;
         self.rulers.clear();
-        for r in &saved.rulers {
+        let mut ruler_ids: HashMap<usize, u64> = HashMap::new();
+        for (at, r) in saved.rulers.iter().enumerate() {
             let (a, b) = (Vec3::from(r.a), Vec3::from(r.b));
             let corner = r.corner.map(Vec3::from);
             if a.is_finite() && b.is_finite() && corner.is_none_or(Vec3::is_finite) {
                 let id = self.add_measure(corner, r.line && corner.is_none(), a, b);
+                ruler_ids.insert(at, id);
                 if let Some(x) = self.rulers.iter_mut().find(|x| x.id == id) {
                     x.name = r.name.clone();
                     x.visible = r.visible;
@@ -391,6 +394,7 @@ impl Session {
                 }
             }
         }
+        self.restored_line_plots = saved.line_plots.iter().filter_map(|p| crate::line_plot::restore(p, &ruler_ids, &dataset_ids)).collect();
         self.renderer.background = saved.background.unwrap_or(kf_render::DEFAULT_BACKGROUND);
         if let Some(v) = &saved.view {
             self.renderer.view_mode = [kf_render::ViewMode::Normal, kf_render::ViewMode::Wireframe, kf_render::ViewMode::Translucent]

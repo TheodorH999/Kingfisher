@@ -124,6 +124,7 @@ impl App {
         s.up_axis = Some(self.camera.up_axis as u8);
         s.show_axes = self.show_axes;
         s.layout = Some(self.saved_layout());
+        s.line_plots = self.line_plots.iter().filter_map(|(n, p)| Some(p.saved(*n, self.session.rulers.iter().position(|r| r.id == p.ruler)?))).collect();
         s.overlay = Some(self.shot.text.clone());
         if let Some(v) = &mut s.view {
             v.stats = self.show_stats;
@@ -170,6 +171,8 @@ impl App {
                 });
                 self.show_axes = saved.show_axes;
                 self.pending_layout = saved.layout.clone();
+                self.line_plots = std::mem::take(&mut self.session.restored_line_plots);
+                self.line_count = self.line_plots.iter().map(|p| p.0).max().unwrap_or(0).max(self.line_count);
                 self.shot.text = saved.overlay.clone().unwrap_or_default();
                 self.show_stats = saved.view.as_ref().is_some_and(|v| v.stats);
                 self.show_ruler = saved.view.as_ref().is_none_or(|v| v.ruler);

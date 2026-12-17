@@ -50,6 +50,9 @@ pub struct SavedSession {
     /// Rulers placed in the viewport.
     #[serde(default)]
     pub rulers: Vec<SavedRuler>,
+    /// The plots over a line, each in a tile of its own.
+    #[serde(default)]
+    pub line_plots: Vec<SavedLinePlot>,
     /// The viewport's view mode (0 normal, 1 wireframe, 2 translucent) and floor grid; `None` in older sessions.
     #[serde(default)]
     pub view: Option<SavedView>,
@@ -57,6 +60,34 @@ pub struct SavedSession {
     /// that is there.
     #[serde(default, deserialize_with = "lenient")]
     pub layout: Option<Layout>,
+}
+
+/// A plot over a line: what it is of and how it is drawn. The line is the place of a ruler in the session's list, the
+/// data are ids of its datasets; the table of values it is set against is read again from its file.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct SavedLinePlot {
+    /// Which tile it is in (the layout has the tiles).
+    pub number: u32,
+    pub ruler: usize,
+    pub datasets: Vec<u64>,
+    pub attributes: Vec<String>,
+    pub count: usize,
+    pub nearest: bool,
+    pub reach: f32,
+    #[serde(default)]
+    pub reference: Option<SavedReference>,
+    #[serde(default)]
+    pub y_range: Option<[f32; 2]>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct SavedReference {
+    pub path: PathBuf,
+    pub x_column: usize,
+    pub y_column: usize,
+    pub x_shift: f32,
+    pub x_scale: f32,
+    pub y_scale: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -1186,6 +1217,17 @@ mod tests {
             up_axis: Some(1),
             background: Some([[0.2, 0.3, 0.4], [0.0, 0.1, 0.2]]),
             custom_colormaps: vec![],
+            line_plots: vec![SavedLinePlot {
+                number: 2,
+                ruler: 0,
+                datasets: vec![1, 4],
+                attributes: vec!["p".into(), "U magnitude".into()],
+                count: 120,
+                nearest: true,
+                reach: 2.5,
+                reference: Some(SavedReference { path: "exp.csv".into(), x_column: 0, y_column: 2, x_shift: 0.5, x_scale: 2.0, y_scale: 0.1 }),
+                y_range: Some([-1.0, 3.0]),
+            }],
             rulers: vec![SavedRuler {
                 name: "Ruler 1".into(),
                 a: [0.0, 1.0, 2.0],

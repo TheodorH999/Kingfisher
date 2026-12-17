@@ -152,7 +152,8 @@ impl App {
                         {
                             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                             match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| line_plot::parse_table(&name, &t)) {
-                                Ok(r) => {
+                                Ok(mut r) => {
+                                    r.path = Some(path.clone());
                                     plot.reference = Some(r);
                                     plot.problem = None;
                                 }

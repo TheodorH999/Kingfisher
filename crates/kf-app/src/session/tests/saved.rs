@@ -202,6 +202,15 @@ fn a_line_is_a_ruler_that_shows_no_length_and_is_what_a_plot_over_a_line_runs_al
     let mut t = Session::new(&dev, &q);
     t.restore(&ctx, &saved);
     assert_eq!(t.rulers.iter().map(|r| (r.kind(), r.line)).collect::<Vec<_>>(), [("Line", true), ("Line", true)]);
+    // A plot over the second line is kept with the session, on the line the restored session has.
+    let mut with_plot = saved.clone();
+    let plot = crate::line_plot::LinePlot::new(line, crate::line_plot::Spec { attributes: vec!["p".into()], ..Default::default() });
+    with_plot.line_plots = vec![plot.saved(3, 1)];
+    let mut u = Session::new(&dev, &q);
+    u.add_line(Vec3::ZERO, Vec3::Z); // replaced by what the session has
+    u.restore(&ctx, &with_plot);
+    assert_eq!(u.restored_line_plots.len(), 1);
+    assert_eq!((u.restored_line_plots[0].0, u.restored_line_plots[0].1.ruler), (3, u.rulers[1].id));
     let p = t.add_protractor(Vec3::ZERO, Vec3::X, Vec3::Y);
     t.rulers.iter_mut().find(|r| r.id == p).unwrap().set_line(true);
     assert_eq!(t.rulers.iter().find(|r| r.id == p).unwrap().kind(), "Protractor");

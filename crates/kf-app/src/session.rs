@@ -154,6 +154,8 @@ pub struct Session {
     pending_restore: Vec<(PathBuf, SavedDataset)>,
     /// Colormap files of a restored session, loaded on the next update (that has the GPU queue).
     pending_colormaps: Vec<String>,
+    /// The plots over a line of a restored session, for the app to put into tiles.
+    pub restored_line_plots: Vec<(u32, crate::line_plot::LinePlot)>,
     /// Built-in colormaps the user deleted from the menu.
     pub hidden_colormaps: Vec<String>,
     /// A restored session from before face orientation was a modifier had it switched on for everything.
@@ -202,6 +204,7 @@ impl Session {
             next_modifier: 1,
             pending_restore: vec![],
             pending_colormaps: vec![],
+            restored_line_plots: vec![],
             hidden_colormaps: vec![],
             legacy_faces: false,
             trash: HashMap::new(),

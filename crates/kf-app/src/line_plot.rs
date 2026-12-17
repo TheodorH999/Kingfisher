@@ -69,6 +69,8 @@ pub struct Samples {
 #[derive(Clone, Debug)]
 pub struct Reference {
     pub name: String,
+    /// The file it was read from (so that a session can read it again).
+    pub path: Option<std::path::PathBuf>,
     pub columns: Vec<String>,
     /// One list of numbers per column (NaN where a field was empty).
     pub data: Vec<Vec<f32>>,
@@ -130,7 +132,7 @@ pub fn parse_table(name: &str, text: &str) -> Result<Reference, String> {
     if columns.len() != data.len() {
         columns = (1..=data.len()).map(|i| format!("column {i}")).collect();
     }
-    Ok(Reference { name: name.to_string(), columns, data, x_column: 0, y_column: 1, x_shift: 0.0, x_scale: 1.0, y_scale: 1.0 })
+    Ok(Reference { name: name.to_string(), path: None, columns, data, x_column: 0, y_column: 1, x_shift: 0.0, x_scale: 1.0, y_scale: 1.0 })
 }
 
 /// What the plot over a line keeps: its settings, the reference, and what was last sampled.
@@ -278,6 +280,58 @@ pub fn draw(ui: &mut egui::Ui, s: &Samples, datasets: usize, reference: Option<&
     }
 }
 
+impl LinePlot {
+    /// What a session keeps of it. `ruler` is the place of its ruler in the session's list, `number` its tile.
+    pub fn saved(&self, number: u32, ruler: usize) -> crate::persist::SavedLinePlot {
+        crate::persist::SavedLinePlot {
+            number,
+            ruler,
+            datasets: self.spec.datasets.clone(),
+            attributes: self.spec.attributes.clone(),
+            count: self.spec.count,
+            nearest: self.spec.method == Method::Nearest,
+            reach: self.spec.reach,
+            reference: self.reference.as_ref().and_then(|r| {
+                Some(crate::persist::SavedReference {
+                    path: r.path.clone()?,
+                    x_column: r.x_column,
+                    y_column: r.y_column,
+                    x_shift: r.x_shift,
+                    x_scale: r.x_scale,
+                    y_scale: r.y_scale,
+                })
+            }),
+            y_range: self.y_range.map(|r| [r.0, r.1]),
+        }
+    }
+}
+
+/// A plot over a line from a session, on the ruler and datasets that the session's ones became (`None` if its ruler
+/// did not come back). A table that cannot be read again is left out.
+pub fn restore(saved: &crate::persist::SavedLinePlot, rulers: &HashMap<usize, u64>, datasets: &HashMap<u64, u64>) -> Option<(u32, LinePlot)> {
+    let ruler = *rulers.get(&saved.ruler)?;
+    let spec = Spec {
+        count: saved.count.clamp(2, 20_000),
+        datasets: saved.datasets.iter().filter_map(|d| datasets.get(d).copied()).collect(),
+        attributes: saved.attributes.clone(),
+        method: if saved.nearest { Method::Nearest } else { Method::Average },
+        reach: if saved.reach.is_finite() { saved.reach.clamp(0.1, 20.0) } else { 1.5 },
+    };
+    let mut plot = LinePlot::new(ruler, spec);
+    plot.y_range = saved.y_range.filter(|r| r[0].is_finite() && r[1].is_finite() && r[1] > r[0]).map(|r| (r[0], r[1]));
+    plot.reference = saved.reference.as_ref().and_then(|r| {
+        let name = r.path.file_name()?.to_string_lossy().into_owned();
+        let mut table = parse_table(&name, &std::fs::read_to_string(&r.path).ok()?).ok()?;
+        table.path = Some(r.path.clone());
+        if r.x_column < table.data.len() && r.y_column < table.data.len() {
+            (table.x_column, table.y_column) = (r.x_column, r.y_column);
+        }
+        (table.x_shift, table.x_scale, table.y_scale) = (r.x_shift, r.x_scale, r.y_scale);
+        Some(table)
+    });
+    Some((saved.number, plot))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -321,5 +375,34 @@ mod tests {
         };
         assert_eq!(csv(&s, 1), "distance,x,y,z,p,\"U, x\"\n0.0,0.0,0.0,0.0,1.5,0.0\n1.0,1.0,0.0,0.0,,1.0\n2.0,2.0,0.0,0.0,3.0,2.0\n");
         assert!(csv(&s, 2).starts_with("distance,x,y,z,a p,"), "named after the dataset when there are several");
+    }
+
+    #[test]
+    fn a_plot_comes_back_from_a_session_on_the_ruler_and_datasets_that_replaced_the_saved_ones() {
+        let dir = std::env::temp_dir().join(format!("kf_line_plot_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("exp.csv");
+        std::fs::write(&file, "y,u,v\n0,1,2\n1,3,4\n").unwrap();
+        let mut plot = LinePlot::new(7, Spec { count: 50, datasets: vec![3, 9], attributes: vec!["p".into()], method: Method::Nearest, reach: 2.0 });
+        plot.y_range = Some((-1.0, 4.0));
+        let mut table = parse_table("exp.csv", &std::fs::read_to_string(&file).unwrap()).unwrap();
+        table.path = Some(file.clone());
+        (table.y_column, table.x_shift, table.x_scale, table.y_scale) = (2, 0.5, 2.0, 0.25);
+        plot.reference = Some(table);
+        let saved = plot.saved(4, 1);
+        // Through the file the session is kept in.
+        let saved: crate::persist::SavedLinePlot = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+        let rulers = HashMap::from([(1usize, 20u64)]);
+        let datasets = HashMap::from([(3u64, 30u64)]); // the dataset 9 did not come back
+        let (number, back) = restore(&saved, &rulers, &datasets).unwrap();
+        assert_eq!((number, back.ruler, back.spec.count, back.spec.method, back.spec.reach), (4, 20, 50, Method::Nearest, 2.0));
+        assert_eq!((back.spec.datasets.clone(), back.spec.attributes.clone(), back.y_range), (vec![30], vec!["p".to_string()], Some((-1.0, 4.0))));
+        let r = back.reference.unwrap();
+        assert_eq!((r.x_column, r.y_column, r.x_shift, r.x_scale, r.y_scale, r.data[2][1]), (0, 2, 0.5, 2.0, 0.25, 4.0));
+        // A ruler that did not come back, or a table that is gone, leaves no plot or no reference.
+        assert!(restore(&saved, &HashMap::new(), &datasets).is_none());
+        std::fs::remove_file(&file).unwrap();
+        assert!(restore(&saved, &rulers, &datasets).unwrap().1.reference.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
