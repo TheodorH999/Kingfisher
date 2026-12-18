@@ -53,7 +53,7 @@ pub(crate) fn enabled_row(ui: &mut egui::Ui, title: &str, enabled: &mut bool, he
                 if ui.add(egui::Button::new("Paste settings").shortcut_text(key("V"))).clicked() {
                     asked = Some(ModMenu::Paste);
                 }
-                if ui.add_enabled(matches!(title, "Clip" | "Calculator"), egui::Button::new("Reset to defaults")).clicked() {
+                if ui.add_enabled(matches!(title, "Clip" | "Calculator" | "Transform"), egui::Button::new("Reset to defaults")).clicked() {
                     asked = Some(ModMenu::Reset);
                 }
                 ui.separator();
@@ -132,19 +132,83 @@ pub(crate) fn check_with_hint(ui: &mut egui::Ui, on: &mut bool, label: &str, hin
     .inner
 }
 
-/// Three numbers side by side (x, y, z), each in a box that has its letter in front.
+/// The colors of the three axes.
+pub(crate) const AXIS_COLORS: [egui::Color32; 3] =
+    [egui::Color32::from_rgb(235, 90, 85), egui::Color32::from_rgb(100, 200, 100), egui::Color32::from_rgb(90, 150, 240)];
+
+/// Three numbers side by side (x, y, z), each in a box that has its letter in front and a bar of its axis' color.
 pub(crate) fn xyz(ui: &mut egui::Ui, v: &mut Vec3, speed: f64, min: Option<f32>) -> bool {
+    xyz_with(ui, v, speed, min, "")
+}
+
+/// [`xyz`] with a `suffix` after every number (a unit).
+pub(crate) fn xyz_with(ui: &mut egui::Ui, v: &mut Vec3, speed: f64, min: Option<f32>, suffix: &str) -> bool {
     let gap = ui.spacing().item_spacing.x;
     let width = ((ui.available_width() - 2.0 * gap) / 3.0).max(40.0);
     let mut changed = false;
-    for (value, letter) in [(&mut v.x, "x  "), (&mut v.y, "y  "), (&mut v.z, "z  ")] {
-        let mut field = egui::DragValue::new(value).speed(speed).prefix(letter);
+    for (k, (value, letter)) in [(&mut v.x, "x  "), (&mut v.y, "y  "), (&mut v.z, "z  ")].into_iter().enumerate() {
+        let mut field = egui::DragValue::new(value).speed(speed).prefix(letter).suffix(suffix);
         if let Some(min) = min {
             field = field.range(min..=f32::MAX);
         }
-        changed |= ui.add_sized([width, 28.0], field).changed();
+        let response = ui.add_sized([width, 28.0], field);
+        changed |= response.changed();
+        let bar = egui::Rect::from_min_size(response.rect.left_top() + egui::vec2(1.0, 5.0), egui::vec2(3.0, response.rect.height() - 10.0));
+        ui.painter().rect_filled(bar, 1.5, AXIS_COLORS[k]);
     }
     changed
+}
+
+/// A color as a swatch to click and its hex code, for `rgb` in 0..=1.
+pub(crate) fn color_row(ui: &mut egui::Ui, rgb: &mut [f32; 3]) -> bool {
+    let changed = ui.color_edit_button_rgb(rgb).changed();
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    ui.label(egui::RichText::new(format!("#{:02X}{:02X}{:02X}", byte(rgb[0]), byte(rgb[1]), byte(rgb[2]))).monospace());
+    changed
+}
+
+/// A check box with a control after it, lined up with those of the other rows (`label` takes `width`).
+pub(crate) fn check_row(ui: &mut egui::Ui, on: &mut bool, label: &str, hint: &str, width: f32, add: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        ui.allocate_ui_with_layout(egui::vec2(width, 28.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.checkbox(on, label).on_hover_text(hint);
+        });
+        add(ui);
+    });
+}
+
+/// A button with an arrow going round, to put something back.
+pub(crate) fn reset_button(ui: &mut egui::Ui) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::click());
+    let color = if response.hovered() { ui.visuals().strong_text_color() } else { ui.visuals().weak_text_color() };
+    let (c, r) = (rect.center(), 7.0);
+    let points: Vec<egui::Pos2> = (0..=22)
+        .map(|i| {
+            let angle = -1.0 + std::f32::consts::TAU * 0.85 * i as f32 / 22.0;
+            c + egui::vec2(angle.cos(), angle.sin()) * r
+        })
+        .collect();
+    ui.painter().add(egui::Shape::line(points.clone(), egui::Stroke::new(1.4, color)));
+    // The head of the arrow at the start of the arc.
+    let tip = points[0];
+    ui.painter().add(egui::Shape::line(vec![tip + egui::vec2(-1.0, -4.5), tip, tip + egui::vec2(4.5, 0.5)], egui::Stroke::new(1.4, color)));
+    response
+}
+
+/// Two rings linked, on when `on`. Returns whether it was clicked.
+pub(crate) fn link_button(ui: &mut egui::Ui, on: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(32.0, 28.0), egui::Sense::click());
+    let color = if on {
+        ui.visuals().hyperlink_color
+    } else if response.hovered() {
+        ui.visuals().strong_text_color()
+    } else {
+        ui.visuals().weak_text_color()
+    };
+    let stroke = egui::Stroke::new(1.5, color);
+    ui.painter().circle_stroke(rect.center() + egui::vec2(-4.5, 0.0), 6.0, stroke);
+    ui.painter().circle_stroke(rect.center() + egui::vec2(4.5, 0.0), 6.0, stroke);
+    response
 }
 
 /// A row of options of which one is chosen, in one rounded track `width` wide. Returns the one that was clicked.

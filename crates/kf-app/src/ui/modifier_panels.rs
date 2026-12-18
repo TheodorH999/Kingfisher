@@ -681,21 +681,31 @@ pub(crate) fn streaklines_panel(ui: &mut egui::Ui, enabled: &mut bool, s: &mut S
     if !animated {
         ui.label("Streaklines follow particles from frame to frame, so they need a sequence.");
     }
-    ui.label("Box");
+    section(ui, "Source box");
     if let ClipShape::Box { center, size } = &mut s.region.shape {
-        box_panel(ui, &mut s.region.show_widget, center, size, bounds);
+        box_fields(ui, center, size, bounds);
     }
-    ui.horizontal(|ui| {
-        ui.add(egui::DragValue::new(&mut s.count).range(1..=100_000).speed(1.0).prefix("lines ")).on_hover_text("At most this many lines at a time");
-        ui.add(egui::DragValue::new(&mut s.length).range(1..=10_000).speed(0.5).prefix("stay ").suffix(" frames"))
+    section(ui, "Lines");
+    form_row(ui, "Max lines", |ui| {
+        ui.add_sized([80.0, 28.0], egui::DragValue::new(&mut s.count).range(1..=100_000).speed(1.0)).on_hover_text("At most this many lines at a time");
+    });
+    form_row(ui, "Keep for", |ui| {
+        ui.add_sized([80.0, 28.0], egui::DragValue::new(&mut s.length).range(1..=10_000).speed(0.5))
             .on_hover_text("How many frames a line stays, counted from the frame its particle was first in the box");
+        ui.label("frames");
     });
-    ui.horizontal(|ui| {
-        ui.color_edit_button_rgb(&mut s.color);
-        ui.label("color");
+    form_row(ui, "Color", |ui| {
+        color_row(ui, &mut s.color);
     });
-    ui.checkbox(&mut s.show_particles, "Show particles").on_hover_text("Off: only the lines are drawn");
-    ui.weak("A frame with another number of points starts the lines again.");
+    indented(ui, |ui| {
+        ui.checkbox(&mut s.show_particles, "Show the particles").on_hover_text("Off: only the lines are drawn");
+    });
+    section(ui, "Viewport");
+    indented(ui, |ui| {
+        check_with_hint(ui, &mut s.region.show_widget, "Show box", "Drag the dots on its faces to resize it");
+    });
+    ui.add_space(4.0);
+    ui.label(egui::RichText::new("A frame with another number of points starts the lines again.").small().color(ui.visuals().weak_text_color()));
 }
 
 /// Properties of a streamlines modifier: the vector to follow, and the box the lines start in.
@@ -767,11 +777,27 @@ pub(crate) fn outliers_panel(ui: &mut egui::Ui, enabled: &mut bool, o: &mut Outl
         enabled,
         "Marks the points of a cloud that look wrong, in the frame shown. All points are checked, also those that clips and thresholds hide. The marks are not part of renders and videos. Only the first active outliers modifier of a dataset is used.",
     );
-    ui.checkbox(&mut o.broken, "Not a number").on_hover_text("A coordinate or a value is NaN or infinite");
-    ui.horizontal(|ui| {
-        ui.checkbox(&mut o.far, "Far from the rest").on_hover_text("Where the rest is: the box around all but the outermost 0.5 % along each axis. It is found anew in every frame, so a spreading flow takes it along.");
-        ui.add_enabled(o.far, egui::DragValue::new(&mut o.reach).range(0.0..=1000.0).speed(0.01).suffix(" x its size")).on_hover_text("How far away a point has to be, in longest sides of that box");
+    ui.add_space(4.0);
+    ui.label(egui::RichText::new("Flag points that are").color(ui.visuals().weak_text_color()));
+    let col = 190.0;
+    check_row(ui, &mut o.broken, "Not a number", "A coordinate or a value is NaN or infinite", col, |ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(egui::RichText::new("NaN or infinite").color(ui.visuals().weak_text_color()))
+        });
     });
+    let far = o.far;
+    check_row(
+        ui,
+        &mut o.far,
+        "Far from the rest",
+        "Where the rest is: the box around all but the outermost 0.5 % along each axis. It is found anew in every frame, so a spreading flow takes it along.",
+        col,
+        |ui| {
+            ui.add_enabled(far, egui::DragValue::new(&mut o.reach).range(0.0..=1000.0).speed(0.01).fixed_decimals(2))
+                .on_hover_text("How far away a point has to be, in longest sides of that box");
+            ui.label("\u{d7} dataset size");
+        },
+    );
     // What can be looked at: the vectors (by their length) and the scalars (not the parts of a vector, and not the
     // lengths that are made of them).
     let names: Vec<String> = attrs.iter().map(|a| a.0.clone()).collect();
@@ -785,23 +811,36 @@ pub(crate) fn outliers_panel(ui: &mut egui::Ui, enabled: &mut bool, o: &mut Outl
         .collect();
     let is_vector = o.attribute.as_ref().is_some_and(|a| vectors.contains(a));
     ui.add_enabled_ui(!vectors.is_empty() || !scalars.is_empty(), |ui| {
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut o.above, if is_vector { "Faster than" } else { "Above" })
-                .on_hover_text("The value of the attribute (for a vector: its length) is above a limit");
-            ui.add_enabled(o.above, egui::DragValue::new(&mut o.ceiling).speed(0.1));
-        });
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut o.below, "Below").on_hover_text("The value of the attribute is below a limit");
-            ui.add_enabled(o.below, egui::DragValue::new(&mut o.floor).speed(0.1));
-        });
-        if o.above || o.below {
-            crate::ui::combo_label("attribute").selected_text(o.attribute.clone().unwrap_or_else(|| "(choose)".into())).show_ui(ui, |ui| {
-                for v in vectors.iter().chain(&scalars) {
-                    let text = if vectors.contains(v) { format!("{v} (length)") } else { v.clone() };
-                    ui.selectable_value(&mut o.attribute, Some(v.clone()), text);
+        let above = o.above;
+        check_row(
+            ui,
+            &mut o.above,
+            if is_vector { "Faster than" } else { "Above" },
+            "The value of the attribute (for a vector: its length) is above a limit",
+            col,
+            |ui| {
+                ui.add_enabled(above, egui::DragValue::new(&mut o.ceiling).speed(0.1));
+                if is_vector {
+                    ui.label(format!("{UNIT}/frame"));
                 }
-            });
-        }
+            },
+        );
+        let below = o.below;
+        check_row(ui, &mut o.below, "Low values of", "The value of the attribute is below a limit", 130.0, |ui| {
+            crate::ui::combo_id("outlier-attribute")
+                .width(60.0)
+                .selected_text(o.attribute.clone().unwrap_or_else(|| "(choose)".into()))
+                .show_ui(ui, |ui| {
+                    for v in vectors.iter().chain(&scalars) {
+                        let text = if vectors.contains(v) { format!("{v} (length)") } else { v.clone() };
+                        ui.selectable_value(&mut o.attribute, Some(v.clone()), text);
+                    }
+                })
+                .response
+                .on_hover_text("The attribute that \"Faster than\", \"Above\" and \"Low values\" look at");
+            ui.label("below");
+            ui.add_enabled(below, egui::DragValue::new(&mut o.floor).speed(0.1));
+        });
     });
     ui.checkbox(&mut o.outside, "Outside a box").on_hover_text("For a tank or domain whose size you know");
     if o.outside
@@ -1401,18 +1440,25 @@ pub(crate) fn pathlines_panel(ui: &mut egui::Ui, enabled: &mut bool, p: &mut Pat
     if !animated {
         ui.label("Pathlines follow particles from frame to frame, so they need a sequence.");
     }
-    ui.horizontal(|ui| {
-        ui.add(egui::DragValue::new(&mut p.count).range(1..=100_000).speed(1.0).prefix("particles "))
+    ui.add_space(4.0);
+    form_row(ui, "Particles", |ui| {
+        ui.add_sized([80.0, 28.0], egui::DragValue::new(&mut p.count).range(1..=100_000).speed(1.0))
             .on_hover_text("How many particles get a path; they are spread evenly through the data");
-        ui.add(egui::DragValue::new(&mut p.length).range(1..=10_000).speed(0.5).prefix("length ").suffix(" frames"))
+        ui.label("picked evenly");
+    });
+    form_row(ui, "Trail length", |ui| {
+        ui.add_sized([80.0, 28.0], egui::DragValue::new(&mut p.length).range(1..=10_000).speed(0.5))
             .on_hover_text("How many frames a path stays: the line reaches this far back from the frame shown");
+        ui.label("frames");
     });
-    ui.horizontal(|ui| {
-        ui.color_edit_button_rgb(&mut p.color);
-        ui.label("color");
+    form_row(ui, "Color", |ui| {
+        color_row(ui, &mut p.color);
     });
-    ui.checkbox(&mut p.show_particles, "Show particles").on_hover_text("Off: only the lines are drawn");
-    ui.weak("A frame with another number of points breaks the paths.");
+    indented(ui, |ui| {
+        ui.checkbox(&mut p.show_particles, "Show the particles").on_hover_text("Off: only the lines are drawn");
+    });
+    ui.add_space(4.0);
+    ui.label(egui::RichText::new("A frame with another number of points breaks the paths.").small().color(ui.visuals().weak_text_color()));
 }
 
 pub(crate) fn glyphs_panel(ui: &mut egui::Ui, enabled: &mut bool, g: &mut Glyphs, attrs: &[(String, (f32, f32))], has_mesh: bool) {
@@ -1745,6 +1791,15 @@ pub(crate) fn mesh_clip_panel(ui: &mut egui::Ui, dataset: &mut Option<u64>, file
 /// The part of a clip's panel that is about a box: where it is and how big, and the handles in the viewport.
 pub(crate) fn box_panel(ui: &mut egui::Ui, show_widget: &mut bool, center: &mut Vec3, size: &mut Vec3, bounds: Option<Bounds>) {
     section(ui, "Box");
+    box_fields(ui, center, size, bounds);
+    section(ui, "Viewport");
+    indented(ui, |ui| {
+        check_with_hint(ui, show_widget, "Show box", "Drag the dots on its faces to resize it");
+    });
+}
+
+/// Where a box is and how big, and a button to make it as big as the data.
+pub(crate) fn box_fields(ui: &mut egui::Ui, center: &mut Vec3, size: &mut Vec3, bounds: Option<Bounds>) {
     form_row(ui, "Center", |ui| {
         xyz(ui, center, 0.01, None);
     });
@@ -1753,42 +1808,47 @@ pub(crate) fn box_panel(ui: &mut egui::Ui, show_widget: &mut bool, center: &mut 
     });
     if let Some(b) = bounds {
         indented(ui, |ui| {
-            if chip(ui, "Fit to dataset").on_hover_text("As big as the data").clicked() {
+            if ui
+                .add(egui::Button::new(egui::RichText::new("Fit to dataset").color(ui.visuals().hyperlink_color)).frame(false))
+                .on_hover_text("As big as the data")
+                .clicked()
+            {
                 (*center, *size) = (b.center(), b.max - b.min);
             }
         });
     }
-    section(ui, "Viewport");
-    indented(ui, |ui| {
-        check_with_hint(ui, show_widget, "Show box", "Drag the dots on its faces to resize it");
-    });
 }
 
 /// Properties of a transform: the numbers behind the handles in the viewport.
 /// The numbers of a transform: translate, rotate and scale.
 pub(crate) fn transform_fields(ui: &mut egui::Ui, t: &mut Transform) {
-    ui.label("Translate");
-    ui.horizontal(|ui| {
-        ui.add(egui::DragValue::new(&mut t.translate.x).speed(0.01).prefix("x "));
-        ui.add(egui::DragValue::new(&mut t.translate.y).speed(0.01).prefix("y "));
-        ui.add(egui::DragValue::new(&mut t.translate.z).speed(0.01).prefix("z "));
+    form_row(ui, "Move", |ui| {
+        xyz_with(ui, &mut t.translate, 0.01, None, &format!(" {UNIT}"));
     });
-    ui.label("Rotate (degrees)");
     let mut e = t.euler_degrees();
     let before = e;
-    ui.horizontal(|ui| {
-        ui.add(egui::DragValue::new(&mut e.x).speed(0.5).prefix("x "));
-        ui.add(egui::DragValue::new(&mut e.y).speed(0.5).prefix("y "));
-        ui.add(egui::DragValue::new(&mut e.z).speed(0.5).prefix("z "));
+    form_row(ui, "Rotate", |ui| {
+        xyz_with(ui, &mut e, 0.5, None, "\u{b0}");
     });
     if e != before {
         t.set_euler_degrees(e);
     }
-    ui.label("Scale");
     let before = t.scale;
     ui.horizontal(|ui| {
-        for (value, prefix) in [(&mut t.scale.x, "x "), (&mut t.scale.y, "y "), (&mut t.scale.z, "z ")] {
-            ui.add(egui::DragValue::new(value).speed(0.005).range(1e-4..=1e4).max_decimals(4).prefix(prefix));
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(LABEL_WIDTH - 36.0, ui.spacing().interact_size.y), egui::Sense::hover());
+        ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, "Scale", egui::TextStyle::Body.resolve(ui.style()), ui.visuals().weak_text_color());
+        if link_button(ui, t.uniform).on_hover_text("Scale all three the same; off, each axis of the data has a scale of its own").clicked() {
+            t.uniform = !t.uniform;
+            if t.uniform {
+                t.scale = Vec3::splat(t.scale.x);
+            }
+        }
+        let gap = ui.spacing().item_spacing.x;
+        let width = ((ui.available_width() - 2.0 * gap) / 3.0).max(40.0);
+        for (k, (value, letter)) in [(&mut t.scale.x, "x  "), (&mut t.scale.y, "y  "), (&mut t.scale.z, "z  ")].into_iter().enumerate() {
+            let response = ui.add_sized([width, 28.0], egui::DragValue::new(value).speed(0.005).range(1e-4..=1e4).max_decimals(4).prefix(letter));
+            let bar = egui::Rect::from_min_size(response.rect.left_top() + egui::vec2(1.0, 5.0), egui::vec2(3.0, response.rect.height() - 10.0));
+            ui.painter().rect_filled(bar, 1.5, AXIS_COLORS[k]);
         }
     });
     if t.uniform && t.scale != before {
@@ -1802,10 +1862,8 @@ pub(crate) fn transform_fields(ui: &mut egui::Ui, t: &mut Transform) {
         };
         t.scale = Vec3::splat(changed);
     }
-    if ui.checkbox(&mut t.uniform, "Same on all axes").on_hover_text("Scale all three the same; off, each axis of the data has a scale of its own").changed()
-        && t.uniform
-    {
-        t.scale = Vec3::splat(t.scale.x);
+    if t.uniform {
+        caption(ui, "Scale is linked: all axes change together");
     }
 }
 
@@ -1816,22 +1874,38 @@ pub(crate) fn transform_panel(ui: &mut egui::Ui, enabled: &mut bool, t: &mut Tra
         enabled,
         "Translates, rotates and scales the data (also differently along x, y and z), which itself is unchanged. In the viewport: drag an arrow to translate along its axis, a colored ring to rotate around that axis, the white circle to scale. Clip planes and slices work in the world, after the transform.",
     );
+    ui.add_space(4.0);
     transform_fields(ui, t);
-    ui.horizontal(|ui| {
-        if ui.button("Reset").on_hover_text("No translation, no rotation, scale 1").clicked() {
-            (t.translate, t.rotation, t.scale) = (Vec3::ZERO, glam::Quat::IDENTITY, Vec3::ONE);
-        }
-        if let Some(b) = bounds
-            && ui.button("Pivot at the middle").on_hover_text("Turn and scale around the middle of the data").clicked()
-        {
-            let c = b.center();
-            // Keep everything where it is on screen: the point that was at the pivot stays at the handles.
-            let m = t.matrix();
-            t.pivot = c;
-            t.translate = m.transform_point3(c) - c;
+    ui.add_space(6.0);
+    let middle = bounds.map(|b| b.center());
+    let mode = if t.pivot.length() < 1e-6 {
+        0
+    } else if middle.is_some_and(|c| (c - t.pivot).length() < 1e-5) {
+        1
+    } else {
+        2
+    };
+    let mut to = None;
+    form_row(ui, "Pivot", |ui| {
+        if let Some(i) = segmented(ui, "transform-pivot", &["Origin", "Data center", "Custom"], mode, 420.0) {
+            to = match i {
+                0 => Some(Vec3::ZERO),
+                1 => middle,
+                _ => None,
+            };
         }
     });
-    ui.checkbox(&mut t.show_widget, "Show handles in viewport");
+    if let Some(c) = to {
+        // Keep everything where it is on screen: the point that was at the pivot stays at the handles.
+        let m = t.matrix();
+        t.pivot = c;
+        t.translate = m.transform_point3(c) - c;
+    }
+    caption(ui, &format!("Rotation and scale happen around {}, {}, {}", fmt_value(t.pivot.x), fmt_value(t.pivot.y), fmt_value(t.pivot.z)));
+    section(ui, "Viewport");
+    indented(ui, |ui| {
+        check_with_hint(ui, &mut t.show_widget, "Show handles", "Drag them in the 3D view to move, rotate or scale");
+    });
 }
 
 /// Properties of a threshold. `attrs` lists the dataset's attributes with their value ranges.
@@ -1854,9 +1928,9 @@ pub(crate) fn threshold_panel(
     }
     let names: Vec<String> = attrs.iter().map(|a| a.0.clone()).collect();
     let before = t.attribute.clone();
-    ui.horizontal(|ui| {
+    ui.add_space(4.0);
+    form_row(ui, "Attribute", |ui| {
         attribute_picker(ui, "threshold attribute", &names, &mut t.attribute);
-        ui.label("attribute");
     });
     if t.attribute != before
         && let Some((_, range)) = attrs.iter().find(|(n, _)| Some(n) == t.attribute.as_ref())
@@ -1873,18 +1947,30 @@ pub(crate) fn threshold_panel(
                 }
                 (t.lo, t.hi) = (r[0], r[1]);
             }
+            let weak = |ui: &mut egui::Ui, text: String| ui.label(egui::RichText::new(text).small().color(ui.visuals().weak_text_color()));
+            ui.horizontal(|ui| {
+                weak(ui, fmt_value(h.axis[0]));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    weak(ui, fmt_value(h.axis[1]));
+                    ui.centered_and_justified(|ui| weak(ui, format!("{} in this frame", t.attribute.clone().unwrap_or_default())));
+                });
+            });
             if h.below > 0 {
                 ui.weak(format!("{} at or below zero, not in the histogram", h.below));
             }
         }
         let log = hist.as_ref().filter(|h| h.log).map(|h| h.axis[0]);
-        ui.horizontal(|ui| {
-            for (value, prefix) in [(&mut t.lo, "from "), (&mut t.hi, "to ")] {
+        ui.add_space(4.0);
+        form_row(ui, "Range", |ui| {
+            let gap = ui.spacing().item_spacing.x;
+            let width = ((ui.available_width() - 28.0 - 2.0 * gap) / 2.0).max(60.0);
+            for (value, prefix) in [(&mut t.lo, "from  "), (&mut t.hi, "to  ")] {
                 match log {
                     // Steps in proportion to the value, written with the digits small values need.
                     Some(smallest) => {
                         let speed = (value.abs().max(smallest) * 0.02).max(f32::MIN_POSITIVE);
-                        ui.add(
+                        ui.add_sized(
+                            [width, 28.0],
                             egui::DragValue::new(value)
                                 .speed(speed)
                                 .prefix(prefix)
@@ -1894,23 +1980,36 @@ pub(crate) fn threshold_panel(
                         );
                     }
                     None => {
-                        committed_drag(ui, value, ((*hi - *lo) * 0.01).max(1e-6), prefix);
+                        ui.add_sized(
+                            [width, 28.0],
+                            number_field(value, Notation::Auto).speed(((*hi - *lo) * 0.01).max(1e-6)).prefix(prefix).update_while_editing(false),
+                        );
                     }
                 }
             }
-            if ui.small_button("Whole range").clicked() {
+            if reset_button(ui).on_hover_text("Back to the whole range of the values").clicked() {
                 (t.lo, t.hi) = (*lo, *hi);
             }
         });
-        ui.checkbox(&mut t.invert, "Invert").on_hover_text("Keep what lies outside the range instead of inside it");
+        form_row(ui, "Keep", |ui| {
+            if let Some(i) = segmented(ui, "threshold-keep", &["Inside range", "Outside"], usize::from(t.invert), 330.0) {
+                t.invert = i == 1;
+            }
+        });
         // Only where there is a histogram to stretch, and something above zero to put on it.
         if hist.is_some() {
-            ui.add_enabled(*hi > 0.0, egui::Checkbox::new(&mut t.log, "Log scale"))
-                .on_hover_text("Spreads the histogram and its handles over the orders of magnitude. What passes the threshold does not change.")
+            indented(ui, |ui| {
+                ui.add_enabled_ui(*hi > 0.0, |ui| {
+                    pill(ui, &mut t.log, "Log scale")
+                        .on_hover_text("Spreads the histogram and its handles over the orders of magnitude. What passes the threshold does not change.")
+                })
+                .response
                 .on_disabled_hover_text("Needs values above zero");
+            });
         }
         if t.lo > t.hi {
-            ui.weak("from is above to: nothing passes");
+            ui.add_space(4.0);
+            notice(ui, Tone::Warn, "From is above to: nothing passes", "");
         }
     }
 }

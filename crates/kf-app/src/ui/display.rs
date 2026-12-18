@@ -263,6 +263,7 @@ impl App {
                         match &mut m.kind {
                             ModifierKind::ClipPlane(c) => *c = ClipPlane::plane(center, Vec3::X),
                             ModifierKind::Calculator(c) => c.expr.clear(),
+                            ModifierKind::Transform(t) => (t.translate, t.rotation, t.scale) = (Vec3::ZERO, glam::Quat::IDENTITY, Vec3::ONE),
                             _ => {}
                         }
                     }
