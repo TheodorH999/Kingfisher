@@ -66,6 +66,7 @@ impl App {
             tree.tiles.iter().filter_map(|(id, t)| if let egui_tiles::Tile::Pane(Pane::LinePlot(n)) = t { Some((*id, *n)) } else { None }).collect();
         for (id, n) in &tiles {
             if !self.line_plots.iter().any(|p| p.0 == *n) {
+                layout::give_back_height(tree, *id);
                 tree.remove_recursively(*id);
             }
         }

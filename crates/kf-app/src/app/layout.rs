@@ -151,6 +151,27 @@ fn fit_share(tree: &mut Tree<Pane>, before: &Sizes) -> bool {
     done
 }
 
+/// Before the tile of a plot over a line goes: its share of the column goes back to the main view. (The plot took it
+/// from there when it came, its row having joined the column; left out, the panels under it would grow to fill it.)
+pub(crate) fn give_back_height(tree: &mut Tree<Pane>, plot: TileId) {
+    let up = |tree: &Tree<Pane>, id: TileId| match tree.tiles.parent_of(id) {
+        Some(p) if matches!(tree.tiles.get(p), Some(Tile::Container(Container::Tabs(_)))) => p,
+        _ => id,
+    };
+    let held = up(tree, plot);
+    let Some(column) = tree.tiles.parent_of(held) else { return };
+    let Some(main) = tree.tiles.find_pane(&Pane::View(1)) else { return };
+    let main = up(tree, main);
+    if main == held || tree.tiles.parent_of(main) != Some(column) {
+        return;
+    }
+    if let Some(Tile::Container(Container::Linear(l))) = tree.tiles.get_mut(column) {
+        let freed = l.shares[held];
+        let now = l.shares[main];
+        l.shares.set_share(main, now + freed);
+    }
+}
+
 /// Put the view `number` beside the main view: the main view's tile (with its tab) becomes a row of it and the new one.
 pub(crate) fn add_pane(tree: &mut Tree<Pane>, number: u32) {
     add_beside_main(tree, Pane::View(number), egui_tiles::LinearDir::Horizontal);
@@ -453,6 +474,41 @@ mod tests {
                     if show { "shown" } else { "hidden" }
                 );
             }
+        }
+    }
+
+    #[test]
+    fn closing_a_plot_over_a_line_leaves_the_timeline_as_high_as_it_was() {
+        use crate::tests::RunUi;
+        let ctx = egui::Context::default();
+        let mut tree = default_tree();
+        let plot = tree.tiles.find_pane(&Pane::Plot).unwrap();
+        tree.tiles.set_visible(plot, false);
+        let frame = |tree: &mut Tree<Pane>| {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 900.0))), ..Default::default() };
+            ctx.run_ui_clean(input, |ui| tree.ui(&mut Dummy, ui));
+        };
+        frame(&mut tree);
+        frame(&mut tree);
+        let before = Sizes::of(&tree);
+        fit_share(&mut tree, &before);
+        frame(&mut tree);
+        let height = |tree: &Tree<Pane>| {
+            let timeline = tree.tiles.find_pane(&Pane::Timeline).unwrap();
+            tree.tiles.rect(tree.tiles.parent_of(timeline).unwrap()).unwrap().height()
+        };
+        let h = height(&tree);
+        for _ in 0..3 {
+            add_line_plot(&mut tree, 1);
+            frame(&mut tree);
+            frame(&mut tree);
+            let id = tree.tiles.find_pane(&Pane::LinePlot(1)).unwrap();
+            give_back_height(&mut tree, id);
+            tree.remove_recursively(id);
+            frame(&mut tree);
+            frame(&mut tree);
+            let now = height(&tree);
+            assert!((now - h).abs() < 3.0, "{now} points high after a plot was closed (was {h})");
         }
     }
 }
