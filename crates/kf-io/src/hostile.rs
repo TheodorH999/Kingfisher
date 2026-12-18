@@ -179,3 +179,13 @@ fn a_piece_with_a_count_of_points_beyond_counting_is_an_error() {
     let xml = "<VTKFile type=\"UnstructuredGrid\" version=\"0.1\" byte_order=\"LittleEndian\"><UnstructuredGrid><Piece NumberOfPoints=\"18446744073709551615\" NumberOfCells=\"0\"><Points><DataArray type=\"Float32\" NumberOfComponents=\"3\" format=\"ascii\">0 0 0</DataArray></Points></Piece></UnstructuredGrid></VTKFile>";
     assert!(load(&write("huge-count.vtu", xml.as_bytes())).is_err());
 }
+
+#[test]
+fn a_legacy_vtk_attribute_with_a_component_count_beyond_counting_is_an_error_when_only_some_are_chosen() {
+    let vtk = "# vtk DataFile Version 3.0\nx\nASCII\nDATASET POLYDATA\nPOINTS 3 float\n0 0 0 1 0 0 0 1 0\nPOLYGONS 1 4\n3 0 1 2\nPOINT_DATA 3\nSCALARS p float 2222222222222\nLOOKUP_TABLE default\n1 2 3\n";
+    let path = write("many-components.vtk", vtk.as_bytes());
+    let started = std::time::Instant::now();
+    assert!(load(&path).is_err());
+    assert!(load_select(&path, &Select::only(["q".to_string()])).is_err());
+    assert!(started.elapsed().as_secs() < 5);
+}

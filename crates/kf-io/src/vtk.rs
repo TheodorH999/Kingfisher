@@ -227,6 +227,11 @@ pub(crate) struct Section {
     pub cell: Vec<(String, Vec<f32>)>,
 }
 
+/// A component count a file may declare (a count beyond this is not a real attribute and would take forever to list).
+fn components(n: usize) -> Result<usize, LoadError> {
+    if n > 4096 { err("an attribute has too many components") } else { Ok(n) }
+}
+
 /// The name of component `c` of `ncomp` of the attribute `name`.
 pub(crate) fn component_name(name: &str, ncomp: usize, c: usize) -> String {
     if ncomp == 1 {
@@ -329,7 +334,7 @@ pub fn load(path: &Path, select: &crate::Select) -> Result<Geometry, LoadError> 
                 let save = r.pos;
                 if let Some(t) = r.token() {
                     if let Ok(c) = t.parse::<usize>() {
-                        ncomp = c.max(1);
+                        ncomp = components(c.max(1))?;
                     } else {
                         r.pos = save;
                     }
@@ -347,7 +352,7 @@ pub fn load(path: &Path, select: &crate::Select) -> Result<Geometry, LoadError> 
             }
             "COLOR_SCALARS" => {
                 let name = r.word()?.to_string();
-                let ncomp = r.number()?;
+                let ncomp = components(r.number()?)?;
                 if !wanted(select, &name, ncomp) {
                     r.skip(section_n.saturating_mul(ncomp), if r.binary { "unsigned_char" } else { "float" })?;
                     continue;
@@ -376,7 +381,7 @@ pub fn load(path: &Path, select: &crate::Select) -> Result<Geometry, LoadError> 
                 r.word()?;
                 for _ in 0..r.number()? {
                     let name = r.word()?.to_string();
-                    let ncomp = r.number()?.max(1);
+                    let ncomp = components(r.number()?.max(1))?;
                     let tuples = r.number()?;
                     let ty = r.word()?.to_string();
                     if !wanted(select, &name, ncomp) {
