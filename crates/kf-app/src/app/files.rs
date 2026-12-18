@@ -297,8 +297,20 @@ impl App {
             self.pick_files(ctx);
         }
         let arrow_button = egui::Button::new("").corner_radius(right).min_size(egui::vec2(22.0, ui.spacing().interact_size.y));
-        let (arrow, _) = egui::containers::menu::MenuButton::from_button(arrow_button).ui(ui, |ui| self.open_menu_items(ui, ctx));
-        let arrow = arrow.on_hover_text("Open a folder or a recent one, save and open sessions");
+        let arrow = ui.add(arrow_button).on_hover_text("Open a folder or a recent one, save and open sessions");
+        // The menu hangs from the whole button, Open and arrow, with its left edge at the button's.
+        {
+            use egui::containers::menu::MenuConfig;
+            let config = MenuConfig::find(ui);
+            let anchor = main.rect.union(arrow.rect);
+            egui::Popup::menu(&arrow)
+                .anchor(anchor)
+                .align(egui::RectAlign::BOTTOM_START)
+                .close_behavior(config.close_behavior)
+                .style(config.style.clone())
+                .info(egui::UiStackInfo::new(egui::UiKind::Menu).with_tag_value(MenuConfig::MENU_CONFIG_TAG, config))
+                .show(|ui| self.open_menu_items(ui, ctx));
+        }
         paint_chevron(ui.painter(), arrow.rect, ui.style().interact(&arrow).fg_stroke.color, false);
         // A thin divider between the two halves.
         let x = main.rect.right();

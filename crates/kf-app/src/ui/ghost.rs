@@ -91,14 +91,14 @@ pub(crate) fn paint_help(painter: &Painter, rect: Rect, color: Color32) {
     painter.circle_filled(at(rect, vec2(12.0, 16.6)), 0.95 * s, color);
 }
 
-/// A thin chevron, pointing down (or up).
+/// A thin chevron, pointing down (or up): twice as wide as it is high, as in chevron_down.svg (9 wide, 4.5 high of 24).
 pub(crate) fn paint_chevron(painter: &Painter, rect: Rect, color: Color32, pointing_up: bool) {
     let c = rect.center();
-    let w = rect.width().min(rect.height()) * 0.3;
-    let h = w * 0.55;
+    let unit = rect.width().min(rect.height()) / 24.0;
+    let (half, height) = (4.5 * unit, 4.5 * unit);
     let s = if pointing_up { -1.0 } else { 1.0 };
-    let stroke = Stroke::new(1.6, color);
-    let (a, b, d) = (pos2(c.x - w, c.y - s * h * 0.5), pos2(c.x, c.y + s * h * 0.5), pos2(c.x + w, c.y - s * h * 0.5));
+    let stroke = Stroke::new(1.8 * unit.max(0.6), color);
+    let (a, b, d) = (pos2(c.x - half, c.y - s * height * 0.5), pos2(c.x, c.y + s * height * 0.5), pos2(c.x + half, c.y - s * height * 0.5));
     painter.add(Shape::line(vec![a, b, d], stroke));
     for p in [a, b, d] {
         painter.circle_filled(p, stroke.width / 2.0, color);
