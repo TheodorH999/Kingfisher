@@ -300,25 +300,35 @@ impl App {
             if let Some(o) = d.object.and_then(|o| renderer.object_mut(o)) {
                 ui.horizontal(|ui| {
                     ui.heading("Display");
-                    if clipboard_button(ui, true, false)
-                        .on_hover_text("Copy: take these display settings (coloring, colormap, range, size, look) to paste them on another dataset")
-                        .clicked()
-                    {
-                        copy = Some(d.id);
-                    }
-                    if clipboard_button(ui, can_paste, true)
-                        .on_hover_text("Paste: take over the copied display settings. Coloring by data this dataset does not have is left out.")
-                        .on_disabled_hover_text("Paste: copy the display settings of a dataset first")
-                        .clicked()
-                    {
-                        paste = Some(d.id);
-                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        super::ghost::ghost_menu_button(ui, super::ghost::Ghost::More, |ui| {
+                            if ui
+                                .button("Copy display settings")
+                                .on_hover_text("Take these display settings (coloring, colormap, range, size, look) to paste them on another dataset")
+                                .clicked()
+                            {
+                                copy = Some(d.id);
+                                ui.close();
+                            }
+                            if ui
+                                .add_enabled(can_paste, egui::Button::new("Paste display settings"))
+                                .on_hover_text("Take over the copied display settings. Coloring by data this dataset does not have is left out.")
+                                .on_disabled_hover_text("Copy the display settings of a dataset first")
+                                .clicked()
+                            {
+                                paste = Some(d.id);
+                                ui.close();
+                            }
+                        });
+                    });
                 });
+                section(ui, "Appearance");
                 if o.is_points {
                     point_style(ui, o, d.shown_count);
                 } else {
                     mesh_style(ui, o, d.has_cells(), d.volume_note());
                 }
+                section(ui, "Color");
                 color_by_picker(ui, d, o);
                 load_cmap = colormap_settings(ui, d, o, &cmap_choices, hidden_colormaps);
                 color_range(ui, d, o);
@@ -338,6 +348,28 @@ impl App {
         }
         (scan, load_cmap)
     }
+}
+
+/// A section title with a rule after it.
+fn section(ui: &mut egui::Ui, title: &str) {
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(title).strong().color(ui.visuals().weak_text_color()));
+        let y = ui.cursor().center().y;
+        let (from, to) = (ui.cursor().left() + 4.0, ui.max_rect().right());
+        ui.painter().hline(from..=to, y, ui.visuals().widgets.noninteractive.bg_stroke);
+    });
+}
+
+/// A rounded on/off toggle in place of a check box.
+fn pill(ui: &mut egui::Ui, on: &mut bool, text: &str) -> egui::Response {
+    let fill = if *on { ui.visuals().selection.bg_fill } else { egui::Color32::from_black_alpha(70) };
+    let mut response = ui.add(egui::Button::new(text).fill(fill).corner_radius(egui::CornerRadius::same(12)).stroke(egui::Stroke::NONE));
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    response
 }
 
 /// Taking bounds and color range from the whole sequence rather than the frame shown. Returns the dataset if
@@ -430,8 +462,12 @@ fn mesh_style(ui: &mut egui::Ui, o: &mut SceneObject, cells: bool, volume: Optio
     if ui.checkbox(&mut smooth, "Smooth shading").on_hover_text("Off: every face is shaded flat. On: normals are blended across the faces").changed() {
         o.style.flat_shading = !smooth;
     }
-    ui.add(egui::Slider::new(&mut o.style.opacity, 0.0..=1.0).text("opacity"))
-        .on_hover_text("Below 1 the surface is see-through; overlapping translucent surfaces blend in any viewing order");
+    ui.horizontal(|ui| {
+        ui.label("Opacity");
+        ui.spacing_mut().slider_width = (ui.available_width() - 60.0).max(60.0);
+        ui.add(egui::Slider::new(&mut o.style.opacity, 0.0..=1.0).trailing_fill(true))
+            .on_hover_text("Below 1 the surface is see-through; overlapping translucent surfaces blend in any viewing order");
+    });
 }
 
 /// Density, opacity ramp and resolution of a volume rendering.
@@ -625,9 +661,9 @@ fn colormap_settings(ui: &mut egui::Ui, d: &mut Dataset, o: &mut SceneObject, cm
                 .on_hover_text("Make, load or delete colormaps");
             });
             ui.horizontal(|ui| {
-                ui.checkbox(&mut o.style.reverse_map, "Reverse");
-                ui.checkbox(&mut d.symmetric, "Symmetric").on_hover_text("Automatic range centred on zero: -m .. m");
-                ui.checkbox(&mut o.style.log_scale, "Log").on_hover_text("Logarithmic mapping; needs a range above zero");
+                pill(ui, &mut o.style.reverse_map, "Reverse").on_hover_text("Turn the colormap around");
+                pill(ui, &mut d.symmetric, "Symmetric").on_hover_text("Automatic range centred on zero: -m .. m");
+                pill(ui, &mut o.style.log_scale, "Log").on_hover_text("Logarithmic mapping; needs a range above zero");
             });
             if o.style.below.is_some() || o.style.above.is_some() {
                 ui.horizontal(|ui| {
@@ -658,14 +694,17 @@ fn color_range(ui: &mut egui::Ui, d: &mut Dataset, o: &SceneObject) {
     if matches!(d.color_by, ColorBy::Attribute(_) | ColorBy::Coordinate(_)) {
         let mut r = o.style.scalar_range;
         let speed = ((r[1] - r[0]) * 0.01).max(1e-6);
+        section(ui, "Range");
+        match super::load_panel::segmented(ui, &["Auto", "Manual"], usize::from(d.manual_range.is_some())) {
+            Some(0) => d.manual_range = None,
+            Some(_) => d.manual_range = Some(r),
+            None => {}
+        }
         ui.horizontal(|ui| {
             let a = committed_number(ui, &mut r[0], speed, "min ", d.notation);
             let b = committed_number(ui, &mut r[1], speed, "max ", d.notation);
             if a || b {
                 d.manual_range = Some(r);
-            }
-            if d.manual_range.is_some() && ui.small_button("Auto").on_hover_text("Back to the range of what is shown").clicked() {
-                d.manual_range = None;
             }
         });
         // Where the values lie, with handles for the range.

@@ -40,7 +40,7 @@ fn summary(d: &Dataset, points: bool) -> String {
 }
 
 /// A row of options of which one is chosen, in one rounded track. Returns the one that was clicked.
-fn segmented(ui: &mut egui::Ui, options: &[&str], chosen: usize) -> Option<usize> {
+pub(super) fn segmented(ui: &mut egui::Ui, options: &[&str], chosen: usize) -> Option<usize> {
     let height = 30.0;
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let radius = CornerRadius::same(8);
