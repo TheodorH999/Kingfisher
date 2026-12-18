@@ -216,7 +216,7 @@ pub struct Sweep {
 }
 
 /// How far the eye is from the middle of the box (the box is about 1 across).
-const EYE: f32 = 4.0;
+const EYE: f32 = 6.0;
 /// The furthest up or down that the box can be turned.
 const PITCH_LIMIT: f32 = 1.55;
 pub const DEFAULT_YAW: f32 = -0.55;
@@ -455,13 +455,17 @@ pub fn draw_waterfall(ui: &mut egui::Ui, plot: &mut LinePlot, datasets: usize, n
     let (sp, cp) = plot.pitch.sin_cos();
     let scale = outer.width().min(outer.height() * 1.4) * 0.62;
     let centre = outer.center();
-    // The point at (x, y, z) of the box: along, up, and away; the box is centred on the origin.
-    let project = |x: f32, y: f32, z: f32| -> Pos2 {
+    // The point at (x, y, z) of the box: along, up, and away; the box is centred on the origin. Turned, then in
+    // perspective: the eye is `EYE` in front of the middle of the box (whose corners are at most 0.75 from it), and what
+    // is further away is smaller.
+    let turned = |x: f32, y: f32, z: f32| -> (f32, f32, f32) {
         let (x, y, z) = (x - w / 2.0, y - h / 2.0, z - depth / 2.0);
         let (x, z) = (x * cy + z * sy, -x * sy + z * cy);
         let (y, z) = (y * cp - z * sp, y * sp + z * cp);
-        // The eye is `EYE` in front of the middle of the box (whose corners are at most 0.75 from it); what is further
-        // away is smaller.
+        (x, y, z)
+    };
+    let project = |x: f32, y: f32, z: f32| -> Pos2 {
+        let (x, y, z) = turned(x, y, z);
         let k = EYE / (EYE + z);
         pos2(centre.x + x * k * scale, centre.y - y * k * scale)
     };
@@ -470,31 +474,53 @@ pub fn draw_waterfall(ui: &mut egui::Ui, plot: &mut LinePlot, datasets: usize, n
     let depth_of = |t: i64| if span > 0.0 { (last - t) as f32 / span * depth } else { 0.0 };
     let frame = Stroke::new(1.0, ink.gamma_multiply(0.45));
     let faint = Stroke::new(1.0, ink.gamma_multiply(0.2));
-    // The floor and the back wall of the box, with the ticks of the distance and the value.
+    // The floor and the two walls that are behind the data seen from where the box is turned to, with the ticks of the
+    // value and the distance on them; the labels go on the edges that are nearest.
+    let far_z = if turned(0.0, 0.0, 0.0).2 > turned(0.0, 0.0, depth).2 { 0.0 } else { depth };
+    let far_x = if turned(0.0, 0.0, 0.0).2 > turned(w, 0.0, 0.0).2 { 0.0 } else { w };
+    let (near_z, near_x) = (depth - far_z, w - far_x);
+    let edge = |a: (f32, f32, f32), b: (f32, f32, f32), stroke: Stroke| painter.line_segment([project(a.0, a.1, a.2), project(b.0, b.1, b.2)], stroke);
+    let rect_z = |z: f32| [((0.0, 0.0, z), (w, 0.0, z)), ((w, 0.0, z), (w, h, z)), ((w, h, z), (0.0, h, z)), ((0.0, h, z), (0.0, 0.0, z))];
+    let rect_x = |x: f32| [((x, 0.0, 0.0), (x, 0.0, depth)), ((x, 0.0, depth), (x, h, depth)), ((x, h, depth), (x, h, 0.0)), ((x, h, 0.0), (x, 0.0, 0.0))];
+    for (a, b) in rect_z(far_z).into_iter().chain(rect_x(far_x)) {
+        edge(a, b, frame);
+    }
     let floor = [(0.0, 0.0), (w, 0.0), (w, depth), (0.0, depth)];
     for i in 0..4 {
         let (a, b) = (floor[i], floor[(i + 1) % 4]);
-        painter.line_segment([project(a.0, 0.0, a.1), project(b.0, 0.0, b.1)], frame);
+        edge((a.0, 0.0, a.1), (b.0, 0.0, b.1), frame);
     }
+    // The edge that is leftmost on the screen takes the values.
+    let (cx, cz) = [(0.0, 0.0), (w, 0.0), (w, depth), (0.0, depth)]
+        .into_iter()
+        .min_by(|a, b| project(a.0, 0.0, a.1).x.total_cmp(&project(b.0, 0.0, b.1).x))
+        .unwrap_or((0.0, 0.0));
     for v in ticks(f64::from(lo_y), f64::from(hi_y), 4.0) {
         let y = up(v as f32);
         if (0.0..=h).contains(&y) {
-            painter.line_segment([project(0.0, y, depth), project(w, y, depth)], faint);
-            painter.line_segment([project(0.0, y, depth), project(0.0, y, 0.0)], faint);
-            painter.text(project(0.0, y, 0.0) + vec2(-4.0, 0.0), egui::Align2::RIGHT_CENTER, notation.short(v as f32), font.clone(), ink);
+            edge((0.0, y, far_z), (w, y, far_z), faint);
+            edge((far_x, y, 0.0), (far_x, y, depth), faint);
+            painter.text(project(cx, y, cz) + vec2(-4.0, 0.0), egui::Align2::RIGHT_CENTER, notation.short(v as f32), font.clone(), ink);
         }
     }
     for v in ticks(0.0, f64::from(length), 4.0) {
         let x = along(v as f32);
         if (0.0..=w).contains(&x) {
-            painter.line_segment([project(x, 0.0, 0.0), project(x, 0.0, depth)], faint);
-            painter.text(project(x, 0.0, 0.0) + vec2(0.0, 4.0), egui::Align2::CENTER_TOP, notation.short(v as f32), font.clone(), ink);
+            edge((x, 0.0, 0.0), (x, 0.0, depth), faint);
+            edge((x, 0.0, far_z), (x, h, far_z), faint);
+            painter.text(project(x, 0.0, near_z) + vec2(0.0, 4.0), egui::Align2::CENTER_TOP, notation.short(v as f32), font.clone(), ink);
         }
     }
-    painter.text(project(w, 0.0, 0.0) + vec2(6.0, 4.0), egui::Align2::LEFT_TOP, "distance", font.clone(), ink);
+    // The title of the distance beyond whichever end of its edge is the right one on the screen.
+    let right_x = if project(w, 0.0, near_z).x >= project(0.0, 0.0, near_z).x { w } else { 0.0 };
+    painter.text(project(right_x, 0.0, near_z) + vec2(6.0, 4.0), egui::Align2::LEFT_TOP, "distance", font.clone(), ink);
     if span > 0.0 {
-        painter.text(project(w, 0.0, depth) + vec2(6.0, 0.0), egui::Align2::LEFT_CENTER, format!("time {first}"), font.clone(), ink);
-        painter.text(project(w, 0.0, 0.0) + vec2(6.0, 18.0), egui::Align2::LEFT_TOP, format!("time {last}"), font.clone(), ink);
+        // The times at the ends of the edge of the time, outside of the box.
+        for (z, t) in [(depth, first), (0.0, last)] {
+            let p = project(near_x, 0.0, z);
+            let (side, align) = if p.x >= centre.x { (6.0, egui::Align2::LEFT_CENTER) } else { (-6.0, egui::Align2::RIGHT_CENTER) };
+            painter.text(p + vec2(side, 0.0), align, format!("time {t}"), font.clone(), ink);
+        }
     }
     // The oldest (furthest) first, so that the nearer curves are drawn over them.
     for (t, samples, strength) in &slices {
