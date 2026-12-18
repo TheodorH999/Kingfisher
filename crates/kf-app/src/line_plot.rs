@@ -520,6 +520,16 @@ pub fn draw_waterfall(ui: &mut egui::Ui, plot: &mut LinePlot, datasets: usize, n
             painter.text(project(x, 0.0, near_z) + vec2(0.0, 4.0), egui::Align2::CENTER_TOP, notation.short(v as f32), font.clone(), ink);
         }
     }
+    // The title of the value (the attributes that are plotted) above its edge.
+    let mut attributes: Vec<&str> = vec![];
+    for c in &s.curves {
+        if !attributes.contains(&c.attribute.as_str()) {
+            attributes.push(&c.attribute);
+        }
+    }
+    if !attributes.is_empty() {
+        painter.text(project(cx, h, cz) + vec2(-4.0, -8.0), egui::Align2::RIGHT_BOTTOM, attributes.join(", "), font.clone(), ink);
+    }
     // The title of the distance below the numbers, in the middle of their edge.
     painter.text(project(w / 2.0, 0.0, near_z) + vec2(0.0, 20.0), egui::Align2::CENTER_TOP, "distance", font.clone(), ink);
     if span > 0.0 {
