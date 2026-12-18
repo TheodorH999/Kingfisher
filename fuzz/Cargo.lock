@@ -111,6 +111,7 @@ dependencies = [
 name = "kingfisher-fuzz"
 version = "0.0.0"
 dependencies = [
+ "glam",
  "kf-core",
  "kf-io",
  "libfuzzer-sys",

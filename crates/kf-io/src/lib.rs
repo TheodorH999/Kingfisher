@@ -172,6 +172,12 @@ pub fn load_unguarded(path: &Path) -> Result<Geometry, LoadError> {
     read_file(path, &Select::all())
 }
 
+/// [`load_unguarded`] reading only what `select` says.
+#[doc(hidden)]
+pub fn load_unguarded_select(path: &Path, select: &Select) -> Result<Geometry, LoadError> {
+    read_file(path, select)
+}
+
 /// The names of the attributes a file has (before vectors get a magnitude), so that some can be chosen to be read.
 pub fn attribute_names(path: &Path) -> Result<Vec<String>, LoadError> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();

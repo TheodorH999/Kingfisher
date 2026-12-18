@@ -165,3 +165,11 @@ fn a_vtk_component_count_no_data_fills_makes_no_attributes() {
     let _ = load_unguarded(&write("many_components.vtk", b"# vtk DataFile Version \x0aseed\xff\xff\xff\xff\xff\xff\xff\xff\x0aASCII\x0aSCALARS p\xe4oat 1\x0aLOOKUP_TABLE ANCII\x0aSCALARS p\x00\x00\xe7\x00\x00\x00\x00\x00\x00\x00 oat\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff1\x0aLOOKUP_TABLE ASCII\x0aSCALARS p\x00\x00\xe7\x00\x00\x00\x00\x00\x00\x00 oatoat\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff1\x0aLOOKUP_TABLE ASCII\x0aSCALARS p\x00\x00\xe7\x00\x00\x00\x00\x00\x00\x00 oatoat\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xffLOOKUP_TABLE 44444444\x0aLOOKUP_TABLE ASCII\x0aSCALARS p\x00\x00\xe7\x00\x00\x00\x00\x00\x00\x00 oatoat\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff444444d 3\x0a"));
     assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
 }
+
+#[test]
+fn a_ply_with_two_vertex_elements_is_an_error_not_points_without_values() {
+    let path = write("two-vertex.ply", b"ply\nformat ascii 1.0\nelement vertex 2\nproperty float x\nproperty float y\nproperty float z\nproperty float t\nelement vertex 2\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0 1\n1 1 1 2\n0 0 0\n1 1 1\n");
+    let part = Select::all().with_subset(Subset::new(None, Thin::Every(2)));
+    assert!(load(&path).is_err());
+    assert!(load_select(&path, &part).is_err());
+}

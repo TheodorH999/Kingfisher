@@ -118,7 +118,7 @@ fn dart_throwing(points: &[Vec3], b: &Bounds, radius: f32, target: usize, order:
     // Boxes so small that two points of one box are always nearer than `radius`: a box holds at most one taken point.
     let side = (radius / 3f32.sqrt()).max(f32::MIN_POSITIVE);
     let size = b.max - b.min;
-    let count = |a: usize| if size[a] > 0.0 { ((size[a] / side) as i64 + 1).max(1) } else { 1 };
+    let count = |a: usize| if size[a] > 0.0 { (((size[a] / side) as i64).min(i64::MAX / 4) + 1) } else { 1 };
     let (nx, ny, nz) = (count(0), count(1), count(2));
     let boxes = nx.saturating_mul(ny).saturating_mul(nz);
     let at = |p: Vec3| {
@@ -128,7 +128,8 @@ fn dart_throwing(points: &[Vec3], b: &Bounds, radius: f32, target: usize, order:
     // Dense where the boxes are not too many, else only the boxes that hold a point.
     let mut dense: Vec<u32> = if boxes <= 1 << 26 { vec![u32::MAX; boxes as usize] } else { vec![] };
     let mut sparse: rustc_hash::FxHashMap<i64, u32> = rustc_hash::FxHashMap::default();
-    let key = |(x, y, z): (i64, i64, i64)| x + nx * (y + ny * z);
+    // (Where the boxes are too many to count, a clash of two boxes only rejects a point that could have been taken.)
+    let key = |(x, y, z): (i64, i64, i64)| x.wrapping_add(nx.wrapping_mul(y.wrapping_add(ny.wrapping_mul(z))));
     let get = |dense: &Vec<u32>, sparse: &rustc_hash::FxHashMap<i64, u32>, k: i64| if dense.is_empty() { sparse.get(&k).copied().unwrap_or(u32::MAX) } else { dense[k as usize] };
     let r2 = radius * radius;
     let mut taken: Vec<u32> = vec![];
@@ -313,6 +314,9 @@ mod tests {
         assert_eq!(spaced_sample(&[Vec3::ZERO; 50], 5).len(), 10);
         assert_eq!(spaced_sample(&[], 5).len(), 0);
         assert_eq!(spaced_sample(&sheet[..3], 5), [0]);
+        // Places so far apart that the numbers of boxes are beyond counting, and ones that are no numbers.
+        let far = [Vec3::splat(-3e38), Vec3::splat(3e38), Vec3::new(f32::NAN, 0.0, 0.0), Vec3::ZERO, Vec3::new(1e-30, 0.0, 0.0), Vec3::INFINITY];
+        assert_eq!(spaced_sample(&far, 2).len(), 3);
     }
 
     #[test]

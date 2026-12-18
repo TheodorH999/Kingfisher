@@ -84,6 +84,10 @@ impl Subset {
         if self.is_all() {
             return Ok(());
         }
+        // (A reader that made attributes of another length than its points has a fault; it is not for this to index with it.)
+        if g.attrs().iter().any(|a| a.values.len() != g.positions().len()) {
+            return Err(LoadError::Format("an attribute does not have a value for each point".into()));
+        }
         match g {
             Geometry::Points(p) => {
                 let keep = self.keep(p.positions.len(), || p.positions.clone());

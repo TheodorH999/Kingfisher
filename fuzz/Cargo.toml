@@ -11,6 +11,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 kf-io = { path = "../crates/kf-io" }
 kf-core = { path = "../crates/kf-core" }
+glam = "0.34"
 
 # Not a member of the program's workspace: it needs the nightly compiler.
 [workspace]
@@ -72,5 +73,17 @@ doc = false
 [[bin]]
 name = "expr"
 path = "fuzz_targets/expr.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "select"
+path = "fuzz_targets/select.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "spaced"
+path = "fuzz_targets/spaced.rs"
 test = false
 doc = false

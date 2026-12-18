@@ -140,6 +140,9 @@ fn parse_header(data: &[u8]) -> Result<(Format, Vec<Element>, usize), LoadError>
                 })
             }
             ["element", name, n] => {
+                if *name == "vertex" && elements.iter().any(|e| e.name == "vertex") {
+                    return err("more than one vertex element");
+                }
                 elements.push(Element { name: name.to_string(), count: n.parse().map_err(|_| LoadError::Format("bad element count".into()))?, props: vec![] })
             }
             ["property", "list", ct, it, name] => {

@@ -9,7 +9,7 @@ rustup toolchain install nightly
 cargo install cargo-fuzz --locked
 ```
 
-Run one target from the repository folder (`ply`, `vtk`, `vtu`, `msh`, `su2`, `stl`, `obj`, `ensight`, `foam`, `expr`):
+Run one target from the repository folder (`ply`, `vtk`, `vtu`, `msh`, `su2`, `stl`, `obj`, `ensight`, `foam`, `expr`, `select`, `spaced`):
 
 ```sh
 mkdir -p fuzz/corpus/ply && cp fuzz/seeds/ply/* fuzz/corpus/ply/
@@ -34,6 +34,8 @@ How the input is read:
 | `ensight` | a case with a geometry file and a variable file: two parts, the first led by two bytes of length |
 | `foam` | one byte (ASCII or binary), then the `points`, `faces`, `owner`, `neighbour` and a field, each led by its length, with the `FoamFile` header put in front of each |
 | `expr` | text for the calculator: parsed, then evaluated on a few numbers |
+| `select` | three bytes that choose the format, the part of the points or cells that is read (every Nth, one in N spread out, a box, and which attributes), then the file |
+| `spaced` | two bytes for N, then positions of twelve bytes each (any numbers): the evenly spread random pick of points |
 
 The targets build with the stable compiler too (`cd fuzz && cargo build --bins`), and then run without coverage
 guidance, which only makes them a smoke test. Not covered: the session and settings files (they are read in the
