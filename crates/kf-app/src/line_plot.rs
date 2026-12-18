@@ -536,7 +536,14 @@ pub fn draw_waterfall(ui: &mut egui::Ui, plot: &mut LinePlot, datasets: usize, n
     let past = plot.around();
     let s = &plot.samples;
     let length = s.distance.last().copied().unwrap_or(0.0);
-    let range = plot.y_range.filter(|r| r.1 > r.0).or_else(|| auto_range(s, &past, None));
+    let bands = plot.bands();
+    let range = plot.y_range.filter(|r| r.1 > r.0).or_else(|| {
+        let more = value_range(bands.iter().flat_map(|b| b.min.iter().chain(&b.mean).chain(&b.max)).copied());
+        match (auto_range(s, &past, None), more) {
+            (Some(a), Some(b)) => Some((a.0.min(b.0), a.1.max(b.1))),
+            (a, b) => a.or(b),
+        }
+    });
     let (Some((lo_y, hi_y)), true) = (range, length > 0.0) else {
         painter.text(outer.center(), egui::Align2::CENTER_CENTER, "The line is outside the data", font, ink);
         return;
@@ -630,6 +637,22 @@ pub fn draw_waterfall(ui: &mut egui::Ui, plot: &mut LinePlot, datasets: usize, n
             let p = project(near_x, 0.0, z);
             let (side, align) = if p.x >= centre.x { (6.0, egui::Align2::LEFT_CENTER) } else { (-6.0, egui::Align2::RIGHT_CENTER) };
             painter.text(p + vec2(side, 14.0), align, format!("time {t}"), font.clone(), ink);
+        }
+    }
+    // The envelope of the times, on the wall behind the data: the smallest and the largest dashed, the mean dotted.
+    for (i, b) in bands.iter().enumerate() {
+        let color = COLORS[i % COLORS.len()].gamma_multiply(0.85);
+        for (values, (dash, gap)) in [(&b.min, (7.0, 4.0)), (&b.max, (7.0, 4.0)), (&b.mean, (1.5, 3.5))] {
+            let mut run: Vec<Pos2> = vec![];
+            for (&d, &v) in s.distance.iter().zip(values).chain(std::iter::once((&f32::NAN, &f32::NAN))) {
+                if v.is_finite() {
+                    run.push(project(along(d), up(v).clamp(0.0, h), far_z));
+                } else if run.len() > 1 {
+                    painter.extend(egui::Shape::dashed_line(&std::mem::take(&mut run), Stroke::new(1.5, color), dash, gap));
+                } else {
+                    run.clear();
+                }
+            }
         }
     }
     // The oldest (furthest) first, so that the nearer curves are drawn over them.
