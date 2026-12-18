@@ -36,11 +36,11 @@ Use release builds: debug builds are much slower with large data.
 | PLY | ASCII and binary (little and big endian): points or faces, vertex colors, any further vertex properties as attributes |
 | STL | ASCII and binary |
 | Wavefront OBJ | Vertices (with colors if given) and faces of any size (cut into triangles); without faces a point cloud. Normals, textures and materials are not used |
-| VTK (legacy `.vtk`) | ASCII and binary unstructured grids, polydata, structured points, structured and rectilinear grids (these are shown as hexahedra, or quadrilaterals if flat): surface cells and volume cells (tetrahedra, hexahedra, voxels, wedges, pyramids), point and cell data |
+| VTK (legacy `.vtk`) | ASCII and binary unstructured grids, polydata, structured points, structured and rectilinear grids (these are shown as hexahedra, or quadrilaterals if flat): surface cells and volume cells (tetrahedra, hexahedra, voxels, wedges, pyramids; quadratic and Lagrange cells up to degree 32 are cut into linear ones), point and cell data. The same for the XML formats |
 | VTK XML (`.vtu`, `.vtp`, `.vti`, `.vts`, `.vtr`, `.pvtu`, `.pvtp`, `.pvti`, `.pvts`, `.pvtr`, `.pvd`) | Unstructured grids, polydata, image data, structured and rectilinear grids (the last three as hexahedra, or quadrilaterals if flat), with the data as text, base64 or appended (raw or base64), zlib-compressed or not, in one or several pieces. A parallel file (`.pvtu`, `.pvtp`, `.pvti`, `.pvts`, `.pvtr`) is its piece files joined, points at the same place with the same values welded; cells marked as ghost cells (`vtkGhostType`, the copies of a neighbouring piece's cells) are left out, so pieces written with ghost layers show each cell once. A ParaView collection (`.pvd`) opens as a sequence with one frame for each time; if a time lists several files, only the first is read |
-| Gmsh (`.msh`) | Versions 2.2 and 4.1, text or binary: nodes, elements (points, lines, triangles, quadrilaterals, tetrahedra, hexahedra, prisms, pyramids; of higher order the corner nodes) and the `$NodeData` and `$ElementData` views. Only the elements of the highest dimension are shown; their tags become `physical` (2.2) and `entity` cell data |
+| Gmsh (`.msh`) | Versions 2.2 and 4.1, text or binary: nodes, elements (points, lines, triangles, quadrilaterals, tetrahedra, hexahedra, prisms, pyramids; elements of order 2 to 10 are cut into linear ones) and the `$NodeData` and `$ElementData` views. Only the elements of the highest dimension are shown; their tags become `physical` (2.2) and `entity` cell data |
 | SU2 (`.su2`) | The solver's mesh format, 2D and 3D: lines, triangles, quadrilaterals, tetrahedra, hexahedra, prisms and pyramids. The boundary markers are not drawn but become cell data (`marker <name>`: 1 for the cells that touch it; `marker`: the number of the first one a cell touches, in file order), and of a mesh with several zones only the first is read. Solution files are read too: the restart file written as text (`RESTART_ASCII`, `.dat`) and the `.csv` results, shown on the `.su2` mesh next to them (the one with as many points as the table has rows, the `PointID` column numbering them), or as points where there is none. Numbered files make a sequence. Binary restart files are not read |
-| EnSight Gold (`.case`) | Text or C Binary geometry with unstructured parts (triangles, quadrilaterals, tetrahedra, pyramids, prisms, hexahedra, polygons, polyhedra) and structured blocks; scalars, vectors and tensors per node and per element; the time steps of the case are its frames. Only the elements of the highest dimension are shown. Fortran Binary files and moving parts that change their number of nodes inside one file are not read |
+| EnSight Gold (`.case`) | Text or C Binary geometry with unstructured parts (triangles, quadrilaterals, tetrahedra, pyramids, prisms, hexahedra, polygons, polyhedra) and structured blocks; scalars, vectors and tensors per node and per element; the time steps of the case are its frames. Only the elements of the highest dimension are shown. Elements with edge nodes are cut into linear ones. Fortran Binary files and moving parts that change their number of nodes inside one file are not read |
 | OpenFOAM (a case folder, or the `.foam` file in it) | `constant/polyMesh` and the cell fields of the time folders (`volScalarField`, `volVectorField`, symmetric and full tensors), ASCII or binary, also gzipped. Each time folder is a frame. Hexahedra, prisms, pyramids and tetrahedra stay what they are; other polyhedra are cut into tetrahedra and pyramids. Boundary patches, point fields and decomposed (`processor*`) cases are not read |
 
 - **Sequences:** these open as one animated dataset: files that differ only in a trailing number (`frame_0001.ply`, `frame_0002.ply`, ...), a ParaView collection (`.pvd`, one frame for each time), the time steps of an EnSight case, and the time folders of an OpenFOAM case. A point cloud may change its number of points. For meshes, PLY, STL, OBJ and Gmsh frames must keep their vertex count and connectivity (only the positions and data change). VTK, VTK XML, EnSight and OpenFOAM meshes may change completely from frame to frame (a solver that remeshes).
@@ -92,7 +92,7 @@ Use release builds: debug builds are much slower with large data.
 - Plot the minimum, mean, maximum, sum and quantiles of an attribute over a whole sequence, for several datasets and probed particles in one plot
 - Save the plotted curves as a CSV table
 - Rulers for measuring distances, and protractors for angles
-- Plot over line: sample attributes along a ruler (volume meshes where the line runs through them, particles and surfaces by nearest or averaged values), draw them over the distance, set them against a reference table (csv, txt or dat) with an optional shift and scale, and save them as CSV. Open it from the A menu, the palette or the "Plot over this line" button of a ruler (which turns it into a line, a ruler that shows no length): it is a tile under the main view that you can drag, split or stack like the others, and you can have several. It is kept with the session, with its settings and the reference file (read again)
+- Plot over line: sample attributes along a ruler (volume meshes where the line runs through them, particles and surfaces by nearest or averaged values), draw them over the distance, set them against a reference table (csv, txt or dat) with an optional shift and scale, and save them as CSV. Open it from the A menu, the palette or the "Plot over this line" button of a ruler (which turns it into a line, a ruler that shows no length): it is a tile under the main view that you can drag, split or stack like the others, and you can have several. Over time it shows the earlier times fading under the curves or in a 3D view, and the minimum, mean and maximum over all the times. It is kept with the session, with its settings and the reference file (read again)
 
 **Output and workflow**
 - PNG screenshots at any size, optionally with a transparent background
@@ -100,8 +100,8 @@ Use release builds: debug builds are much slower with large data.
 - Export of a sequence as PNG frames or as an MP4 video (AV1, which some older players cannot show)
 - Reload (`R`) files that were written again (settings and modifiers stay), pick up the new frames of sequences and new files in opened folders
 - Sessions: save and reopen the whole setup; the last session is saved automatically
-- Undo and redo of changes to datasets, groups and modifiers, with a history list to jump to any step
-- A command palette (`Cmd/Ctrl+Shift+P`) for nearly everythin all functionalities in the app
+- Undo and redo of changes to datasets, groups, modifiers, rulers and plots over a line, with a history list to jump to any step
+- A command palette (`Cmd/Ctrl+Shift+P`) for nearly everything in the app
 - Recently opened files
 
 ## Controls
@@ -145,7 +145,9 @@ Floating windows (Render, shortcuts, background, history, the add menus) close o
 - Pathlines and streaklines follow a particle by its place in the file, so all frames must list the particles in the same order.
 - Clipping to a mesh needs a closed surface, and samples it on a 128³ grid.
 - Volume rendering samples the cells on a regular grid (256 along the longest side by default), so smaller cells are lost; every new frame of a sequence is sampled again. Translucent surfaces and overlapping volumes do not blend exactly with it, and a click picks the cell on the outer surface.
-- There is no HDF5 support yet, and of the VTK XML family `.vtu`, `.vtp`, `.vti`, `.vts`, `.vtr`, `.pvtu`, `.pvtp`, `.pvti`, `.pvts` and `.pvtr` are read (LZ4 and LZMA compression are not understood). Structured grids are turned into cells, which is heavy for very large image volumes.
+- There is no HDF5 support yet, and of the VTK XML family `.vtu`, `.vtp`, `.vti`, `.vts`, `.vtr`, `.pvtu`, `.pvtp`, `.pvti`, `.pvts` and `.pvtr` are read (LZ4 and LZMA compression are not understood). Structured grids are kept as their dimensions and drawn as cells (200³ points load in 0.15 s and 290 MB).
+
+- Reading files you did not make: the readers are written in Rust without `unsafe`, check the sizes a file declares against what it holds, and limit what they inflate, but a single honest file can still be larger than your memory. See the [security overview](docs/security-overview.md).
 
 ## Development
 
@@ -167,6 +169,8 @@ Inside `kf-app/src`:
 | `session/sync/` | Keeping what is drawn in step with the modifiers |
 | `probe.rs`, `plot.rs`, `streaks.rs`, `outliers.rs`, `displace.rs`, ... | The calculations behind those, on their own |
 | `tests.rs`, `tests/`, `session/tests/` | Tests of the interface and of the session |
+
+The readers have fuzz targets, see [fuzz/README.md](fuzz/README.md).
 
 Many tests need sample data and a GPU, and pass without doing anything if either is missing. Generate the data (about 750 MB) and point `KF_TESTDATA` at it:
 
