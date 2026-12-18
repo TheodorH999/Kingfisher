@@ -93,6 +93,43 @@ pub fn show(ui: &mut egui::Ui, salt: &str, counts: &[u32], axis: [f32; 2], range
     changed
 }
 
+/// A histogram of `counts` over `axis` with a marker for each of `levels`, in its own color, to drag. Returns true when
+/// a level changed.
+pub fn show_levels(ui: &mut egui::Ui, salt: &str, counts: &[u32], axis: [f32; 2], levels: &mut [f32], colors: &[Color32], log: bool) -> bool {
+    let width = ui.available_width().clamp(120.0, 400.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 60.0), Sense::hover());
+    ui.add_space(0.0);
+    let painter = ui.painter_at(rect.expand(8.0));
+    painter.rect_filled(rect, 2.0, Color32::from_black_alpha(90));
+    let log = log && axis[0] > 0.0;
+    let peak = counts.iter().copied().max().unwrap_or(0).max(1) as f32;
+    let n = counts.len().max(1);
+    for (i, &c) in counts.iter().enumerate() {
+        let (l, r) = (rect.left() + rect.width() * i as f32 / n as f32, rect.left() + rect.width() * (i + 1) as f32 / n as f32);
+        let h = (c as f32 / peak).sqrt() * (rect.height() - 8.0);
+        painter.rect_filled(Rect::from_min_max(pos2(l, rect.bottom() - h), pos2((r - 0.5).max(l + 0.5), rect.bottom())), 0.0, Color32::from_gray(90));
+    }
+    let mut changed = false;
+    for (k, level) in levels.iter_mut().enumerate() {
+        let x = rect.left() + frac(*level, axis, log) * rect.width();
+        let grab = Rect::from_center_size(pos2(x, rect.center().y), vec2(14.0, rect.height() + 12.0));
+        let resp = ui.interact(grab, ui.make_persistent_id((salt, k)), Sense::drag());
+        if resp.hovered() || resp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+        if resp.dragged()
+            && let Some(p) = resp.interact_pointer_pos()
+        {
+            *level = value_at((p.x - rect.left()) / rect.width().max(1.0), axis, log);
+            changed = true;
+        }
+        let color = colors[k % colors.len().max(1)];
+        painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(2.0, color));
+        painter.circle_filled(pos2(x, rect.top()), if resp.hovered() || resp.dragged() { 5.5 } else { 4.5 }, color);
+    }
+    changed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

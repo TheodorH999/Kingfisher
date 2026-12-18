@@ -273,6 +273,8 @@ pub struct Dataset {
     /// A restored session's range is kept when its color source is applied for the first time.
     pub(in crate::session) keep_range: bool,
     pub(in crate::session) hist_cache: Option<(HistKey, Arc<Vec<u32>>)>,
+    /// How many values a threshold keeps, with what it was worked out for.
+    pub(in crate::session) kept_cache: Option<(KeptKey, (usize, usize))>,
     /// What is shown, when modifiers have cut it down (see [`ShownValues`]).
     pub(in crate::session) shown_set: Option<ShownValues>,
     /// The vertices of a static dataset, copied back from the GPU while clip planes or a coordinate colouring need them.
@@ -405,6 +407,7 @@ impl Dataset {
             applied: None,
             keep_range: false,
             hist_cache: None,
+            kept_cache: None,
             sized_volume: None,
             sized_model: glam::Mat4::IDENTITY,
             sized_key: None,
@@ -532,6 +535,7 @@ impl Dataset {
         }
         (self.glyph_positions, self.glyph_normals, self.pos_cache, self.slice_positions) = (None, None, None, None);
         (self.shown_set, self.size_report, self.sized_volume, self.outliers, self.hist_cache) = (None, None, None, None, None);
+        self.kept_cache = None;
         self.quality_report = None;
         self.integral = None;
         self.coordinate = None;
@@ -656,6 +660,35 @@ impl Dataset {
         Some(counts)
     }
 
+    /// How many of the attribute's values a threshold keeps, of how many there are, and what they are values of (points,
+    /// vertices or cells). `None` if the attribute has no values right now.
+    pub fn kept_by(&mut self, name: &str, lo: f32, hi: f32, invert: bool) -> Option<(usize, usize, &'static str)> {
+        let what = if self.is_points() {
+            "points"
+        } else if self.in_files(name) || self.size_attr_names().iter().any(|n| n == name) {
+            "cells"
+        } else {
+            "vertices"
+        };
+        let key: KeptKey = (name.to_string(), self.shown, lo.to_bits(), hi.to_bits(), invert);
+        if let Some((k, (kept, total))) = &self.kept_cache
+            && *k == key
+        {
+            return Some((*kept, *total, what));
+        }
+        let values = &self.any_attr(name)?.values;
+        let total = values.len();
+        let kept = values.iter().filter(|v| (**v >= lo && **v <= hi) != invert && !v.is_nan()).count();
+        self.kept_cache = Some((key, (kept, total)));
+        Some((kept, total, what))
+    }
+
+    /// The frame where the paths of pathlines break: the nearest one at or before the shown frame that has another
+    /// number of points than the shown one, as its number.
+    pub fn paths_break(&self) -> Option<i64> {
+        self.track_failed.iter().max().and_then(|i| self.frames.get(*i)).map(|f| f.number)
+    }
+
     /// The histogram of a threshold: of all the attribute's values over `range`, its whole range. With
     /// `log` (and something above zero) the bins and the axis run logarithmically from the smallest value
     /// above zero.
@@ -665,7 +698,7 @@ impl Dataset {
         // Nothing above zero in this frame: six decades below the sequence's highest.
         let axis = if log { [smallest.unwrap_or(range[1] * 1e-6).max(range[0]).min(range[1]), range[1]] } else { range };
         let counts = self.histogram(name, axis, log, false)?;
-        Some(ThresholdHistogram { counts, axis, log, below: if log { below } else { 0 } })
+        Some(ThresholdHistogram { counts, axis, log, below: if log { below } else { 0 }, kept: None })
     }
 
     /// The values of what the dataset's colouring shows right now: the cut face of a slice or clip, the

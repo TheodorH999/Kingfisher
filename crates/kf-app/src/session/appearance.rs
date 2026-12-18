@@ -61,6 +61,7 @@ impl Notation {
 
 /// What a cached histogram was made from: attribute, shown frame, axis (as bits) and log flag.
 pub(in crate::session) type HistKey = (String, Option<usize>, [u32; 2], bool, u64);
+pub(in crate::session) type KeptKey = (String, Option<usize>, u32, u32, bool);
 
 pub struct ThresholdHistogram {
     pub counts: Arc<Vec<u32>>,
@@ -68,6 +69,8 @@ pub struct ThresholdHistogram {
     pub log: bool,
     /// Values a log axis leaves out, being at or below zero.
     pub below: usize,
+    /// How many values the threshold keeps, of how many, and what they are (filled in by the caller).
+    pub kept: Option<(usize, usize, &'static str)>,
 }
 
 /// The values of what the colouring shows after the modifiers (clips, thresholds, slices) acted: the

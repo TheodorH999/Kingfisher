@@ -924,7 +924,13 @@ pub(crate) fn outlier_results(ui: &mut egui::Ui, info: &session::OutlierInfo, na
     action
 }
 
-pub(crate) fn isosurface_panel(ui: &mut egui::Ui, enabled: &mut bool, x: &mut Isosurface, attrs: &[(String, (f32, f32))]) {
+pub(crate) fn isosurface_panel(
+    ui: &mut egui::Ui,
+    enabled: &mut bool,
+    x: &mut Isosurface,
+    attrs: &[(String, (f32, f32))],
+    hist: Option<session::ThresholdHistogram>,
+) {
     enabled_row(
         ui,
         "Iso-surface",
@@ -950,8 +956,24 @@ pub(crate) fn isosurface_panel(ui: &mut egui::Ui, enabled: &mut bool, x: &mut Is
             l.value = (lo + hi) * 0.5;
         }
     }
-    section(ui, "Levels");
     let name = x.attribute.clone().unwrap_or_default();
+    if let Some(h) = hist.as_ref().filter(|h| h.axis[1] > h.axis[0]) {
+        let mut values: Vec<f32> = x.levels.iter().map(|l| l.value).collect();
+        if hist::show_levels(ui, "iso-hist", &h.counts, h.axis, &mut values, &LEVEL_COLORS, false) {
+            for (l, v) in x.levels.iter_mut().zip(values) {
+                l.value = v;
+            }
+        }
+        let weak = |ui: &mut egui::Ui, text: String| ui.label(egui::RichText::new(text).small().color(ui.visuals().weak_text_color()));
+        ui.horizontal(|ui| {
+            weak(ui, fmt_value(h.axis[0]));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                weak(ui, fmt_value(h.axis[1]));
+                ui.centered_and_justified(|ui| weak(ui, format!("{name} in this frame")));
+            });
+        });
+    }
+    section(ui, "Levels");
     let mut remove = None;
     let several = x.levels.len() > 1;
     for (i, l) in x.levels.iter_mut().enumerate() {
@@ -985,7 +1007,7 @@ pub(crate) fn isosurface_panel(ui: &mut egui::Ui, enabled: &mut bool, x: &mut Is
             }
         });
     }
-    if ranged {
+    if ranged && hist.is_none() {
         ui.label(egui::RichText::new(format!("{name} runs from {} to {}", fmt_value(lo), fmt_value(hi))).small().color(ui.visuals().weak_text_color()));
     }
     section(ui, "Appearance");
@@ -1430,7 +1452,7 @@ pub(crate) fn integrate_panel(
     }
 }
 
-pub(crate) fn pathlines_panel(ui: &mut egui::Ui, enabled: &mut bool, p: &mut Pathlines, animated: bool) {
+pub(crate) fn pathlines_panel(ui: &mut egui::Ui, enabled: &mut bool, p: &mut Pathlines, animated: bool, path_break: Option<i64>) {
     enabled_row(
         ui,
         "Pathlines",
@@ -1457,8 +1479,13 @@ pub(crate) fn pathlines_panel(ui: &mut egui::Ui, enabled: &mut bool, p: &mut Pat
     indented(ui, |ui| {
         ui.checkbox(&mut p.show_particles, "Show the particles").on_hover_text("Off: only the lines are drawn");
     });
-    ui.add_space(4.0);
-    ui.label(egui::RichText::new("A frame with another number of points breaks the paths.").small().color(ui.visuals().weak_text_color()));
+    ui.add_space(6.0);
+    match path_break {
+        Some(frame) => notice(ui, Tone::Warn, &format!("Paths break at frame {frame}"), "It has a different number of points."),
+        None => {
+            ui.label(egui::RichText::new("A frame with another number of points breaks the paths.").small().color(ui.visuals().weak_text_color()));
+        }
+    }
 }
 
 pub(crate) fn glyphs_panel(ui: &mut egui::Ui, enabled: &mut bool, g: &mut Glyphs, attrs: &[(String, (f32, f32))], has_mesh: bool) {
@@ -1594,6 +1621,8 @@ pub(crate) struct PanelEnv {
     pub(crate) attrs: Vec<(String, (f32, f32))>,
     /// Histogram of the attribute a threshold filters by.
     pub(crate) hist: Option<session::ThresholdHistogram>,
+    /// The number of the frame where the paths of pathlines break, if one does.
+    pub(crate) path_break: Option<i64>,
     /// Why a calculator could not be computed: (dataset, message).
     pub(crate) calc_errors: Vec<(String, String)>,
     /// There is a mesh in the data (so surface normals can be shown).
@@ -1616,7 +1645,8 @@ pub(crate) struct PanelEnv {
 }
 
 pub(crate) fn modifier_panel(ui: &mut egui::Ui, m: &mut Modifier, env: PanelEnv) {
-    let PanelEnv { bounds, view_dir, attrs, hist, calc_errors, has_mesh, size, quality, meshes, animated, others, made, integral, has_volume } = env;
+    let PanelEnv { bounds, view_dir, attrs, hist, path_break, calc_errors, has_mesh, size, quality, meshes, animated, others, made, integral, has_volume } =
+        env;
     let meshes = &meshes[..];
     let (attrs, calc_errors) = (&attrs[..], &calc_errors[..]);
     let (slice, mirror) = (matches!(m.kind, ModifierKind::Slice(_)), matches!(m.kind, ModifierKind::Mirror(_)));
@@ -1630,7 +1660,7 @@ pub(crate) fn modifier_panel(ui: &mut egui::Ui, m: &mut Modifier, env: PanelEnv)
         ModifierKind::FaceOrientation => return face_orientation_panel(ui, &mut m.enabled),
         ModifierKind::Size => return size_panel(ui, &mut m.enabled, size, attrs),
         ModifierKind::Quality => return quality_panel(ui, &mut m.enabled, quality, attrs),
-        ModifierKind::Pathlines(p) => return pathlines_panel(ui, &mut m.enabled, p, animated),
+        ModifierKind::Pathlines(p) => return pathlines_panel(ui, &mut m.enabled, p, animated, path_break),
         ModifierKind::Displace(x) => return displace_panel(ui, &mut m.enabled, x, bounds, attrs),
         ModifierKind::Streaklines(s) => return streaklines_panel(ui, &mut m.enabled, s, bounds, animated),
         ModifierKind::Streamlines(s) => {
@@ -1645,7 +1675,7 @@ pub(crate) fn modifier_panel(ui: &mut egui::Ui, m: &mut Modifier, env: PanelEnv)
         ModifierKind::Outliers(o) => return outliers_panel(ui, &mut m.enabled, o, bounds, attrs),
         ModifierKind::Gradient(g) => return gradient_panel(ui, &mut m.enabled, g, attrs, &made),
         ModifierKind::Integrate(x) => return integrate_panel(ui, &mut m.enabled, x, attrs, integral, has_volume, bounds),
-        ModifierKind::Isosurface(x) => return isosurface_panel(ui, &mut m.enabled, x, attrs),
+        ModifierKind::Isosurface(x) => return isosurface_panel(ui, &mut m.enabled, x, attrs, hist),
         ModifierKind::Compare(c) => return compare_panel(ui, m.id, &mut m.enabled, c, attrs, &others, calc_errors, animated),
     };
     enabled_row(
@@ -2007,9 +2037,16 @@ pub(crate) fn threshold_panel(
                 .on_disabled_hover_text("Needs values above zero");
             });
         }
+        ui.add_space(4.0);
         if t.lo > t.hi {
-            ui.add_space(4.0);
             notice(ui, Tone::Warn, "From is above to: nothing passes", "");
+        } else if let Some((kept, total, what)) = hist.as_ref().and_then(|h| h.kept) {
+            let percent = if total > 0 { kept as f64 * 100.0 / total as f64 } else { 0.0 };
+            if kept == 0 {
+                notice(ui, Tone::Warn, &format!("Keeps no {what}"), &format!("Of {} in this frame", group_digits(total)));
+            } else {
+                notice(ui, Tone::Good, &format!("Keeps {} of {} {what} ({}%)", group_digits(kept), group_digits(total), fmt_value(percent as f32)), "");
+            }
         }
     }
 }

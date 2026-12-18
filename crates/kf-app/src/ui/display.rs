@@ -214,14 +214,24 @@ impl App {
                     .find(|d| d.id == ds)
                     .and_then(|d| {
                         d.modifiers.iter().find(|m| m.id == mid).and_then(|m| match &m.kind {
-                            ModifierKind::Threshold(t) => Some((t.attribute.clone()?, t.log)),
+                            ModifierKind::Threshold(t) => Some((t.attribute.clone()?, t.log, Some((t.lo, t.hi, t.invert)))),
+                            ModifierKind::Isosurface(x) => Some((x.attribute.clone()?, false, None)),
                             _ => None,
                         })
                     })
-                    .and_then(|(name, log)| {
+                    .and_then(|(name, log, keep)| {
                         let r = attrs.iter().find(|(n, _)| *n == name)?.1;
-                        self.session.threshold_histogram(&rs.device, &rs.queue, ds, &name, [r.0, r.1], log)
+                        let mut h = self.session.threshold_histogram(&rs.device, &rs.queue, ds, &name, [r.0, r.1], log)?;
+                        // How many a threshold keeps.
+                        if let Some((lo, hi, invert)) = keep {
+                            h.kept = self.session.datasets.iter_mut().find(|d| d.id == ds).and_then(|d| d.kept_by(&name, lo, hi, invert));
+                        }
+                        Some(h)
                     }),
+                ModOwner::Group(_) => None,
+            };
+            let path_break = match owner {
+                ModOwner::Dataset(ds) => self.session.datasets.iter().find(|d| d.id == ds).and_then(|d| d.paths_break()),
                 ModOwner::Group(_) => None,
             };
             // What the dataset is colored by, for the chips that color it.
@@ -260,7 +270,23 @@ impl App {
                 modifier_panel(
                     ui,
                     m,
-                    PanelEnv { bounds, view_dir, attrs, hist, calc_errors, has_mesh, size, quality, meshes, animated, others, made, integral, has_volume },
+                    PanelEnv {
+                        bounds,
+                        view_dir,
+                        attrs,
+                        hist,
+                        path_break,
+                        calc_errors,
+                        has_mesh,
+                        size,
+                        quality,
+                        meshes,
+                        animated,
+                        others,
+                        made,
+                        integral,
+                        has_volume,
+                    },
                 );
                 modifier_shown = true;
             }
