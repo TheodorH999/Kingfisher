@@ -65,25 +65,25 @@ Use release builds: debug builds are much slower with large data.
 | Modifier | What it does |
 | --- | --- |
 | Axes | A box with numbered ticks around the data, also in renders |
-| Clip | Cuts away one side of a plane, what is outside a box, or what is outside a closed mesh |
-| Mirror | A mirror image of the data in a plane, for models that were cut in half by their symmetry. The image shows what the data shows (clips, thresholds, colors); it cannot be clicked, and one mirror is used per dataset |
-| Slice | The line where a plane cuts a surface, or the cut face of a volume mesh |
-| Transform | Translates, rotates and scales |
-| Displace | Moves points by a vector times a factor, e.g. a structural displacement |
-| Iso-surface | The surface inside a volume mesh where an attribute (also a calculated one, such as `q_criterion`) has a value, for up to 16 levels at once, each with its own opacity. It carries the mesh's data, so it can be colored by any of it |
-| Gradient | The gradient of a field in every cell of a volume mesh (Green–Gauss, or least squares). For a velocity it makes the vorticity, the Q-criterion and λ₂ that show vortices (and optionally the divergence and the whole gradient tensor), for a scalar such as the pressure its gradient as a vector. The results are cell data: color by them, threshold on them, or cut iso-surfaces through them (Q above 0, λ₂ below 0). Works on the data in the files, so a case does not need `grad(U)` written out |
-| Integral | The integral of a field (a scalar, or the three components of a vector) over the cells of a volume mesh, the area of a surface, a plane through a volume mesh, or an iso-surface in it: the volume or area, the integral of each component, the mean weighted by it, and for a vector the integral of its length and its flux through a plane or an iso-surface (the volume or mass flow rate of a velocity). A threshold limits the cells counted. "Copy numbers" puts the results on the clipboard as text for a spreadsheet |
-| Streamlines | Lines that follow a vector (a velocity, say) through a volume mesh, from seed points spread through a box, forward and optionally backward. They end at the walls and where the flow stops, and can be colored by the mesh's data or by the vector's magnitude |
-| Threshold | Keeps only what has an attribute value in a range, or what lies outside it |
-| Glyphs | Arrows for a vector attribute |
 | Calculator | New attributes from expressions such as ``sqrt(vx^2 + vy^2)`` or `` `v magnitude` * 2 ``, with `von_mises(stress)` and `q_criterion(grad_u)` for tensors |
+| Clip | Cuts away one side of a plane, what is outside a box, or what is outside a closed mesh |
+| Compare | Compares an attribute with the same attribute of another dataset: two sequences frame by frame (same frame numbers), or two single files. Works on particles and surfaces. The difference (and optionally the other dataset's values) become new attributes. The other dataset's values are mapped onto this one's points by a smooth average of nearby particles, by interpolation on the surface under the point, or by the nearest point. Points with no match within reach can be hidden, colored, or given a difference of 0 |
+| Displace | Moves points by a vector times a factor, e.g. a structural displacement |
 | Element quality | How good the elements are: edge ratio, smallest and largest angle, and the scaled Jacobian (below 0: turned inside out). Volume meshes get them for every cell as data to color or threshold by; a surface mesh gets the worst value of the triangles at each vertex. A summary is shown, with the number of inverted elements |
 | Face orientation | Shows which side of each triangle you see |
-| Size | Bounding box, area, volume and element sizes |
-| Pathlines | The recent paths of some particles |
-| Streaklines | Lines for the particles that pass through a box |
+| Glyphs | Arrows for a vector attribute |
+| Gradient | The gradient of a field in every cell of a volume mesh (Green–Gauss, or least squares). For a velocity it makes the vorticity, the Q-criterion and λ₂ that show vortices (and optionally the divergence and the whole gradient tensor), for a scalar such as the pressure its gradient as a vector. The results are cell data: color by them, threshold on them, or cut iso-surfaces through them (Q above 0, λ₂ below 0). Works on the data in the files, so a case does not need `grad(U)` written out |
+| Integral | The integral of a field (a scalar, or the three components of a vector) over the cells of a volume mesh, the area of a surface, a plane through a volume mesh, or an iso-surface in it: the volume or area, the integral of each component, the mean weighted by it, and for a vector the integral of its length and its flux through a plane or an iso-surface (the volume or mass flow rate of a velocity). A threshold limits the cells counted. "Copy numbers" puts the results on the clipboard as text for a spreadsheet |
+| Iso-surface | The surface inside a volume mesh where an attribute (also a calculated one, such as `q_criterion`) has a value, for up to 16 levels at once, each with its own opacity. It carries the mesh's data, so it can be colored by any of it |
+| Mirror | A mirror image of the data in a plane, for models that were cut in half by their symmetry. The image shows what the data shows (clips, thresholds, colors); it cannot be clicked, and one mirror is used per dataset |
 | Outliers | Marks broken values, stray particles and values (a speed, a pressure, any attribute) that are too high or too low |
-| Compare | Compares an attribute with the same attribute of another dataset: two sequences frame by frame (same frame numbers), or two single files. Works on particles and surfaces. The difference (and optionally the other dataset's values) become new attributes. The other dataset's values are mapped onto this one's points by a smooth average of nearby particles, by interpolation on the surface under the point, or by the nearest point. Points with no match within reach can be hidden, colored, or given a difference of 0 |
+| Pathlines | The recent paths of some particles |
+| Size | Bounding box, area, volume and element sizes |
+| Slice | The line where a plane cuts a surface, or the cut face of a volume mesh |
+| Streaklines | Lines for the particles that pass through a box |
+| Streamlines | Lines that follow a vector (a velocity, say) through a volume mesh, from seed points spread through a box, forward and optionally backward. They end at the walls and where the flow stops, and can be colored by the mesh's data or by the vector's magnitude |
+| Threshold | Keeps only what has an attribute value in a range, or what lies outside it |
+| Transform | Translates, rotates and scales |
 
 **Analysis**
 - Click a particle of the selected dataset to read its values, and plot them over time
