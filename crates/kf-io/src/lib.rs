@@ -196,6 +196,9 @@ fn read_file(path: &Path, select: &Select) -> Result<Geometry, LoadError> {
 
 fn read_raw(path: &Path, select: &Select) -> Result<Geometry, LoadError> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    // (The readers of cases choose among the fields, which the scan lists by their name without the component: what they
+    // read is what is wanted.)
+    let chooses_itself = foam::case_of(path).is_some() || ensight::case_of(path).is_some();
     let mut g = if foam::case_of(path).is_some() {
         foam::load(path, select)
     } else if ensight::case_of(path).is_some() {
@@ -214,7 +217,9 @@ fn read_raw(path: &Path, select: &Select) -> Result<Geometry, LoadError> {
             _ => Err(LoadError::UnsupportedExtension(ext)),
         }
     }?;
-    select.apply(&mut g);
+    if !chooses_itself {
+        select.apply(&mut g);
+    }
     select.subset.apply(&mut g)?;
     Ok(g)
 }

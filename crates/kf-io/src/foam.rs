@@ -863,9 +863,12 @@ mod tests {
         };
         let all = names(&crate::Select::all());
         assert!(all.len() >= 2, "{all:?}");
-        let first = all[0].clone();
-        assert_eq!(names(&crate::Select::only([first.clone()])), [first]);
+        assert_eq!(names(&crate::Select::only(["p".to_string()])), ["p"]);
         assert!(names(&crate::Select::only([])).is_empty());
+        // A vector is chosen by the name of the field, as the scan lists it, and comes with all its components.
+        assert!(crate::attribute_names(&d.join("0")).unwrap().contains(&"U".to_string()));
+        let u = names(&crate::Select::only(["U".to_string()]));
+        assert!(u.len() == 4 && u.iter().all(|n| n.starts_with('U')), "{u:?}");
         std::fs::remove_dir_all(d).ok();
     }
 
