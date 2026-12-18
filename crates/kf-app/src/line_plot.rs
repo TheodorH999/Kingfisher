@@ -168,18 +168,15 @@ pub enum TimeView {
     Ghosts,
     /// Distance across, value up, and time going away from the screen, in perspective.
     Waterfall,
-    /// The smallest, mean and largest value of each curve against the time.
-    Statistics,
 }
 
 impl TimeView {
-    pub const ALL: [TimeView; 4] = [TimeView::Now, TimeView::Ghosts, TimeView::Waterfall, TimeView::Statistics];
+    pub const ALL: [TimeView; 3] = [TimeView::Now, TimeView::Ghosts, TimeView::Waterfall];
     pub fn label(self) -> &'static str {
         match self {
             TimeView::Now => "Now",
             TimeView::Ghosts => "Fading past",
             TimeView::Waterfall => "3D over time",
-            TimeView::Statistics => "Min, mean, max over time",
         }
     }
     pub fn code(self) -> u8 {
@@ -188,6 +185,23 @@ impl TimeView {
     pub fn from_code(c: u8) -> TimeView {
         Self::ALL.get(c as usize).copied().unwrap_or_default()
     }
+}
+
+/// Which of the smallest, the mean and the largest value of each point of the line over all the times that were sampled
+/// are drawn along with the curves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Envelope {
+    pub min: bool,
+    pub mean: bool,
+    pub max: bool,
+}
+
+/// One curve's values over all the times, at each point of the line (empty if not drawn).
+#[derive(Clone, Debug, Default)]
+pub struct Band {
+    pub min: Vec<f32>,
+    pub mean: Vec<f32>,
+    pub max: Vec<f32>,
 }
 
 /// What the line had at a time that has passed.
@@ -216,6 +230,8 @@ pub struct LinePlot {
     /// A reference that could not be read, or what else went wrong.
     pub problem: Option<String>,
     pub view: TimeView,
+    /// The smallest, mean and largest values over the times, as curves.
+    pub envelope: Envelope,
     /// How many of the times before are shown (the fading ones, the slices of the 3D view).
     pub keep: usize,
     /// The time (frame number) of `samples`, and the earlier times that were sampled while the line and the settings
@@ -264,6 +280,32 @@ impl LinePlot {
         }
     }
 
+    /// At each point of the line, the smallest, the mean and the largest value of each curve over all the times that
+    /// were sampled and the current one (the ones that are switched on; the others are left empty). It grows as the
+    /// timeline is played or stepped through.
+    pub fn bands(&self) -> Vec<Band> {
+        let on = self.envelope;
+        if !(on.min || on.mean || on.max) {
+            return vec![];
+        }
+        let n = self.samples.distance.len();
+        (0..self.samples.curves.len())
+            .map(|i| {
+                let (mut lo, mut hi, mut sum, mut count) = (vec![f32::INFINITY; n], vec![f32::NEG_INFINITY; n], vec![0.0f64; n], vec![0u32; n]);
+                for samples in self.history.iter().map(|p| &p.samples).chain(std::iter::once(&self.samples)) {
+                    let Some(c) = samples.curves.get(i).filter(|c| c.values.len() == n) else { continue };
+                    for (k, &v) in c.values.iter().enumerate().filter(|(_, v)| v.is_finite()) {
+                        (lo[k], hi[k], sum[k], count[k]) = (lo[k].min(v), hi[k].max(v), sum[k] + f64::from(v), count[k] + 1);
+                    }
+                }
+                let pick = |wanted: bool, f: &dyn Fn(usize) -> f32| {
+                    if wanted { (0..n).map(|k| if count[k] == 0 { f32::NAN } else { f(k) }).collect() } else { vec![] }
+                };
+                Band { min: pick(on.min, &|k| lo[k]), mean: pick(on.mean, &|k| (sum[k] / f64::from(count[k])) as f32), max: pick(on.max, &|k| hi[k]) }
+            })
+            .collect()
+    }
+
     /// The times before the current one that are shown, the nearest first, with how strongly (1 is the current one).
     pub fn past(&self) -> Vec<(&Past, f32)> {
         let now = self.time.unwrap_or(i64::MAX);
@@ -302,6 +344,7 @@ impl LinePlot {
             locators: HashMap::new(),
             problem: None,
             view: TimeView::Now,
+            envelope: Envelope::default(),
             keep: 8,
             time: None,
             history: vec![],
@@ -345,15 +388,8 @@ pub fn auto_range(s: &Samples, past: &[(&Past, f32)], reference: Option<&Referen
 }
 
 /// Draw the curves over the distance along the line, and the reference, if there is one.
-pub fn draw(
-    ui: &mut egui::Ui,
-    s: &Samples,
-    past: &[(&Past, f32)],
-    datasets: usize,
-    reference: Option<&Reference>,
-    y_range: Option<(f32, f32)>,
-    notation: Notation,
-) {
+pub fn draw(ui: &mut egui::Ui, plot: &LinePlot, past: &[(&Past, f32)], bands: &[Band], notation: Notation) {
+    let (s, datasets, reference, y_range) = (&plot.samples, plot.spec.datasets.len(), plot.reference.as_ref(), plot.y_range);
     let size = ui.available_size().max(vec2(160.0, 90.0));
     let (outer, response) = ui.allocate_exact_size(size, Sense::hover());
     let painter = ui.painter().with_clip_rect(outer);
@@ -372,7 +408,15 @@ pub fn draw(
         painter.text(area.center(), egui::Align2::CENTER_CENTER, "No line yet", font, ink);
         return;
     }
-    let Some((lo_y, hi_y)) = y_range.filter(|r| r.1 > r.0).or_else(|| auto_range(s, past, reference)) else {
+    let fit = || {
+        let base = auto_range(s, past, reference);
+        let more = value_range(bands.iter().flat_map(|b| b.min.iter().chain(&b.mean).chain(&b.max)).copied());
+        match (base, more) {
+            (Some(a), Some(b)) => Some((a.0.min(b.0), a.1.max(b.1))),
+            (a, b) => a.or(b),
+        }
+    };
+    let Some((lo_y, hi_y)) = y_range.filter(|r| r.1 > r.0).or_else(fit) else {
         painter.text(area.center(), egui::Align2::CENTER_CENTER, "The line is outside the data", font, ink);
         return;
     };
@@ -399,6 +443,9 @@ pub fn draw(
                 }
                 (_, Line::Solid) => {
                     painter.add(egui::Shape::line(run.clone(), stroke));
+                }
+                (_, Line::Dotted) => {
+                    painter.extend(egui::Shape::dashed_line(run, stroke, 1.5, 3.5));
                 }
                 (_, _) => {
                     painter.extend(egui::Shape::dashed_line(run, stroke, 7.0, 4.0));
@@ -434,6 +481,15 @@ pub fn draw(
             COLORS[i % COLORS.len()],
         );
     }
+    // The envelope of the times: the smallest and the largest dashed, the mean dotted, in the colour of their curve.
+    for (i, b) in bands.iter().enumerate() {
+        let color = COLORS[i % COLORS.len()].gamma_multiply(0.85);
+        for (values, style) in [(&b.min, Line::Dashed), (&b.max, Line::Dashed), (&b.mean, Line::Dotted)] {
+            if !values.is_empty() {
+                draw_line(&s.distance, values, color, style);
+            }
+        }
+    }
     if reference.is_some() {
         // (Drawn as points joined by a dashed line, so that where the table has few it can be told.)
         draw_line(&ref_x, &ref_y, Color32::WHITE, Line::Dashed);
@@ -457,91 +513,6 @@ pub fn draw(
             lines.push(format!("{} {}", c.label(datasets), c.values.get(nearest).filter(|v| v.is_finite()).map_or("-".to_string(), |v| notation.exact(*v))));
         }
         response.clone().on_hover_text_at_pointer(lines.join("\n"));
-    }
-}
-
-/// The smallest, mean and largest value of each curve against the time, over the times that were sampled (all of
-/// those kept, and the current one, marked): the mean is solid, the smallest and the largest dashed.
-pub fn draw_statistics(ui: &mut egui::Ui, plot: &LinePlot, datasets: usize, notation: Notation) {
-    let size = ui.available_size().max(vec2(160.0, 90.0));
-    let (outer, response) = ui.allocate_exact_size(size, Sense::hover());
-    let painter = ui.painter().with_clip_rect(outer);
-    let area = Rect::from_min_max(outer.min + vec2(64.0, 4.0), outer.max - vec2(10.0, 18.0));
-    let ink = ui.visuals().weak_text_color();
-    let grid = Stroke::new(1.0, ink.gamma_multiply(0.25));
-    painter.rect_stroke(area, 0.0, Stroke::new(1.0, ink.gamma_multiply(0.5)), egui::StrokeKind::Inside);
-    let font = egui::FontId::proportional(11.0);
-    let now = plot.time.unwrap_or(0);
-    let mut times: Vec<(i64, &Samples)> = plot.history.iter().filter(|p| p.time != now).map(|p| (p.time, &p.samples)).collect();
-    let at = times.partition_point(|t| t.0 < now);
-    times.insert(at, (now, &plot.samples));
-    // Per curve: the time, and the smallest, mean and largest.
-    let series: Vec<Vec<(i64, Stats)>> =
-        (0..plot.samples.curves.len()).map(|i| times.iter().filter_map(|(t, s)| Some((*t, s.curves.get(i)?.stats()?))).collect()).collect();
-    let (first, last) = (times[0].0, times[times.len() - 1].0);
-    let (lo_x, hi_x) = if last > first { (first as f64, last as f64) } else { (first as f64 - 1.0, first as f64 + 1.0) };
-    let found = series.iter().flatten().fold(None, |r: Option<(f32, f32)>, (_, (lo, _, hi))| Some(r.map_or((*lo, *hi), |(a, b)| (a.min(*lo), b.max(*hi)))));
-    let Some((data_lo, data_hi)) = found else {
-        painter.text(area.center(), egui::Align2::CENTER_CENTER, "Choose data and attributes to plot.", font, ink);
-        return;
-    };
-    let (lo_y, hi_y) = plot.y_range.filter(|r| r.1 > r.0).unwrap_or_else(|| {
-        let pad = if data_hi > data_lo { (data_hi - data_lo) * 0.05 } else { data_lo.abs().max(1.0) * 0.05 };
-        (data_lo - pad, data_hi + pad)
-    });
-    let x = |t: f64| area.left() + ((t - lo_x) / (hi_x - lo_x)) as f32 * area.width();
-    let y = |v: f32| area.bottom() - (v - lo_y) / (hi_y - lo_y) * area.height();
-    for v in ticks(lo_x, hi_x, (area.width() / 90.0).max(2.0) as f64) {
-        painter.line_segment([pos2(x(v), area.top()), pos2(x(v), area.bottom())], grid);
-        painter.text(pos2(x(v), area.bottom() + 3.0), egui::Align2::CENTER_TOP, notation.short(v as f32), font.clone(), ink);
-    }
-    for v in ticks(f64::from(lo_y), f64::from(hi_y), (area.height() / 35.0).max(2.0) as f64) {
-        painter.line_segment([pos2(area.left(), y(v as f32)), pos2(area.right(), y(v as f32))], grid);
-        painter.text(pos2(area.left() - 4.0, y(v as f32)), egui::Align2::RIGHT_CENTER, notation.short(v as f32), font.clone(), ink);
-    }
-    let painter = painter.with_clip_rect(area);
-    // The current time.
-    painter.line_segment([pos2(x(now as f64), area.top()), pos2(x(now as f64), area.bottom())], Stroke::new(1.0, ink.gamma_multiply(0.7)));
-    for (i, points) in series.iter().enumerate() {
-        let color = COLORS[i % COLORS.len()];
-        for (pick, dashed) in [(0usize, true), (1, false), (2, true)] {
-            let value = |s: &Stats| [s.0, s.1, s.2][pick];
-            let line: Vec<Pos2> = points.iter().map(|(t, st)| pos2(x(*t as f64), y(value(st)))).collect();
-            if line.len() == 1 {
-                painter.circle_filled(line[0], 2.5, color);
-            } else if dashed {
-                painter.extend(egui::Shape::dashed_line(&line, Stroke::new(1.2, color), 7.0, 4.0));
-            } else {
-                painter.add(egui::Shape::line(line, Stroke::new(1.8, color)));
-            }
-        }
-    }
-    for (i, c) in plot.samples.curves.iter().enumerate() {
-        painter.text(
-            area.left_top() + vec2(6.0, 4.0 + 14.0 * i as f32),
-            egui::Align2::LEFT_TOP,
-            c.legend(datasets, notation),
-            font.clone(),
-            COLORS[i % COLORS.len()],
-        );
-    }
-    let note = if times.len() < 2 {
-        "Play or step through the frames, or sample all of them, to fill in the times."
-    } else {
-        "Solid: the mean. Dashed: the smallest and the largest."
-    };
-    painter.text(area.right_bottom() - vec2(6.0, 4.0), egui::Align2::RIGHT_BOTTOM, note, font, ink);
-    // The time under the pointer: what every curve had then.
-    if let Some(p) = response.hover_pos().filter(|p| area.contains(*p)) {
-        let at = lo_x + f64::from((p.x - area.left()) / area.width()) * (hi_x - lo_x);
-        let nearest = times.iter().map(|t| t.0).min_by(|a, b| (*a as f64 - at).abs().total_cmp(&(*b as f64 - at).abs())).unwrap_or(now);
-        let mut lines = vec![format!("time {nearest}")];
-        for (c, points) in plot.samples.curves.iter().zip(&series) {
-            if let Some((_, (lo, mean, hi))) = points.iter().find(|(t, _)| *t == nearest) {
-                lines.push(format!("{}  min {}  mean {}  max {}", c.label(datasets), notation.exact(*lo), notation.exact(*mean), notation.exact(*hi)));
-            }
-        }
-        response.on_hover_text_at_pointer(lines.join("\n"));
     }
 }
 
@@ -714,6 +685,7 @@ impl LinePlot {
             y_range: self.y_range.map(|r| [r.0, r.1]),
             time_view: self.view.code(),
             keep: self.keep,
+            envelope: [self.envelope.min, self.envelope.mean, self.envelope.max],
         }
     }
 }
@@ -732,6 +704,7 @@ pub fn restore(saved: &crate::persist::SavedLinePlot, rulers: &HashMap<usize, u6
     let mut plot = LinePlot::new(ruler, spec);
     plot.view = TimeView::from_code(saved.time_view);
     plot.keep = saved.keep.clamp(1, MAX_KEPT);
+    plot.envelope = Envelope { min: saved.envelope[0], mean: saved.envelope[1], max: saved.envelope[2] };
     plot.y_range = saved.y_range.filter(|r| r[0].is_finite() && r[1].is_finite() && r[1] > r[0]).map(|r| (r[0], r[1]));
     plot.reference = saved.reference.as_ref().and_then(|r| {
         let name = r.path.file_name()?.to_string_lossy().into_owned();
@@ -812,9 +785,23 @@ mod tests {
     }
 
     #[test]
-    fn the_statistics_view_is_a_time_view_that_is_saved_by_its_code() {
-        assert_eq!(TimeView::from_code(TimeView::Statistics.code()), TimeView::Statistics);
-        assert_eq!(TimeView::Waterfall.code(), 2, "the codes of the older views stay");
+    fn the_envelope_of_the_times_has_the_smallest_mean_and_largest_at_each_point() {
+        let mut plot = LinePlot::new(1, Spec::default());
+        let at = |a: f32, b: f32| Samples {
+            distance: vec![0.0, 1.0],
+            curves: vec![Curve { dataset: "d".into(), attribute: "p".into(), values: vec![a, b] }],
+            ..Default::default()
+        };
+        plot.remember(1, at(1.0, 10.0));
+        plot.remember(2, at(3.0, f32::NAN));
+        plot.samples = at(2.0, 30.0);
+        plot.time = Some(3);
+        assert!(plot.bands().is_empty(), "nothing is made when none is switched on");
+        plot.envelope = Envelope { min: true, mean: true, max: false };
+        let b = &plot.bands()[0];
+        assert_eq!((b.min.clone(), b.mean.clone(), b.max.clone()), (vec![1.0, 10.0], vec![2.0, 20.0], vec![]));
+        plot.envelope.max = true;
+        assert_eq!(plot.bands()[0].max, vec![3.0, 30.0]);
     }
 
     #[test]

@@ -193,10 +193,8 @@ impl App {
                             }
                         });
                         if plot.view != line_plot::TimeView::Now {
-                            if plot.view != line_plot::TimeView::Statistics {
-                                ui.add(egui::DragValue::new(&mut plot.keep).range(1..=line_plot::MAX_KEPT).prefix("last ").suffix(" times"))
-                                    .on_hover_text("How many times are shown, the nearest to the current one. They are what the line had when the timeline was there: play or step through the frames, or sample all of them");
-                            }
+                            ui.add(egui::DragValue::new(&mut plot.keep).range(1..=line_plot::MAX_KEPT).prefix("last ").suffix(" times"))
+                                .on_hover_text("How many times are shown, the nearest to the current one. They are what the line had when the timeline was there: play or step through the frames, or sample all of them");
                             match plot.sweep.as_ref().map(|s| (s.target, s.of)) {
                                 Some((at, of)) => {
                                     ui.label(format!("Sampling frame {} of {of}", at + 1));
@@ -216,6 +214,13 @@ impl App {
                                 }
                             }
                         }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Over all times");
+                        ui.checkbox(&mut plot.envelope.min, "min").on_hover_text("At each point of the line, the smallest value of all the times so far (dashed)");
+                        ui.checkbox(&mut plot.envelope.mean, "mean").on_hover_text("At each point of the line, the mean of all the times so far (dotted)");
+                        ui.checkbox(&mut plot.envelope.max, "max").on_hover_text("At each point of the line, the largest value of all the times so far (dashed)");
+                        ui.weak("of the times played or sampled");
                     });
                     ui.horizontal(|ui| {
                         let mut fixed = plot.y_range.is_some();
@@ -239,14 +244,13 @@ impl App {
                     });
                 });
                 ui.separator();
-                if plot.view == line_plot::TimeView::Statistics {
-                    line_plot::draw_statistics(ui, &plot, plot.spec.datasets.len(), notation);
-                } else if plot.view == line_plot::TimeView::Waterfall {
+                if plot.view == line_plot::TimeView::Waterfall {
                     let count = plot.spec.datasets.len();
                     line_plot::draw_waterfall(ui, &mut plot, count, notation);
                 } else {
                     let past = if plot.view == line_plot::TimeView::Ghosts { plot.past() } else { vec![] };
-                    line_plot::draw(ui, &plot.samples, &past, plot.spec.datasets.len(), plot.reference.as_ref(), plot.y_range, notation);
+                    let bands = plot.bands();
+                    line_plot::draw(ui, &plot, &past, &bands, notation);
                     if plot.samples.curves.is_empty() {
                         ui.weak("Choose data and attributes to plot.");
                     }

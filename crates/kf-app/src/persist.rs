@@ -83,6 +83,9 @@ pub struct SavedLinePlot {
     pub time_view: u8,
     #[serde(default = "default_keep")]
     pub keep: usize,
+    /// Whether the smallest, the mean and the largest value over the times are drawn.
+    #[serde(default)]
+    pub envelope: [bool; 3],
 }
 
 fn default_keep() -> usize {
@@ -1351,6 +1354,7 @@ mod tests {
                 y_range: Some([-1.0, 3.0]),
                 time_view: 2,
                 keep: 12,
+                envelope: [true, false, true],
             }],
             rulers: vec![SavedRuler {
                 name: "Ruler 1".into(),
