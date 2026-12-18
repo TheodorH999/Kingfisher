@@ -132,7 +132,9 @@ impl Session {
                         .iter()
                         .map(|path| {
                             let (topology, rules, select) = (&topology, &rules, &select);
-                            scope.spawn(move || kf_io::load_frame_select(path, topology, select).ok().map(|f| outliers::check(&f.positions, &f.attrs, rules).total))
+                            scope.spawn(move || {
+                                kf_io::load_frame_select(path, topology, select).ok().map(|f| outliers::check(&f.positions, &f.attrs, rules).total)
+                            })
                         })
                         .collect();
                     readers.into_iter().map(|r| r.join().ok().flatten()).collect()

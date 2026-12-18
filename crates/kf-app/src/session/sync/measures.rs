@@ -66,7 +66,10 @@ pub(in crate::session) fn sync_size(renderer: &Renderer, device: &wgpu::Device, 
                 attrs: measured
                     .cell_attrs
                     .iter()
-                    .filter(|a| [kf_core::CELL_VOLUME, kf_core::CELL_MIN_EDGE, kf_core::CELL_MAX_EDGE].contains(&a.name.as_str()) || kf_core::QUALITY_NAMES.contains(&a.name.as_str()))
+                    .filter(|a| {
+                        [kf_core::CELL_VOLUME, kf_core::CELL_MIN_EDGE, kf_core::CELL_MAX_EDGE].contains(&a.name.as_str())
+                            || kf_core::QUALITY_NAMES.contains(&a.name.as_str())
+                    })
                     .cloned()
                     .collect(),
                 report: d.quality_report.as_ref().map(|r| r.1.clone()),
@@ -97,11 +100,7 @@ pub(in crate::session) fn sync_size(renderer: &Renderer, device: &wgpu::Device, 
         return;
     }
     // (What the measures are of: the points and the connectivity, which a frame may have as the one before, and the transform.)
-    let key = d
-        .model
-        .to_cols_array()
-        .iter()
-        .fold(geometry_key(d), |h, v| h.rotate_left(7) ^ u64::from(v.to_bits()).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let key = d.model.to_cols_array().iter().fold(geometry_key(d), |h, v| h.rotate_left(7) ^ u64::from(v.to_bits()).wrapping_mul(0x9E37_79B9_7F4A_7C15));
     if d.size_report.as_ref().is_some_and(|(k, _)| *k == key) {
         return;
     }
@@ -517,11 +516,7 @@ pub(in crate::session) fn sync_quality(renderer: &Renderer, device: &wgpu::Devic
     }
     let Some(indices) = d.topology.as_ref().and_then(|t| t.indices.clone()) else { return };
     // (The frame and the transform the measures are of.)
-    let key = d
-        .model
-        .to_cols_array()
-        .iter()
-        .fold(geometry_key(d), |h, v| h.rotate_left(7) ^ u64::from(v.to_bits()).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let key = d.model.to_cols_array().iter().fold(geometry_key(d), |h, v| h.rotate_left(7) ^ u64::from(v.to_bits()).wrapping_mul(0x9E37_79B9_7F4A_7C15));
     if d.quality_report.as_ref().is_some_and(|(k, _)| *k == key) {
         return;
     }

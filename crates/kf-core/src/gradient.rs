@@ -401,7 +401,10 @@ mod tests {
         for keep in [None, Some(&mask[..])] {
             let (a, b) = (listed.surface(keep), kept.surface(keep));
             assert_eq!((a.positions, a.indices), (b.positions, b.indices));
-            assert_eq!(a.attrs.iter().map(|x| (x.name.clone(), x.values.clone())).collect::<Vec<_>>(), b.attrs.iter().map(|x| (x.name.clone(), x.values.clone())).collect::<Vec<_>>());
+            assert_eq!(
+                a.attrs.iter().map(|x| (x.name.clone(), x.values.clone())).collect::<Vec<_>>(),
+                b.attrs.iter().map(|x| (x.name.clone(), x.values.clone())).collect::<Vec<_>>()
+            );
         }
     }
 

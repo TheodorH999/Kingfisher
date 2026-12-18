@@ -1,8 +1,8 @@
 //! The saved session: what is open and how it is set up, written as JSON so that the next run can
 //! pick up where this one left off. Files are referenced by path, never copied.
 use crate::session::{
-    Axes, Calculator, ClipPlane, ClipShape, ColorBy, Compare, Displace, Glyphs, Gradient, Integrate, IntegrateOver, IsoLevel, Isosurface, Modifier, ModifierKind, Outliers, Pathlines,
-    Streaklines, Streamlines, Threshold, Transform, Uncovered,
+    Axes, Calculator, ClipPlane, ClipShape, ColorBy, Compare, Displace, Glyphs, Gradient, Integrate, IntegrateOver, IsoLevel, Isosurface, Modifier,
+    ModifierKind, Outliers, Pathlines, Streaklines, Streamlines, Threshold, Transform, Uncovered,
 };
 use glam::Vec3;
 use kf_render::{Axis, Camera, Colormap, ObjectStyle, Representation};
@@ -761,7 +761,14 @@ impl SavedModifier {
                     IntegrateOver::Plane { origin, normal } => ("plane", *origin, *normal, None, 0.0),
                     IntegrateOver::Iso { attribute, level } => ("iso", Vec3::ZERO, Vec3::Z, attribute.clone(), *level),
                 };
-                SavedKind::Integrate { attribute: x.attribute.clone(), over: over.into(), origin: origin.to_array(), normal: normal.to_array(), iso_attribute, level }
+                SavedKind::Integrate {
+                    attribute: x.attribute.clone(),
+                    over: over.into(),
+                    origin: origin.to_array(),
+                    normal: normal.to_array(),
+                    iso_attribute,
+                    level,
+                }
             }
             ModifierKind::Gradient(g) => SavedKind::Gradient {
                 attribute: g.attribute.clone(),

@@ -101,7 +101,14 @@ pub(in crate::session) fn sync_integral(renderer: &Renderer, device: &wgpu::Devi
 }
 
 /// The integral over the triangles of a surface mesh.
-fn surface_integral(renderer: &Renderer, device: &wgpu::Device, queue: &wgpu::Queue, d: &Dataset, parent: u64, modifier: &Integrate) -> Result<IntegralReport, String> {
+fn surface_integral(
+    renderer: &Renderer,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    d: &Dataset,
+    parent: u64,
+    modifier: &Integrate,
+) -> Result<IntegralReport, String> {
     if modifier.over != IntegrateOver::Data {
         return Err("A plane or an iso-surface needs a volume mesh".into());
     }
@@ -117,9 +124,7 @@ fn surface_integral(renderer: &Renderer, device: &wgpu::Device, queue: &wgpu::Qu
     }
     .ok_or("The surface is not loaded yet")?;
     let columns = components(&d.attr_names, attribute);
-    let values: Vec<&[f32]> = columns
-        .iter()
-        .map(|c| d.shown_attr(c).map(|a| &a.values[..]).ok_or_else(|| format!("{c} is not loaded yet")))
-        .collect::<Result<_, _>>()?;
+    let values: Vec<&[f32]> =
+        columns.iter().map(|c| d.shown_attr(c).map(|a| &a.values[..]).ok_or_else(|| format!("{c} is not loaded yet"))).collect::<Result<_, _>>()?;
     Ok(report(modifier, columns, "the surface", false, integrate_surface(&positions, &indices, &values, Direction::Winding)))
 }

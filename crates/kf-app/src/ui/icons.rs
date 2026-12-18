@@ -1085,7 +1085,8 @@ pub(crate) fn paint_icon(ui: &egui::Ui, rect: egui::Rect, kind: Icon) {
         Icon::Integral => {
             // The integral sign: a long S with a hook at each end.
             let amber = Color32::from_rgb(240, 180, 90);
-            let pts: Vec<_> = [(11.5, 2.5), (10.0, 2.0), (8.8, 3.2), (8.4, 6.0), (8.0, 9.0), (7.2, 12.0), (6.0, 13.6), (4.6, 13.0)].iter().map(|&(x, y)| at(x, y)).collect();
+            let pts: Vec<_> =
+                [(11.5, 2.5), (10.0, 2.0), (8.8, 3.2), (8.4, 6.0), (8.0, 9.0), (7.2, 12.0), (6.0, 13.6), (4.6, 13.0)].iter().map(|&(x, y)| at(x, y)).collect();
             painter.add(egui::Shape::line(pts, Stroke::new(1.6, amber)));
         }
         Icon::Outlier => {

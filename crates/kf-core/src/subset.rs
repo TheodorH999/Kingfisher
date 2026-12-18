@@ -130,7 +130,9 @@ fn dart_throwing(points: &[Vec3], b: &Bounds, radius: f32, target: usize, order:
     let mut sparse: rustc_hash::FxHashMap<i64, u32> = rustc_hash::FxHashMap::default();
     // (Where the boxes are too many to count, a clash of two boxes only rejects a point that could have been taken.)
     let key = |(x, y, z): (i64, i64, i64)| x.wrapping_add(nx.wrapping_mul(y.wrapping_add(ny.wrapping_mul(z))));
-    let get = |dense: &Vec<u32>, sparse: &rustc_hash::FxHashMap<i64, u32>, k: i64| if dense.is_empty() { sparse.get(&k).copied().unwrap_or(u32::MAX) } else { dense[k as usize] };
+    let get = |dense: &Vec<u32>, sparse: &rustc_hash::FxHashMap<i64, u32>, k: i64| {
+        if dense.is_empty() { sparse.get(&k).copied().unwrap_or(u32::MAX) } else { dense[k as usize] }
+    };
     let r2 = radius * radius;
     let mut taken: Vec<u32> = vec![];
     for k in 0..points.len() {
@@ -200,7 +202,12 @@ impl PointCloud {
 impl TriMesh {
     /// Where each triangle is (the middle of its corners).
     pub fn triangle_centers(&self) -> Vec<Vec3> {
-        self.indices.as_chunks::<3>().0.iter().map(|t| (self.positions[t[0] as usize] + self.positions[t[1] as usize] + self.positions[t[2] as usize]) / 3.0).collect()
+        self.indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|t| (self.positions[t[0] as usize] + self.positions[t[1] as usize] + self.positions[t[2] as usize]) / 3.0)
+            .collect()
     }
 
     /// The mesh of these triangles (ascending numbers) and the points they use. (Without edges, and not the outside of a
@@ -298,7 +305,9 @@ mod tests {
         // A plain random pick of as many leaves pairs next to each other.
         let order = Order::new(pts.len());
         let plain: Vec<Vec3> = (0..got.len()).map(|k| pts[order.at(k)]).collect();
-        let plain_worst = (0..plain.len()).map(|i| (0..plain.len()).filter(|&j| j != i).map(|j| plain[i].distance(plain[j])).fold(f32::MAX, f32::min)).fold(f32::MAX, f32::min);
+        let plain_worst = (0..plain.len())
+            .map(|i| (0..plain.len()).filter(|&j| j != i).map(|j| plain[i].distance(plain[j])).fold(f32::MAX, f32::min))
+            .fold(f32::MAX, f32::min);
         assert!(worst > plain_worst, "{worst} vs {plain_worst}");
     }
 

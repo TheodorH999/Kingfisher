@@ -324,7 +324,9 @@ pub fn applies(d: &Dataset, kind: &ModifierKind) -> bool {
         ModifierKind::Pathlines(_) | ModifierKind::Streaklines(_) | ModifierKind::Compare(_) | ModifierKind::Isosurface(_) | ModifierKind::Streamlines(_) => {
             dataset_fits(d, kind.sort())
         }
-        ModifierKind::Integrate(i) => dataset_fits(d, NewModifier::Integrate) && i.attribute.as_deref().is_none_or(|a| d.attr_names.iter().any(|n| n == a) || has_vector(a)),
+        ModifierKind::Integrate(i) => {
+            dataset_fits(d, NewModifier::Integrate) && i.attribute.as_deref().is_none_or(|a| d.attr_names.iter().any(|n| n == a) || has_vector(a))
+        }
         ModifierKind::Gradient(g) => {
             dataset_fits(d, NewModifier::Gradient) && g.attribute.as_deref().is_none_or(|a| d.attr_names.iter().any(|n| n == a) || has_vector(a))
         }

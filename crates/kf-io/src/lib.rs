@@ -11,11 +11,11 @@ mod highorder_tables;
 mod obj;
 mod ply;
 mod select;
-mod subset;
 mod sequence;
 mod stl;
 mod su2;
 mod su2_solution;
+mod subset;
 mod vtk;
 mod vtu;
 
@@ -106,8 +106,8 @@ pub(crate) fn inside(dir: &Path, name: &str) -> Option<std::path::PathBuf> {
 }
 
 pub use select::{Attrs, Select};
-pub use subset::{Subset, Thin};
 pub use sequence::{FrameFile, Group, expand_dirs, find_siblings, group, is_supported, sequence_of};
+pub use subset::{Subset, Thin};
 
 #[derive(Debug)]
 pub enum LoadError {

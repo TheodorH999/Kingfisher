@@ -226,7 +226,8 @@ mod tests {
 
     /// The triangles of a closed box `[0,a] x [0,b] x [0,c]`, wound outwards.
     fn cuboid(a: f32, b: f32, c: f32) -> (Vec<Vec3>, Vec<u32>) {
-        let p = [(0.0, 0.0, 0.0), (a, 0.0, 0.0), (a, b, 0.0), (0.0, b, 0.0), (0.0, 0.0, c), (a, 0.0, c), (a, b, c), (0.0, b, c)].map(|(x, y, z)| Vec3::new(x, y, z));
+        let p = [(0.0, 0.0, 0.0), (a, 0.0, 0.0), (a, b, 0.0), (0.0, b, 0.0), (0.0, 0.0, c), (a, 0.0, c), (a, b, c), (0.0, b, c)]
+            .map(|(x, y, z)| Vec3::new(x, y, z));
         let quads = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]];
         (p.to_vec(), quads.iter().flat_map(|q| [q[0], q[1], q[2], q[0], q[2], q[3]]).collect())
     }

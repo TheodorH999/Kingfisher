@@ -127,7 +127,15 @@ pub(in crate::session) fn collect_streaks(d: &mut Dataset, active: &[Modifier], 
         _ => (streaks::State::default(), f.saturating_sub(key.0.length)),
     };
     run.building = true;
-    jobs.push(StreakJob { ds: d.id, key, state, files: (from..=f).map(|i| (i, d.frames[i].path.clone())).collect(), topology, cancel: run.cancel.clone(), select: d.select.clone() });
+    jobs.push(StreakJob {
+        ds: d.id,
+        key,
+        state,
+        files: (from..=f).map(|i| (i, d.frames[i].path.clone())).collect(),
+        topology,
+        cancel: run.cancel.clone(),
+        select: d.select.clone(),
+    });
 }
 
 /// The lines of the streaks, from the state.

@@ -1,7 +1,7 @@
 //! Which of the data in a file to read: a mesh with a hundred fields on it often needs three of them.
+use crate::subset::Subset;
 use kf_core::Geometry;
 use std::collections::BTreeSet;
-use crate::subset::Subset;
 use std::sync::Arc;
 
 /// What of a file is read: which attributes, and which of the points or cells. The positions and the connectivity of

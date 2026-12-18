@@ -248,7 +248,11 @@ impl App {
                 }
             });
             if let Some(m) = self.session.modifiers_of_mut(owner).and_then(|ms| ms.iter_mut().find(|m| m.id == mid)) {
-                modifier_panel(ui, m, PanelEnv { bounds, view_dir, attrs, hist, calc_errors, has_mesh, size, quality, meshes, animated, others, made, integral, has_volume });
+                modifier_panel(
+                    ui,
+                    m,
+                    PanelEnv { bounds, view_dir, attrs, hist, calc_errors, has_mesh, size, quality, meshes, animated, others, made, integral, has_volume },
+                );
                 modifier_shown = true;
             }
             if self.session.modifiers_of(owner).is_some_and(|ms| ms.iter().any(|m| m.id == mid && matches!(m.kind, ModifierKind::Outliers(_)))) {
@@ -362,12 +366,16 @@ fn data_to_load(ui: &mut egui::Ui, d: &mut Dataset, (bounds, points): (Bounds, b
             if ui.selectable_label(all, "All").clicked() {
                 part.1 = Thin::All;
             }
-            if ui.selectable_label(every, "Every Nth").on_hover_text("Every Nth in the order of the file: fast, and the same as long as the file is").clicked() && !every {
+            if ui.selectable_label(every, "Every Nth").on_hover_text("Every Nth in the order of the file: fast, and the same as long as the file is").clicked()
+                && !every
+            {
                 part.1 = Thin::Every(10);
             }
             if ui
                 .selectable_label(spaced, "Spread out")
-                .on_hover_text("One in N, chosen at random but evenly spread: none close to another, as a plain random pick leaves them. Takes a moment on millions")
+                .on_hover_text(
+                    "One in N, chosen at random but evenly spread: none close to another, as a plain random pick leaves them. Takes a moment on millions",
+                )
                 .clicked()
                 && !spaced
             {
@@ -406,7 +414,8 @@ fn data_to_load(ui: &mut egui::Ui, d: &mut Dataset, (bounds, points): (Bounds, b
         let draft = d.select_draft.get_or_insert_with(|| applied.clone());
         // A vector is one row (its three parts go together), the rest one row each.
         let groups = kf_core::vector_groups(&names);
-        let mut rows: Vec<(String, Vec<String>)> = groups.iter().map(|g| (format!("{} (vector)", g.0), g.1.iter().map(|&i| names[i].clone()).collect())).collect();
+        let mut rows: Vec<(String, Vec<String>)> =
+            groups.iter().map(|g| (format!("{} (vector)", g.0), g.1.iter().map(|&i| names[i].clone()).collect())).collect();
         rows.extend(names.iter().enumerate().filter(|(i, _)| !groups.iter().any(|g| g.1.contains(i))).map(|(_, n)| (n.clone(), vec![n.clone()])));
         ui.horizontal(|ui| {
             if ui.small_button("All").clicked() {
@@ -439,7 +448,13 @@ fn data_to_load(ui: &mut egui::Ui, d: &mut Dataset, (bounds, points): (Bounds, b
 
 /// The buttons that read the files again with what was chosen in the panel (the attributes if `attrs` has them: what
 /// changed, if anything, and all there are), or give it up.
-fn apply_part(ui: &mut egui::Ui, d: &mut Dataset, part_now: (Option<[Vec3; 2]>, Thin), attrs: Option<(Option<kf_io::Select>, std::collections::BTreeSet<String>)>, act: &mut ListActions) {
+fn apply_part(
+    ui: &mut egui::Ui,
+    d: &mut Dataset,
+    part_now: (Option<[Vec3; 2]>, Thin),
+    attrs: Option<(Option<kf_io::Select>, std::collections::BTreeSet<String>)>,
+    act: &mut ListActions,
+) {
     let part = d.part_draft.unwrap_or(part_now);
     let part_changed = part != part_now;
     let attrs_changed = attrs.as_ref().is_some_and(|a| a.0.is_some());

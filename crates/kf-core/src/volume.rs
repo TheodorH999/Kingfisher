@@ -270,7 +270,8 @@ impl Volume {
         // Each thread matches the faces of one part of the hash values: the threads that make the faces put each in the
         // list of its part, and a part's thread then goes over those lists.
         let threads = if self.types.len() < 20_000 { 1 } else { std::thread::available_parallelism().map_or(1, |t| t.get()).clamp(1, 16) };
-        let part = |key: &[u32; 4]| (key.iter().fold(0u64, |h, &v| (h.rotate_left(5) ^ u64::from(v)).wrapping_mul(0x9E37_79B9_7F4A_7C15)) >> 40) as usize % threads;
+        let part =
+            |key: &[u32; 4]| (key.iter().fold(0u64, |h, &v| (h.rotate_left(5) ^ u64::from(v)).wrapping_mul(0x9E37_79B9_7F4A_7C15)) >> 40) as usize % threads;
         type Face = ([u32; 4], u32, u8);
         let made: Vec<Vec<Vec<Face>>> = crate::par::ranges(self.types.len(), |r| {
             let mut lists: Vec<Vec<Face>> = vec![vec![]; threads];

@@ -919,7 +919,9 @@ fn a_dataset_can_be_read_with_only_some_of_its_data_and_all_its_frames_follow() 
     let dir = std::env::temp_dir().join(format!("kf-select-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     for f in 0..3 {
-        let mut text = String::from("ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nproperty float temperature\nproperty float junk\nproperty float vx\nproperty float vy\nproperty float vz\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n");
+        let mut text = String::from(
+            "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nproperty float temperature\nproperty float junk\nproperty float vx\nproperty float vy\nproperty float vz\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n",
+        );
         for i in 0..3 {
             text += &format!("{i} {} 0 {} 9 1 0 0\n", f, 10 * f + i);
         }
@@ -960,7 +962,8 @@ fn a_particle_sequence_can_be_read_in_part_with_the_same_particles_in_every_fram
     let dir = std::env::temp_dir().join(format!("kf-part-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     for f in 0..3 {
-        let mut text = String::from("ply\nformat ascii 1.0\nelement vertex 400\nproperty float x\nproperty float y\nproperty float z\nproperty float id\nend_header\n");
+        let mut text =
+            String::from("ply\nformat ascii 1.0\nelement vertex 400\nproperty float x\nproperty float y\nproperty float z\nproperty float id\nend_header\n");
         for i in 0..400 {
             // The cloud drifts along x from frame to frame.
             text += &format!("{} {} {} {i}\n", (i % 20) as f32 + 2.0 * f as f32, (i / 20) as f32, 0);

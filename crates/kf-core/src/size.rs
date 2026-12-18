@@ -155,9 +155,10 @@ pub fn surface_report_with(positions: &[Vec3], indices: &[u32], closed: bool) ->
         tris[r]
             .iter()
             .map(|&[a, b, c]| {
-                let (lo, hi) = [(a, b), (b, c), (c, a)].iter().map(|&(p, q)| (at(p) - at(q)).length()).fold((f32::INFINITY, 0.0f32), |(lo, hi), l| {
-                    (if l > 0.0 { lo.min(l) } else { lo }, hi.max(l))
-                });
+                let (lo, hi) = [(a, b), (b, c), (c, a)]
+                    .iter()
+                    .map(|&(p, q)| (at(p) - at(q)).length())
+                    .fold((f32::INFINITY, 0.0f32), |(lo, hi), l| (if l > 0.0 { lo.min(l) } else { lo }, hi.max(l)));
                 [tri_area(at(a), at(b), at(c)), at(a).dot(at(b).cross(at(c))) / 6.0, lo, hi]
             })
             .collect()

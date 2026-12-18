@@ -218,7 +218,9 @@ impl Session {
                 if cancel.load(Ordering::Relaxed) {
                     return;
                 }
-                let res = kf_io::load_lite_select(&p, &select).map(|g| (g.bounds(), g.attrs().iter().map(|a| (a.name.clone(), a.range)).collect())).map_err(|e| e.to_string());
+                let res = kf_io::load_lite_select(&p, &select)
+                    .map(|g| (g.bounds(), g.attrs().iter().map(|a| (a.name.clone(), a.range)).collect()))
+                    .map_err(|e| e.to_string());
                 let _ = tx.send(Msg::ScanBounds { ds, res });
                 ctx.request_repaint();
             }
@@ -435,8 +437,10 @@ impl Session {
         for (ds, idx, key, path, topo) in track_jobs {
             let select = self.datasets.iter().find(|d| d.id == ds).map(|d| d.select.clone()).unwrap_or_default();
             self.spawn(ctx, move || {
-                let res =
-                    kf_io::load_frame_select(&path, &topo, &select).ok().filter(|f| f.positions.len() == key.1).map(|f| extract_track(&f.positions, &f.attrs, &key.2, key.0));
+                let res = kf_io::load_frame_select(&path, &topo, &select)
+                    .ok()
+                    .filter(|f| f.positions.len() == key.1)
+                    .map(|f| extract_track(&f.positions, &f.attrs, &key.2, key.0));
                 Msg::Track { ds, idx, key, res }
             });
         }

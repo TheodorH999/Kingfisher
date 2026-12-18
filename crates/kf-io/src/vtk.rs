@@ -234,11 +234,7 @@ fn components(n: usize) -> Result<usize, LoadError> {
 
 /// The name of component `c` of `ncomp` of the attribute `name`.
 pub(crate) fn component_name(name: &str, ncomp: usize, c: usize) -> String {
-    if ncomp == 1 {
-        name.to_string()
-    } else {
-        format!("{name}_{}", if ncomp == 3 { ["x", "y", "z"][c].to_string() } else { c.to_string() })
-    }
+    if ncomp == 1 { name.to_string() } else { format!("{name}_{}", if ncomp == 3 { ["x", "y", "z"][c].to_string() } else { c.to_string() }) }
 }
 
 /// Whether any component of the attribute is wanted.
