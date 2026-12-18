@@ -51,6 +51,26 @@ pub struct Curve {
 }
 
 impl Curve {
+    /// The smallest, the mean and the largest of the values along the line (those that there are: not where the line
+    /// is outside the data).
+    pub fn stats(&self) -> Option<(f32, f32, f32)> {
+        let mut values = self.values.iter().copied().filter(|v| v.is_finite()).peekable();
+        values.peek()?;
+        let (mut lo, mut hi, mut sum, mut n) = (f32::INFINITY, f32::NEG_INFINITY, 0.0f64, 0usize);
+        for v in values {
+            (lo, hi, sum, n) = (lo.min(v), hi.max(v), sum + f64::from(v), n + 1);
+        }
+        Some((lo, (sum / n as f64) as f32, hi))
+    }
+
+    /// The name and what `stats` has, as a line of the legend.
+    pub fn legend(&self, datasets: usize, notation: Notation) -> String {
+        match self.stats() {
+            Some((lo, mean, hi)) => format!("{}   min {}  mean {}  max {}", self.label(datasets), notation.short(lo), notation.short(mean), notation.short(hi)),
+            None => self.label(datasets),
+        }
+    }
+
     pub fn label(&self, datasets: usize) -> String {
         if datasets > 1 { format!("{} {}", self.dataset, self.attribute) } else { self.attribute.clone() }
     }
@@ -398,6 +418,16 @@ pub fn draw(
     for (i, c) in s.curves.iter().enumerate() {
         draw_line(&s.distance, &c.values, COLORS[i % COLORS.len()], Line::Solid);
     }
+    // What each curve has now: its smallest, mean and largest value along the line.
+    for (i, c) in s.curves.iter().enumerate() {
+        painter.text(
+            area.left_top() + vec2(6.0, 4.0 + 14.0 * i as f32),
+            egui::Align2::LEFT_TOP,
+            c.legend(datasets, notation),
+            font.clone(),
+            COLORS[i % COLORS.len()],
+        );
+    }
     if reference.is_some() {
         // (Drawn as points joined by a dashed line, so that where the table has few it can be told.)
         draw_line(&ref_x, &ref_y, Color32::WHITE, Line::Dashed);
@@ -563,7 +593,7 @@ pub fn draw_waterfall(ui: &mut egui::Ui, plot: &mut LinePlot, datasets: usize, n
     if plot.samples.curves.is_empty() {
         painter.text(outer.center(), egui::Align2::CENTER_CENTER, "Choose data and attributes to plot.", font.clone(), ink);
     }
-    let names: Vec<String> = s.curves.iter().map(|c| c.label(datasets)).collect();
+    let names: Vec<String> = s.curves.iter().map(|c| c.legend(datasets, notation)).collect();
     for (i, n) in names.iter().enumerate() {
         painter.text(outer.left_top() + vec2(6.0, 4.0 + 14.0 * i as f32), egui::Align2::LEFT_TOP, n, font.clone(), COLORS[i % COLORS.len()]);
     }
@@ -679,6 +709,15 @@ mod tests {
         // Quickly: the second one back has less than half of the first.
         assert!(strength(3) < strength(4) * 0.6);
         assert!(strength(6) < 0.15 && strength(9) == strength(6));
+    }
+
+    #[test]
+    fn a_curve_has_its_smallest_mean_and_largest_value_where_it_is_inside_the_data() {
+        let curve = |values: Vec<f32>| Curve { dataset: "d".into(), attribute: "p".into(), values };
+        assert_eq!(curve(vec![1.0, f32::NAN, 3.0, 5.0]).stats(), Some((1.0, 3.0, 5.0)));
+        assert_eq!(curve(vec![f32::NAN, f32::NAN]).stats(), None);
+        assert_eq!(curve(vec![]).stats(), None);
+        assert!(curve(vec![1.0, 2.0]).legend(1, Notation::Auto).starts_with("p   min 1  mean 1.5  max 2"));
     }
 
     #[test]
