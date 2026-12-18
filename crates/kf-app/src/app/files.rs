@@ -270,31 +270,86 @@ impl App {
     }
 
     /// The Session menu: save and open sessions by name, or go back to the last automatic one.
-    pub(crate) fn session_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.menu_button("Session", |ui| {
-            if ui.button("Save session").on_hover_text("Cmd/Ctrl+S saves again to the same file").clicked() {
-                self.save_session_as(true);
-                ui.close();
+    /// Choose files to open.
+    pub(crate) fn pick_files(&mut self, ctx: &egui::Context) {
+        if let Some(paths) = rfd::FileDialog::new().add_filter("Geometry", GEOMETRY_FILES).pick_files() {
+            self.open_paths(ctx, paths);
+        }
+    }
+
+    /// Choose a folder to open.
+    pub(crate) fn pick_folder(&mut self, ctx: &egui::Context) {
+        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+            self.open_paths(ctx, vec![dir]);
+        }
+    }
+
+    /// The button at the left of the toolbar: "Open" opens files, and the arrow beside it has the menu of the rest:
+    /// folders, the recent ones, and the sessions.
+    pub(crate) fn open_split_button(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let radius = ui.visuals().widgets.inactive.corner_radius;
+        let spacing = ui.spacing().item_spacing.x;
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let left = egui::CornerRadius { ne: 0, se: 0, ..radius };
+        let right = egui::CornerRadius { nw: 0, sw: 0, ..radius };
+        let main = ui.add(egui::Button::new("Open").corner_radius(left)).on_hover_text("Open files");
+        if main.clicked() {
+            self.pick_files(ctx);
+        }
+        let arrow_button = egui::Button::new("").corner_radius(right).min_size(egui::vec2(22.0, ui.spacing().interact_size.y));
+        let (arrow, _) = egui::containers::menu::MenuButton::from_button(arrow_button).ui(ui, |ui| self.open_menu_items(ui, ctx));
+        let arrow = arrow.on_hover_text("Open a folder or a recent one, save and open sessions");
+        paint_chevron(ui.painter(), arrow.rect, ui.style().interact(&arrow).fg_stroke.color, false);
+        // A thin divider between the two halves.
+        let x = main.rect.right();
+        ui.painter().line_segment(
+            [egui::pos2(x, main.rect.top() + 5.0), egui::pos2(x, main.rect.bottom() - 5.0)],
+            egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
+        );
+        ui.spacing_mut().item_spacing.x = spacing;
+    }
+
+    /// What the arrow of the Open button offers, with the shortcuts.
+    fn open_menu_items(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        use egui::{Key, KeyboardShortcut, Modifiers};
+        let item = |ui: &mut egui::Ui, text: &str, shortcut: Option<KeyboardShortcut>| {
+            let mut button = egui::Button::new(text);
+            if let Some(s) = shortcut {
+                button = button.shortcut_text(ui.ctx().format_shortcut(&s));
             }
-            if ui.button("Save session as").clicked() {
-                self.save_session_as(false);
-                ui.close();
-            }
-            if ui.button("Open session").on_hover_text("Replaces what is open (you can also drop a session file on the window)").clicked() {
-                self.open_session_file(ctx);
-                ui.close();
-            }
-            ui.separator();
-            let saved = persist::session_path().filter(|p| p.exists());
-            let restore = ui.add_enabled(saved.is_some(), egui::Button::new("Restore last session"));
-            if restore
-                .on_hover_text("Reopen what was open when the app last saved by itself (every 30 s and on quit)")
-                .on_disabled_hover_text("No saved session yet")
-                .clicked()
-            {
-                self.restore_session(ctx);
-                ui.close();
-            }
-        });
+            ui.add(button)
+        };
+        if item(ui, "Open file…", Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::O))).clicked() {
+            self.pick_files(ctx);
+            ui.close();
+        }
+        if item(ui, "Open folder…", Some(KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::O))).clicked() {
+            self.pick_folder(ctx);
+            ui.close();
+        }
+        self.recent_menu(ui, ctx);
+        ui.separator();
+        if item(ui, "Save session", Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::S))).on_hover_text("Saves again to the same file").clicked() {
+            self.save_session_as(true);
+            ui.close();
+        }
+        if item(ui, "Save session as…", None).clicked() {
+            self.save_session_as(false);
+            ui.close();
+        }
+        if item(ui, "Open session…", None).on_hover_text("Replaces what is open (you can also drop a session file on the window)").clicked() {
+            self.open_session_file(ctx);
+            ui.close();
+        }
+        let saved = persist::session_path().filter(|p| p.exists());
+        let restore = ui.add_enabled(saved.is_some(), egui::Button::new("Restore last session"));
+        if restore
+            .on_hover_text("Reopen what was open when the app last saved by itself (every 30 s and on quit)")
+            .on_disabled_hover_text("No saved session yet")
+            .clicked()
+        {
+            self.restore_session(ctx);
+            ui.close();
+        }
     }
 }

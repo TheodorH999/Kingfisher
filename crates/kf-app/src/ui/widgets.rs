@@ -127,7 +127,7 @@ pub(crate) fn attribute_picker(ui: &mut egui::Ui, salt: &str, names: &[String], 
         (Some(c), None) => c.clone(),
         (None, None) => "(choose)".to_string(),
     };
-    egui::ComboBox::from_id_salt(salt).selected_text(label).show_ui(ui, |ui| {
+    crate::ui::combo_id(salt).selected_text(label).show_ui(ui, |ui| {
         for (gi, (name, parts)) in groups.iter().enumerate() {
             if ui.selectable_label(group_now == Some(gi), name).clicked() && group_now != Some(gi) {
                 *current = Some(parts[0].1.clone());
@@ -140,7 +140,7 @@ pub(crate) fn attribute_picker(ui: &mut egui::Ui, salt: &str, names: &[String], 
     if let Some(g) = group_now {
         let parts = &groups[g].1;
         let shown = parts.iter().find(|p| Some(&p.1) == current.as_ref()).map_or(parts[0].0, |p| p.0);
-        egui::ComboBox::from_id_salt((salt, "part")).width(90.0).selected_text(shown).show_ui(ui, |ui| {
+        crate::ui::combo_id((salt, "part")).width(90.0).selected_text(shown).show_ui(ui, |ui| {
             for (label, name) in parts {
                 ui.selectable_value(current, Some(name.clone()), *label);
             }

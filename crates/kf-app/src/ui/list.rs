@@ -1003,7 +1003,7 @@ pub(crate) fn dataset_row(
             let bounds = d.object.and_then(|o| renderer.object(o)).map(|o| o.display_bounds());
             egui::Popup::context_menu(&label).close_behavior(keep_open).show(|ui| dataset_menu(ui, d, groups, bounds, act));
             let config = egui::containers::menu::MenuConfig::new().close_behavior(keep_open);
-            let (menu, _) = egui::containers::menu::MenuButton::new("...").config(config).ui(ui, |ui| dataset_menu(ui, d, groups, bounds, act));
+            let (menu, _) = ghost_menu_button_with(ui, Ghost::More, config, |ui| dataset_menu(ui, d, groups, bounds, act));
             let _menu = menu.on_hover_text("Rename, frame or remove this dataset, or move it to a group");
             #[cfg(test)]
             act.dataset_menus.push((d.id, _menu.rect));
@@ -1348,7 +1348,7 @@ pub(crate) fn group_header(
         #[cfg(not(test))]
         let _ = add;
         let config = egui::containers::menu::MenuConfig::new().close_behavior(keep_open);
-        let (menu, _) = egui::containers::menu::MenuButton::new("...").config(config).ui(ui, |ui| group_menu(ui, g, targets, has_parent, act));
+        let (menu, _) = ghost_menu_button_with(ui, Ghost::More, config, |ui| group_menu(ui, g, targets, has_parent, act));
         let menu = menu.on_hover_text("Rename, frame or delete this group");
         #[cfg(test)]
         {

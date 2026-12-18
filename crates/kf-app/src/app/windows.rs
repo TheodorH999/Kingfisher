@@ -205,7 +205,7 @@ pub(crate) fn shortcuts_window(ctx: &egui::Context, open: &mut bool) {
 /// The settings of the text written into renders.
 pub(crate) fn overlay_controls(ui: &mut egui::Ui, text: &mut overlay::Overlay, frame: Option<i64>, has_bar: bool) {
     let place = |ui: &mut egui::Ui, id: &str, at: &mut overlay::Place| {
-        egui::ComboBox::from_id_salt(id).width(96.0).selected_text(at.name()).show_ui(ui, |ui| {
+        crate::ui::combo_id(id).width(96.0).selected_text(at.name()).show_ui(ui, |ui| {
             for p in overlay::Place::ALL {
                 ui.selectable_value(at, p, p.name());
             }

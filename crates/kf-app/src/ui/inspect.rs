@@ -455,7 +455,7 @@ pub(crate) fn value_rows(ui: &mut egui::Ui, attributes: &[(String, f32)], positi
         let mut at: usize = ui.data(|d| d.get_temp(key)).unwrap_or(0).min(parts.len() - 1);
         ui.horizontal(|ui| {
             ui.label(group);
-            egui::ComboBox::from_id_salt(key).width(80.0).selected_text(parts[at].0).show_ui(ui, |ui| {
+            crate::ui::combo_id(key).width(80.0).selected_text(parts[at].0).show_ui(ui, |ui| {
                 for (i, part) in parts.iter().enumerate() {
                     ui.selectable_value(&mut at, i, part.0);
                 }

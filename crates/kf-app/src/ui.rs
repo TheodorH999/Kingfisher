@@ -2,12 +2,14 @@
 use super::*;
 
 mod display;
+mod ghost;
 mod icons;
 mod inspect;
 mod list;
 mod modifier_panels;
 mod viewport;
 mod widgets;
+pub(crate) use ghost::*;
 pub(crate) use icons::*;
 pub(crate) use inspect::*;
 pub(crate) use list::*;

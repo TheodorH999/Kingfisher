@@ -120,6 +120,7 @@ Floating windows (Render, shortcuts, background, history, the add menus) close o
 | Key | |
 | --- | --- |
 | `↑` `↓` | Select the previous or next row of the list (with `Shift`: extend the selection) |
+| `Cmd/Ctrl+O`, `Cmd/Ctrl+Shift+O` | Open files, open a folder |
 | `Cmd/Ctrl+Shift+P` | Command palette: lists the commands used so far; type to search every action (representation, color, view mode, camera, layout, modifiers and their settings, session, ...) and run it |
 | `A` | Add data, a plot over time, a 3D view, a ruler or a protractor |
 | `R` | Reload everything that changed on disk |

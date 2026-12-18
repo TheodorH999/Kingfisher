@@ -142,7 +142,7 @@ impl App {
                     if loose {
                         ui.horizontal(|ui| {
                             ui.label("Particles and surfaces:");
-                            egui::ComboBox::from_id_salt("line method")
+                            crate::ui::combo_id("line method")
                                 .selected_text(if plot.spec.method == kf_core::compare::Method::Nearest { "nearest" } else { "average" })
                                 .show_ui(ui, |ui| {
                                     ui.selectable_value(&mut plot.spec.method, kf_core::compare::Method::Nearest, "nearest");
@@ -177,7 +177,7 @@ impl App {
                         ui.horizontal_wrapped(|ui| {
                             ui.weak(&r.name);
                             for (label, column) in [("x", &mut r.x_column), ("y", &mut r.y_column)] {
-                                egui::ComboBox::from_id_salt(("reference", label))
+                                crate::ui::combo_id(("reference", label))
                                     .selected_text(format!("{label}: {}", r.columns.get(*column).map_or("-", |c| c.as_str())))
                                     .show_ui(ui, |ui| {
                                         for (i, c) in r.columns.iter().enumerate() {
@@ -192,7 +192,7 @@ impl App {
                     }
                     ui.horizontal(|ui| {
                         ui.label("Over time");
-                        egui::ComboBox::from_id_salt("time view").selected_text(plot.view.label()).show_ui(ui, |ui| {
+                        crate::ui::combo_id("time view").selected_text(plot.view.label()).show_ui(ui, |ui| {
                             for v in line_plot::TimeView::ALL {
                                 ui.selectable_value(&mut plot.view, v, v.label());
                             }

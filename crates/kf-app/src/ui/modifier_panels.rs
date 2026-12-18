@@ -428,7 +428,7 @@ pub(crate) fn streamlines_panel(ui: &mut egui::Ui, enabled: &mut bool, s: &mut S
     );
     ui.horizontal(|ui| {
         ui.label("Vector");
-        egui::ComboBox::from_id_salt("streamlines_vector").selected_text(s.vector.as_deref().unwrap_or("choose…")).show_ui(ui, |ui| {
+        crate::ui::combo_id("streamlines_vector").selected_text(s.vector.as_deref().unwrap_or("choose…")).show_ui(ui, |ui| {
             for v in vectors {
                 ui.selectable_value(&mut s.vector, Some(v.clone()), v);
             }
@@ -515,7 +515,7 @@ pub(crate) fn outliers_panel(ui: &mut egui::Ui, enabled: &mut bool, o: &mut Outl
             ui.add_enabled(o.below, egui::DragValue::new(&mut o.floor).speed(0.1));
         });
         if o.above || o.below {
-            egui::ComboBox::from_label("attribute").selected_text(o.attribute.clone().unwrap_or_else(|| "(choose)".into())).show_ui(ui, |ui| {
+            crate::ui::combo_label("attribute").selected_text(o.attribute.clone().unwrap_or_else(|| "(choose)".into())).show_ui(ui, |ui| {
                 for v in vectors.iter().chain(&scalars) {
                     let text = if vectors.contains(v) { format!("{v} (length)") } else { v.clone() };
                     ui.selectable_value(&mut o.attribute, Some(v.clone()), text);
@@ -672,7 +672,7 @@ pub(crate) fn displace_panel(ui: &mut egui::Ui, enabled: &mut bool, x: &mut Disp
         ui.label("There is no vector attribute here (three attributes like ux, uy, uz).");
         return;
     }
-    egui::ComboBox::from_label("vector").selected_text(x.vector.clone().unwrap_or_else(|| "(choose)".to_string())).show_ui(ui, |ui| {
+    crate::ui::combo_label("vector").selected_text(x.vector.clone().unwrap_or_else(|| "(choose)".to_string())).show_ui(ui, |ui| {
         for (name, _) in &groups {
             ui.selectable_value(&mut x.vector, Some(name.clone()), name);
         }
@@ -736,7 +736,7 @@ pub(crate) fn compare_panel(
     }
     ui.horizontal(|ui| {
         ui.label("Compare with");
-        egui::ComboBox::from_id_salt(("compare-other", id))
+        crate::ui::combo_id(("compare-other", id))
             .selected_text(chosen.and_then(|id| others.iter().find(|o| o.0 == id)).map_or_else(|| "(choose)".to_string(), |o| o.1.clone()))
             .show_ui(ui, |ui| {
                 for (other, name, file, _) in others {
@@ -833,7 +833,7 @@ pub(crate) fn gradient_panel(ui: &mut egui::Ui, enabled: &mut bool, g: &mut sess
     let is_vector = g.attribute.as_ref().is_some_and(|a| fields.iter().any(|f| f.0 == *a && f.1));
     ui.horizontal(|ui| {
         ui.label("of");
-        egui::ComboBox::from_id_salt("gradient field").selected_text(g.attribute.clone().unwrap_or_else(|| "(choose)".into())).show_ui(ui, |ui| {
+        crate::ui::combo_id("gradient field").selected_text(g.attribute.clone().unwrap_or_else(|| "(choose)".into())).show_ui(ui, |ui| {
             for (name, vector) in &fields {
                 ui.selectable_value(&mut g.attribute, Some(name.clone()), if *vector { format!("{name} (vector)") } else { name.clone() });
             }
@@ -891,7 +891,7 @@ pub(crate) fn integrate_panel(
     }
     ui.horizontal(|ui| {
         ui.label("of");
-        egui::ComboBox::from_id_salt("integral field").selected_text(x.attribute.clone().unwrap_or_else(|| "(choose)".into())).show_ui(ui, |ui| {
+        crate::ui::combo_id("integral field").selected_text(x.attribute.clone().unwrap_or_else(|| "(choose)".into())).show_ui(ui, |ui| {
             for (name, vector) in &fields {
                 ui.selectable_value(&mut x.attribute, Some(name.clone()), if *vector { format!("{name} (vector)") } else { name.clone() });
             }
@@ -1053,7 +1053,7 @@ pub(crate) fn glyphs_panel(ui: &mut egui::Ui, enabled: &mut bool, g: &mut Glyphs
         return;
     }
     let shown = |v: &str| if v == session::SURFACE_NORMAL { "Surface normal".to_string() } else { v.to_string() };
-    egui::ComboBox::from_label("vector").selected_text(g.vector.as_deref().map_or("(choose)".to_string(), shown)).show_ui(ui, |ui| {
+    crate::ui::combo_label("vector").selected_text(g.vector.as_deref().map_or("(choose)".to_string(), shown)).show_ui(ui, |ui| {
         for (name, _) in &groups {
             ui.selectable_value(&mut g.vector, Some(name.clone()), name);
         }
@@ -1312,7 +1312,7 @@ pub(crate) fn modifier_panel(ui: &mut egui::Ui, m: &mut Modifier, env: PanelEnv)
 /// The part of a clip's panel that is about a mesh: which dataset, and which side to keep.
 pub(crate) fn mesh_clip_panel(ui: &mut egui::Ui, dataset: &mut Option<u64>, file: &mut Option<std::path::PathBuf>, flip: &mut bool, meshes: &[(u64, String)]) {
     let shown = dataset.and_then(|id| meshes.iter().find(|m| m.0 == id)).map_or_else(|| "(choose)".to_string(), |m| m.1.clone());
-    egui::ComboBox::from_label("mesh").selected_text(shown).show_ui(ui, |ui| {
+    crate::ui::combo_label("mesh").selected_text(shown).show_ui(ui, |ui| {
         for (id, name) in meshes {
             if ui.selectable_label(*dataset == Some(*id), name).clicked() {
                 *dataset = Some(*id);

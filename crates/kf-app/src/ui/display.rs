@@ -500,15 +500,16 @@ fn point_style(ui: &mut egui::Ui, o: &mut SceneObject, shown_count: usize) {
     ui.add(egui::DragValue::new(&mut o.style.point_world_size).speed(step).range(1e-9..=f32::MAX).prefix("point diameter ").max_decimals(6))
         .on_hover_text("Every point is a disc of this diameter in the data's own units, so it shrinks with distance");
     let now = o.style.point_look;
-    let combo = egui::ComboBox::from_label("look")
-        .selected_text((egui::Atom::custom(egui::IdSalt::new("look-now"), egui::vec2(ICON, ICON)), now.name()))
-        .show_ui(ui, |ui| {
+    let combo = crate::ui::combo_label("look").selected_text((egui::Atom::custom(egui::IdSalt::new("look-now"), egui::vec2(ICON, ICON)), now.name())).show_ui(
+        ui,
+        |ui| {
             for l in kf_render::PointLook::ALL {
                 if look_item(ui, o.style.point_look == l, l).clicked() {
                     o.style.point_look = l;
                 }
             }
-        });
+        },
+    );
     paint_look(ui.painter(), closed_icon_place(ui, &combo.response), now);
 }
 
@@ -525,7 +526,7 @@ fn mesh_style(ui: &mut egui::Ui, o: &mut SceneObject, cells: bool, volume: Optio
     };
     let place = egui::IdSalt::new("representation-icon");
     let now = o.style.representation;
-    let combo = egui::ComboBox::from_label("representation").selected_text((egui::Atom::custom(place, egui::vec2(ICON, ICON)), name(now))).show_ui(ui, |ui| {
+    let combo = crate::ui::combo_label("representation").selected_text((egui::Atom::custom(place, egui::vec2(ICON, ICON)), name(now))).show_ui(ui, |ui| {
         let mut item = |ui: &mut egui::Ui, r: Representation| {
             if representation_item(ui, o.style.representation == r, r, name(r)).clicked() {
                 o.style.representation = r;
@@ -581,7 +582,7 @@ fn volume_style(ui: &mut egui::Ui, o: &mut SceneObject, volume: Option<Result<[u
     percent(ui, &mut o.style.volume_from, "clear at")
         .on_hover_text("Values up to this place in the color range are invisible. Above \"full at\" to see through the high values instead.");
     percent(ui, &mut o.style.volume_to, "full at").on_hover_text("Values from this place in the color range on are fully dense");
-    egui::ComboBox::from_label("resolution")
+    crate::ui::combo_label("resolution")
         .selected_text(o.style.volume_resolution.to_string())
         .show_ui(ui, |ui| {
             for n in [128, 256, 384, 512] {
@@ -626,7 +627,7 @@ fn color_by_picker(ui: &mut egui::Ui, d: &mut Dataset, o: &SceneObject) {
         ColorBy::Attribute(n) => current_group.map_or_else(|| n.clone(), |g| group_names[g].0.clone()),
     };
     ui.horizontal(|ui| {
-        egui::ComboBox::from_id_salt("color by").selected_text(label).show_ui(ui, |ui| {
+        crate::ui::combo_id("color by").selected_text(label).show_ui(ui, |ui| {
             ui.selectable_value(&mut d.color_by, ColorBy::Solid, "Solid color");
             if o.has_colors {
                 ui.selectable_value(&mut d.color_by, ColorBy::FileColors, "File colors");
@@ -648,7 +649,7 @@ fn color_by_picker(ui: &mut egui::Ui, d: &mut Dataset, o: &SceneObject) {
             }
         });
         if let ColorBy::Coordinate(a) = d.color_by {
-            egui::ComboBox::from_id_salt("color by part").width(60.0).selected_text(a.name()).show_ui(ui, |ui| {
+            crate::ui::combo_id("color by part").width(60.0).selected_text(a.name()).show_ui(ui, |ui| {
                 for a in Axis::ALL {
                     ui.selectable_value(&mut d.color_by, ColorBy::Coordinate(a), a.name());
                 }
@@ -657,7 +658,7 @@ fn color_by_picker(ui: &mut egui::Ui, d: &mut Dataset, o: &SceneObject) {
             let parts = &group_names[g].1;
             let shown = |i: usize| ["Magnitude", "X", "Y", "Z"][i];
             let at = parts.iter().position(|p| d.color_by == ColorBy::Attribute(p.clone())).unwrap_or(0);
-            egui::ComboBox::from_id_salt("color by part").width(90.0).selected_text(shown(at)).show_ui(ui, |ui| {
+            crate::ui::combo_id("color by part").width(90.0).selected_text(shown(at)).show_ui(ui, |ui| {
                 for (i, p) in parts.iter().enumerate() {
                     ui.selectable_value(&mut d.color_by, ColorBy::Attribute(p.clone()), shown(i));
                 }
@@ -683,7 +684,7 @@ fn colormap_settings(ui: &mut egui::Ui, d: &mut Dataset, o: &mut SceneObject, cm
             let current = cmap_choices.iter().find(|c| c.0 == o.style.colormap).map_or("Custom".to_string(), |c| c.1.clone());
             let wish_delete = |ui: &egui::Ui, cm: Colormap| ui.ctx().data_mut(|d| d.insert_temp(egui::Id::NULL, crate::cmap_maker::Deleted(Some(cm))));
             ui.horizontal(|ui| {
-                egui::ComboBox::from_label("colormap").selected_text(current).height(480.0).show_ui(ui, |ui| {
+                crate::ui::combo_label("colormap").selected_text(current).height(480.0).show_ui(ui, |ui| {
                     // (A deleted built-in one stays while something still uses it.)
                     let in_use = o.style.colormap;
                     for (cm, name, colors) in cmap_choices.iter().filter(|c| !hidden.contains(&c.1) || c.0 == in_use) {
@@ -778,7 +779,7 @@ fn colormap_settings(ui: &mut egui::Ui, d: &mut Dataset, o: &mut SceneObject, cm
             if o.style.log_scale && !o.style.is_log() {
                 ui.weak("log scale waits for a range above zero");
             }
-            egui::ComboBox::from_label("numbers").selected_text(d.notation.name()).show_ui(ui, |ui| {
+            crate::ui::combo_label("numbers").selected_text(d.notation.name()).show_ui(ui, |ui| {
                 for n in Notation::ALL { ui.selectable_value(&mut d.notation, n, n.name()); }
             }).response.on_hover_text("How values are written on the color bar, in the range fields and in the plot. Auto uses scientific notation for very large and very small values.");
         }

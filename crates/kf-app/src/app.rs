@@ -546,18 +546,7 @@ impl App {
     fn menu_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         egui::Panel::top("menu").show(ui, |ui| {
             ui.horizontal(|ui| {
-                if ui.button("Open").clicked()
-                    && let Some(paths) = rfd::FileDialog::new().add_filter("Geometry", GEOMETRY_FILES).pick_files()
-                {
-                    self.open_paths(ctx, paths);
-                }
-                if ui.button("Open folder").clicked()
-                    && let Some(dir) = rfd::FileDialog::new().pick_folder()
-                {
-                    self.open_paths(ctx, vec![dir]);
-                }
-                self.recent_menu(ui, ctx);
-                self.session_menu(ui, ctx);
+                self.open_split_button(ui, ctx);
                 if arrow_button(ui, false, self.history.can_undo())
                     .on_hover_text("Undo: take back the last edit of a dataset, group or modifier (Cmd/Ctrl+Z)")
                     .clicked()
@@ -579,7 +568,7 @@ impl App {
                 if button.clicked() {
                     self.settings_open = !self.settings_open;
                 }
-                if ui.add(egui::Button::new("?").selected(self.keys_open)).on_hover_text("Mouse and keyboard shortcuts (? or F1)").clicked() {
+                if ghost_button(ui, Ghost::Help, self.keys_open).on_hover_text("Mouse and keyboard shortcuts (? or F1)").clicked() {
                     self.keys_open = !self.keys_open;
                 }
             });

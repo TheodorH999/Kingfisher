@@ -34,6 +34,12 @@ impl App {
                 self.command_pick.opened_at = Some(egui::pos2(screen.center().x - 170.0, screen.top() + 90.0));
             }
         }
+        // Cmd+Shift+O opens a folder, Cmd+O files (the folder one first: the other would match it too).
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::O)) {
+            self.pick_folder(ctx);
+        } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::O)) {
+            self.pick_files(ctx);
+        }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) {
             self.save_session_as(true);
         }

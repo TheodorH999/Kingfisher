@@ -295,42 +295,16 @@ pub(crate) fn arrow_button(ui: &mut egui::Ui, redo: bool, enabled: bool) -> egui
     response
 }
 
-/// Draw a wrench into the 16 x 16 square centred on `centre`: an open-ended head and a handle.
-pub(crate) fn draw_wrench(painter: &egui::Painter, centre: egui::Pos2, colour: egui::Color32) {
-    use egui::{Shape, Stroke, pos2, vec2};
-    let origin = centre - vec2(8.0, 8.0);
-    let at = |x: f32, y: f32| origin + vec2(x, y);
-    // The head: a ring open toward the upper right, where the jaws are.
-    let (c, r) = ((10.4, 5.6), 3.3);
-    let ring: Vec<egui::Pos2> = (75..=375)
-        .step_by(15)
-        .map(|deg| {
-            let a = (deg as f32).to_radians();
-            at(c.0 + r * a.cos(), c.1 - r * a.sin())
-        })
-        .collect();
-    painter.add(Shape::line(ring, Stroke::new(1.7, colour)));
-    // The handle runs from the ring's lower left corner to the bottom left of the icon.
-    let d = r * std::f32::consts::FRAC_1_SQRT_2;
-    let join = pos2(at(c.0, c.1).x - d, at(c.0, c.1).y + d);
-    painter.line_segment([join, at(3.2, 12.8)], Stroke::new(2.6, colour));
-    painter.circle_filled(at(3.2, 12.8), 1.3, colour);
-}
-
 /// A menu button with a wrench on it: it opens the list of modifiers to add.
 pub(crate) fn modifier_button(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) -> (egui::Response, Option<egui::InnerResponse<()>>) {
-    let button = egui::Button::new("").min_size(egui::vec2(24.0, ui.spacing().interact_size.y));
-    let (response, inner) = egui::containers::menu::MenuButton::from_button(button).ui(ui, add_contents);
-    let colour = ui.style().interact(&response).fg_stroke.color;
-    draw_wrench(ui.painter(), response.rect.center(), colour);
-    (response, inner)
+    ghost_menu_button(ui, Ghost::Wrench, add_contents)
 }
 
 /// The same button before there is anything to modify, greyed out.
 pub(crate) fn modifier_button_disabled(ui: &mut egui::Ui) -> egui::Response {
-    let button = egui::Button::new("").min_size(egui::vec2(24.0, ui.spacing().interact_size.y));
-    let response = ui.add_enabled(false, button);
-    draw_wrench(ui.painter(), response.rect.center(), ui.visuals().widgets.noninteractive.fg_stroke.color.gamma_multiply(0.5));
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(24.0, ui.spacing().interact_size.y), egui::Sense::hover());
+    let side = rect.height() * 0.78;
+    paint_wrench(ui.painter(), egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(side)), egui::Color32::from_gray(154).gamma_multiply(0.4));
     response
 }
 

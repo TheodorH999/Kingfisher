@@ -322,8 +322,8 @@ impl Command {
     /// What it does, and the key that does it as well (also searched).
     pub(crate) fn hint(self) -> String {
         let (what, key) = match self {
-            Command::Open => ("Open data files", ""),
-            Command::OpenFolder => ("Open a folder of numbered files as a sequence", ""),
+            Command::Open => ("Open data files", "Cmd/Ctrl+O"),
+            Command::OpenFolder => ("Open a folder of numbered files as a sequence", "Cmd/Ctrl+Shift+O"),
             Command::OpenSession => ("Replace what is open by a saved session", ""),
             Command::SaveSession => ("Save the session (to the same file as last time)", "Cmd/Ctrl+S"),
             Command::SaveSessionAs => ("Save the session to a new file", ""),
