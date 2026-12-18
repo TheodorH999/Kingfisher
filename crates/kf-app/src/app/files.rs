@@ -4,25 +4,25 @@ use super::*;
 impl App {
     /// Take back the last edit.
     pub(crate) fn undo(&mut self) {
-        let cur = self.session.edit_state();
+        let cur = self.edit_state();
         if let Some(target) = self.history.undo(cur.clone()) {
-            let what = self.session.describe_step(&target, &cur);
+            let what = self.describe_edit(&target, &cur);
             self.apply_history_step(&target, format!("Undone: {what}"));
         }
     }
 
     /// Redo what was taken back.
     pub(crate) fn redo(&mut self) {
-        let cur = self.session.edit_state();
+        let cur = self.edit_state();
         if let Some(target) = self.history.redo(cur.clone()) {
-            let what = self.session.describe_step(&cur, &target);
+            let what = self.describe_edit(&cur, &target);
             self.apply_history_step(&target, format!("Redone: {what}"));
         }
     }
 
     /// Go straight to the state at `index` of the history's list.
     pub(crate) fn go_to_step(&mut self, index: usize) {
-        let cur = self.session.edit_state();
+        let cur = self.edit_state();
         if let Some(target) = self.history.go_to(cur, index) {
             let name = self.step_names().get(index).cloned().unwrap_or_default();
             self.apply_history_step(&target, format!("Went to: {name}"));
@@ -32,16 +32,67 @@ impl App {
     /// A name for every state of the history: the edit that led to it.
     pub(crate) fn step_names(&self) -> Vec<String> {
         let (states, _) = self.history.states();
-        std::iter::once("Start".to_string()).chain(states.windows(2).map(|w| self.session.describe_step(w[0], w[1]))).collect()
+        std::iter::once("Start".to_string()).chain(states.windows(2).map(|w| self.describe_edit(w[0], w[1]))).collect()
     }
 
-    pub(crate) fn apply_history_step(&mut self, target: &session::EditState, status: String) {
+    /// The state that undo and redo work on.
+    pub(crate) fn edit_state(&self) -> AppEdit {
+        let mut plots: Vec<u32> = self.line_plots.iter().map(|p| p.0).collect();
+        plots.sort_unstable();
+        AppEdit { session: self.session.edit_state(), plots }
+    }
+
+    /// A short name for the edit that turned `before` into `after`.
+    pub(crate) fn describe_edit(&self, before: &AppEdit, after: &AppEdit) -> String {
+        if before.session != after.session || before.plots == after.plots {
+            return self.session.describe_step(&before.session, &after.session);
+        }
+        let name_of = |n: u32| {
+            let plot = self.line_plots.iter().chain(&self.line_graveyard).find(|p| p.0 == n).map(|p| p.1.ruler);
+            plot.and_then(|r| self.session.rulers.iter().find(|x| x.id == r)).map_or("a line".to_string(), |r| r.name.clone())
+        };
+        if let Some(n) = before.plots.iter().find(|n| !after.plots.contains(n)) {
+            return format!("Closed the plot over {}", name_of(*n));
+        }
+        let n = after.plots.iter().find(|n| !before.plots.contains(n)).copied().unwrap_or(0);
+        format!("Opened a plot over {}", name_of(n))
+    }
+
+    /// Take a plot over a line out of use, keeping it as it is for undo.
+    pub(crate) fn bury_line_plot(&mut self, number: u32, plot: crate::line_plot::LinePlot) {
+        self.line_graveyard.retain(|g| g.0 != number);
+        self.line_graveyard.push((number, plot));
+        // (Only the latest few are kept.)
+        if self.line_graveyard.len() > 20 {
+            self.line_graveyard.remove(0);
+        }
+    }
+
+    pub(crate) fn apply_history_step(&mut self, target: &AppEdit, status: String) {
         let before: Vec<u64> = self.session.datasets.iter().map(|d| d.id).collect();
-        self.session.apply_edit_state(target);
+        self.session.apply_edit_state(&target.session);
+        // The plots over a line: closed again, or brought back as they were when they were closed.
+        for n in self.line_plots.iter().map(|p| p.0).filter(|n| !target.plots.contains(n)).collect::<Vec<_>>() {
+            if let Some(i) = self.line_plots.iter().position(|p| p.0 == n) {
+                let (_, plot) = self.line_plots.remove(i);
+                self.bury_line_plot(n, plot);
+            }
+        }
+        for n in &target.plots {
+            if !self.line_plots.iter().any(|p| p.0 == *n)
+                && let Some(i) = self.line_graveyard.iter().position(|g| g.0 == *n)
+            {
+                let (_, mut plot) = self.line_graveyard.remove(i);
+                // (Sampled again from what is there now.)
+                plot.key = None;
+                self.line_plots.push((*n, plot));
+                self.line_focus = Some(*n);
+            }
+        }
         // What was put back is the new baseline, not an edit of its own (nor are datasets that were opened again).
         self.session.removed.clear();
         self.history_shape = self.session.shape_key();
-        self.history.rebase(self.session.edit_state());
+        self.history.rebase(self.edit_state());
         if let Some(back) = self.session.datasets.iter().map(|d| d.id).find(|id| !before.contains(id)) {
             self.selected = Some(back);
         }
@@ -171,6 +222,7 @@ impl App {
                 });
                 self.show_axes = saved.show_axes;
                 self.pending_layout = saved.layout.clone();
+                self.line_graveyard.clear();
                 self.line_plots = std::mem::take(&mut self.session.restored_line_plots);
                 self.line_count = self.line_plots.iter().map(|p| p.0).max().unwrap_or(0).max(self.line_count);
                 self.shot.text = saved.overlay.clone().unwrap_or_default();

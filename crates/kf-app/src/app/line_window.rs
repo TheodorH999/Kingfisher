@@ -56,7 +56,12 @@ impl App {
     pub(crate) fn reconcile_line_plots(&mut self, tree: &mut egui_tiles::Tree<Pane>) {
         let closed = std::mem::take(&mut self.line_close);
         let gone: Vec<u32> = self.line_plots.iter().filter(|(n, p)| closed.contains(n) || self.session.line_of(p.ruler).is_none()).map(|p| p.0).collect();
-        self.line_plots.retain(|p| !gone.contains(&p.0));
+        for n in &gone {
+            if let Some(i) = self.line_plots.iter().position(|p| p.0 == *n) {
+                let (_, plot) = self.line_plots.remove(i);
+                self.bury_line_plot(*n, plot);
+            }
+        }
         let tiles: Vec<(egui_tiles::TileId, u32)> =
             tree.tiles.iter().filter_map(|(id, t)| if let egui_tiles::Tile::Pane(Pane::LinePlot(n)) = t { Some((*id, *n)) } else { None }).collect();
         for (id, n) in &tiles {

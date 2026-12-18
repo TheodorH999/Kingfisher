@@ -16,6 +16,15 @@ pub(crate) use commands::GEOMETRY_FILES;
 pub(crate) use layout::{Pane, default_tree};
 pub(crate) use windows::*;
 
+/// What undo and redo work on: the session's editable state and which plots over a line are open.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct AppEdit {
+    pub session: session::EditState,
+    /// The numbers of the open plots over a line, in order. (What a closed plot had is kept by the app, so that undo
+    /// brings it back exactly; changing its settings is not a step.)
+    pub plots: Vec<u32>,
+}
+
 pub(crate) struct App {
     /// The Layout menu asked for another view (made when the render state is at hand).
     pub(crate) add_view: bool,
@@ -105,7 +114,7 @@ pub(crate) struct App {
     /// Watches the process's memory use and holds back loading when it gets too high.
     pub(crate) memory: memory::Monitor,
     /// Undo and redo over the editable state of the session.
-    pub(crate) history: history::History<session::EditState>,
+    pub(crate) history: history::History<AppEdit>,
     /// The datasets the history was recording; when they change the history starts over.
     pub(crate) history_shape: Vec<(u64, bool)>,
     /// The window listing the steps of the history.
@@ -133,6 +142,8 @@ pub(crate) struct App {
     pub(crate) line_focus: Option<u32>,
     /// Plots whose close button was pressed.
     pub(crate) line_close: Vec<u32>,
+    /// The plots that were closed (or lost their ruler), as they were, for undo to bring back.
+    pub(crate) line_graveyard: Vec<(u32, crate::line_plot::LinePlot)>,
     /// The window for a clip's offset or a threshold's range, and which of them.
     pub(crate) mod_edit_open: bool,
     pub(crate) mod_edit: commands::ModEdit,
@@ -310,6 +321,7 @@ impl App {
             line_count: 0,
             line_focus: None,
             line_close: vec![],
+            line_graveyard: vec![],
             mod_edit_open: false,
             mod_edit: commands::ModEdit::default(),
             settings_button: egui::Rect::NOTHING,
@@ -501,13 +513,13 @@ impl App {
         };
         if only_removed {
             self.history_shape = shape;
-            self.history.observe(self.session.edit_state(), false);
+            self.history.observe(self.edit_state(), false);
         } else if shape != self.history_shape {
             self.history_shape = shape;
-            self.history.reset(self.session.edit_state());
+            self.history.reset(self.edit_state());
         } else {
             let settling = ctx.input(|i| i.pointer.any_down()) || ctx.egui_wants_keyboard_input();
-            self.history.observe(self.session.edit_state(), settling);
+            self.history.observe(self.edit_state(), settling);
         }
     }
 
