@@ -421,51 +421,82 @@ pub(crate) fn size_panel(ui: &mut egui::Ui, enabled: &mut bool, size: Option<std
         ui.weak("Nothing measured yet.");
         return;
     };
-    let row = |ui: &mut egui::Ui, name: &str, value: String| {
-        ui.horizontal(|ui| {
-            ui.label(name);
-            ui.strong(value);
-        });
-    };
-    let vector = |v: glam::Vec3| format!("({}, {}, {}) {UNIT}", fmt_value(v.x), fmt_value(v.y), fmt_value(v.z));
-    row(ui, "Extent", format!("{} × {} × {} {UNIT}", fmt_value(r.extent.x), fmt_value(r.extent.y), fmt_value(r.extent.z)));
-    row(ui, "Box min", vector(r.min));
-    row(ui, "Box max", vector(r.max));
-    row(ui, "Box center", vector((r.min + r.max) * 0.5));
+    let vector = |v: glam::Vec3| format!("{}, {}, {} {UNIT}", fmt_value(v.x), fmt_value(v.y), fmt_value(v.z));
+    let extent = format!("{} × {} × {} {UNIT}", fmt_value(r.extent.x), fmt_value(r.extent.y), fmt_value(r.extent.z));
+    let mut text = String::new();
+    let mut rows: Vec<(&str, String)> = vec![("Extent", extent), ("Min", vector(r.min)), ("Max", vector(r.max)), ("Center", vector((r.min + r.max) * 0.5))];
+    if section_copy(ui, "Bounding box") {
+        text = rows.iter().map(|(n, v)| format!("{n}\t{v}\n")).collect();
+    }
+    for (n, v) in &rows {
+        value_row(ui, n, v);
+    }
+    rows.clear();
     match r.kind {
-        SizeKind::Points => row(ui, "Points", r.count.to_string()),
+        SizeKind::Points => rows.push(("Points", r.count.to_string())),
         SizeKind::Surface { closed } => {
-            row(ui, "Triangles", r.count.to_string());
-            row(ui, "Surface area", area_text(r.area));
-            match r.volume {
-                Some(v) if closed => row(ui, "Volume", volume_text(v)),
-                _ => {
-                    ui.weak("Open surface: it encloses no volume.");
-                }
+            rows.push(("Triangles", r.count.to_string()));
+            rows.push(("Surface area", area_text(r.area)));
+            if let Some(v) = r.volume.filter(|_| closed) {
+                rows.push(("Volume", volume_text(v)));
             }
         }
         SizeKind::Cells => {
-            row(ui, "Cells", r.count.to_string());
-            row(ui, "Surface area", area_text(r.area));
+            rows.push(("Cells", r.count.to_string()));
+            rows.push(("Surface area", area_text(r.area)));
             if let Some(v) = r.volume {
-                row(ui, "Volume", volume_text(v));
+                rows.push(("Volume", volume_text(v)));
             }
         }
     }
+    section(ui, "Totals");
+    for (n, v) in &rows {
+        value_row(ui, n, v);
+    }
+    if matches!(r.kind, SizeKind::Surface { closed: false }) {
+        ui.weak("Open surface: it encloses no volume.");
+    }
+    let mut table: Vec<(String, [f32; 3])> = vec![];
     if let Some(s) = r.cell_volume {
-        row(ui, "Cell volume", format!("{} / {} / {} {UNIT}³", fmt_value(s.min), fmt_value(s.mean), fmt_value(s.max)));
-        ui.weak("smallest / average / largest");
+        table.push((format!("Volume ({UNIT}³)"), [s.min, s.mean, s.max]));
     }
     if let Some(s) = r.triangle_area {
-        row(ui, "Triangle area", format!("{} / {} / {} {UNIT}²", fmt_value(s.min), fmt_value(s.mean), fmt_value(s.max)));
-        ui.weak("smallest / average / largest");
+        table.push((format!("Area ({UNIT}²)"), [s.min, s.mean, s.max]));
     }
     if let (Some(lo), Some(hi)) = (r.shortest_edge, r.longest_edge) {
-        row(ui, "Edge length", format!("{} … {} {UNIT}", fmt_value(lo), fmt_value(hi)));
-        ui.weak("shortest to longest of all");
+        table.push((format!("Edge ({UNIT})"), [lo, (lo + hi) * 0.5, hi]));
+    }
+    if !table.is_empty() {
+        section(ui, if r.kind == SizeKind::Cells { "Per cell" } else { "Per element" });
+        let weak = |ui: &mut egui::Ui, t: &str| ui.label(egui::RichText::new(t).small().color(ui.visuals().weak_text_color()));
+        egui::Grid::new("size-table").num_columns(4).striped(true).spacing(egui::vec2(14.0, 8.0)).show(ui, |ui| {
+            ui.label("");
+            for h in ["smallest", "average", "largest"] {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| weak(ui, h));
+            }
+            ui.end_row();
+            for (name, v) in &table {
+                ui.label(name);
+                for x in v {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(fmt_value(*x)));
+                }
+                ui.end_row();
+            }
+        });
+        if table.iter().any(|t| t.0.starts_with("Edge")) {
+            ui.label(egui::RichText::new("Edge: the average is halfway between the shortest and the longest.").small().color(ui.visuals().weak_text_color()));
+        }
     }
     if r.kind == SizeKind::Cells {
-        ui.weak("Per cell: \"cell volume\", \"cell min edge\" and \"cell max edge\" are in the color list and the threshold, and can be picked below.");
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new("Per cell: \"cell volume\", \"cell min edge\" and \"cell max edge\" are in the color list and the threshold.")
+                .small()
+                .color(ui.visuals().weak_text_color()),
+        );
+    }
+    if !text.is_empty() {
+        ui.ctx().copy_text(text);
     }
 }
 
@@ -827,9 +858,9 @@ pub(crate) fn isosurface_panel(ui: &mut egui::Ui, enabled: &mut bool, x: &mut Is
     }
     let names: Vec<String> = attrs.iter().map(|a| a.0.clone()).collect();
     let before = x.attribute.clone();
-    ui.horizontal(|ui| {
+    ui.add_space(4.0);
+    form_row(ui, "Attribute", |ui| {
         attribute_picker(ui, "iso attribute", &names, &mut x.attribute);
-        ui.label("attribute");
     });
     let range = attrs.iter().find(|(n, _)| Some(n) == x.attribute.as_ref()).map(|a| a.1);
     let (lo, hi) = range.filter(|(lo, hi)| lo.is_finite() && hi.is_finite() && hi > lo).unwrap_or((0.0, 1.0));
@@ -840,16 +871,19 @@ pub(crate) fn isosurface_panel(ui: &mut egui::Ui, enabled: &mut bool, x: &mut Is
             l.value = (lo + hi) * 0.5;
         }
     }
+    section(ui, "Levels");
+    let name = x.attribute.clone().unwrap_or_default();
     let mut remove = None;
     let several = x.levels.len() > 1;
     for (i, l) in x.levels.iter_mut().enumerate() {
         ui.horizontal(|ui| {
-            if ranged {
-                ui.add(egui::Slider::new(&mut l.value, lo..=hi).clamping(egui::SliderClamping::Never).max_decimals(6));
-            } else {
-                ui.add(egui::DragValue::new(&mut l.value).speed(0.01));
-            }
-            ui.add(egui::DragValue::new(&mut l.opacity).range(0.0..=1.0).speed(0.01).fixed_decimals(2).prefix("opacity "));
+            let (dot, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+            ui.painter().circle_filled(dot.center(), 6.0, LEVEL_COLORS[i % LEVEL_COLORS.len()]);
+            let gap = ui.spacing().item_spacing.x;
+            let width = ((ui.available_width() - 30.0 - 2.0 * gap) * 0.5).max(60.0);
+            let step = if ranged { ((hi - lo) / 200.0).max(1e-9) } else { 0.01 };
+            ui.add_sized([width, 28.0], egui::DragValue::new(&mut l.value).speed(step).prefix(format!("{name}  ")).max_decimals(6));
+            ui.add_sized([width, 28.0], egui::DragValue::new(&mut l.opacity).range(0.0..=1.0).speed(0.01).fixed_decimals(2).prefix("opacity  "));
             if several && crate::ui::x_button(ui, crate::ui::XKind::Delete).on_hover_text("Remove this level").clicked() {
                 remove = Some(i);
             }
@@ -858,14 +892,26 @@ pub(crate) fn isosurface_panel(ui: &mut egui::Ui, enabled: &mut bool, x: &mut Is
     if let Some(i) = remove {
         x.levels.remove(i);
     }
-    if x.levels.len() < MAX_ISO_LEVELS && ui.button("Add level").on_hover_text("Another surface, at another value").clicked() {
-        let last = x.levels.last().map_or((lo + hi) * 0.5, |l| l.value);
-        // (Halfway between the last level and the top, or the bottom when the last is already near the top.)
-        let value = if last < (lo + hi) * 0.5 + (hi - lo) * 0.4 { (last + hi) * 0.5 } else { (last + lo) * 0.5 };
-        x.levels.push(IsoLevel { value, opacity: 1.0 });
+    if x.levels.len() < MAX_ISO_LEVELS {
+        indented(ui, |ui| {
+            if ui
+                .add(egui::Button::new(egui::RichText::new("+ Add level").color(ui.visuals().hyperlink_color)).frame(false))
+                .on_hover_text("Another surface, at another value")
+                .clicked()
+            {
+                let last = x.levels.last().map_or((lo + hi) * 0.5, |l| l.value);
+                // (Halfway between the last level and the top, or the bottom when the last is already near the top.)
+                let value = if last < (lo + hi) * 0.5 + (hi - lo) * 0.4 { (last + hi) * 0.5 } else { (last + lo) * 0.5 };
+                x.levels.push(IsoLevel { value, opacity: 1.0 });
+            }
+        });
     }
+    if ranged {
+        ui.label(egui::RichText::new(format!("{name} runs from {} to {}", fmt_value(lo), fmt_value(hi))).small().color(ui.visuals().weak_text_color()));
+    }
+    section(ui, "Appearance");
     ui.checkbox(&mut x.smooth, "Smooth shading").on_hover_text("Shade from the normals at the vertices, so the facets do not show");
-    ui.checkbox(&mut x.hide_data, "Hide the data").on_hover_text("Show only the surface, not the mesh it lies in");
+    ui.checkbox(&mut x.hide_data, "Hide the data, show only the surfaces").on_hover_text("Show only the surface, not the mesh it lies in");
 }
 
 pub(crate) fn displace_panel(ui: &mut egui::Ui, enabled: &mut bool, x: &mut Displace, bounds: Option<Bounds>, attrs: &[(String, (f32, f32))]) {
@@ -1073,36 +1119,67 @@ pub(crate) fn gradient_panel(ui: &mut egui::Ui, enabled: &mut bool, g: &mut sess
         return;
     }
     let is_vector = g.attribute.as_ref().is_some_and(|a| fields.iter().any(|f| f.0 == *a && f.1));
-    ui.horizontal(|ui| {
-        ui.label("of");
-        crate::ui::combo_id("gradient field").selected_text(g.attribute.clone().unwrap_or_else(|| "(choose)".into())).show_ui(ui, |ui| {
+    ui.add_space(4.0);
+    form_row(ui, "Field", |ui| {
+        row_combo(ui, "gradient field", g.attribute.clone().unwrap_or_else(|| "(choose)".into())).show_ui(ui, |ui| {
             for (name, vector) in &fields {
                 ui.selectable_value(&mut g.attribute, Some(name.clone()), if *vector { format!("{name} (vector)") } else { name.clone() });
             }
         });
     });
-    ui.horizontal(|ui| {
-        ui.label("by");
-        ui.selectable_value(&mut g.method, Method::GreenGauss, "Green–Gauss")
-            .on_hover_text("The field's value on each face times the face's area, summed over the faces: the same as OpenFOAM's Gauss linear");
-        ui.selectable_value(&mut g.method, Method::LeastSquares, "Least squares")
-            .on_hover_text("The gradient that best fits the differences to the neighbouring cells (to the points of the cell for data at the points). More accurate on stretched or skewed cells");
+    form_row(ui, "Method", |ui| {
+        if let Some(i) = segmented(ui, "gradient-method", &["Green\u{2013}Gauss", "Least squares"], usize::from(g.method == Method::LeastSquares), 410.0) {
+            g.method = if i == 0 { Method::GreenGauss } else { Method::LeastSquares };
+        }
     });
-    if is_vector {
-        ui.checkbox(&mut g.outputs.q, "Q criterion")
-            .on_hover_text("Where it is positive the flow turns more than it is stretched: vortices (iso-surfaces at a small positive value)");
-        ui.checkbox(&mut g.outputs.vorticity, "Vorticity").on_hover_text("The curl of the vector, as vorticity_x, _y, _z and its magnitude");
-        ui.checkbox(&mut g.outputs.lambda2, "lambda2")
-            .on_hover_text("The middle eigenvalue of S² + Ω²: where it is negative, there is a vortex core (iso-surfaces at a small negative value)");
-        ui.checkbox(&mut g.outputs.divergence, "Divergence").on_hover_text("How much the vector spreads out: about 0 for an incompressible flow");
-        ui.checkbox(&mut g.outputs.tensor, "Gradient tensor")
-            .on_hover_text("All nine derivatives as grad_<name>_xx ... zz, which the calculator's tensor functions read");
-    } else if g.attribute.is_some() {
-        ui.weak("The gradient of a scalar is a vector: grad_<name>_x, _y, _z and its magnitude.");
-    }
-    ui.weak(
-        "Worked out on the cells as they are in the file (the transform is not applied). Data on the outer faces is taken to have zero gradient across them.",
+    caption(
+        ui,
+        if g.method == Method::GreenGauss {
+            "The field's value on each face times the face's area, summed over the faces (OpenFOAM's Gauss linear)."
+        } else {
+            "Least squares copes better with skewed cells."
+        },
     );
+    let field = g.attribute.clone().unwrap_or_default();
+    if is_vector {
+        section(ui, "Compute");
+        let line = |ui: &mut egui::Ui, on: &mut bool, label: &str, name: String, hint: &str| {
+            ui.horizontal(|ui| {
+                ui.checkbox(on, label).on_hover_text(hint);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(egui::RichText::new(name).monospace().color(ui.visuals().weak_text_color()))
+                });
+            });
+        };
+        line(
+            ui,
+            &mut g.outputs.q,
+            "Q criterion",
+            "Q".into(),
+            "Where it is positive the flow turns more than it is stretched: vortices (iso-surfaces at a small positive value)",
+        );
+        line(ui, &mut g.outputs.vorticity, "Vorticity", "vorticity".into(), "The curl of the vector, as vorticity_x, _y, _z and its magnitude");
+        line(
+            ui,
+            &mut g.outputs.lambda2,
+            "\u{3bb}\u{2082}",
+            "lambda2".into(),
+            "The middle eigenvalue of S\u{b2} + \u{3a9}\u{b2}: where it is negative, there is a vortex core (iso-surfaces at a small negative value)",
+        );
+        line(ui, &mut g.outputs.divergence, "Divergence", format!("div_{field}"), "How much the vector spreads out: about 0 for an incompressible flow");
+        line(
+            ui,
+            &mut g.outputs.tensor,
+            "Gradient tensor",
+            format!("grad_{field} 9\u{d7}"),
+            "All nine derivatives as grad_<name>_xx ... zz, which the calculator's tensor functions read",
+        );
+    } else if g.attribute.is_some() {
+        ui.add_space(4.0);
+        ui.weak(format!("The gradient of a scalar is a vector: grad_{field}_x, _y, _z and its magnitude."));
+    }
+    ui.add_space(6.0);
+    notice(ui, Tone::Warn, "Uses the cells as in the file", "Before Transform. Zero gradient at the boundary.");
 }
 
 /// A number for a result: enough digits to be useful, and the exponent form for the very large and small.
@@ -1131,9 +1208,9 @@ pub(crate) fn integrate_panel(
         ui.label("There is no data to integrate.");
         return;
     }
-    ui.horizontal(|ui| {
-        ui.label("of");
-        crate::ui::combo_id("integral field").selected_text(x.attribute.clone().unwrap_or_else(|| "(choose)".into())).show_ui(ui, |ui| {
+    ui.add_space(4.0);
+    form_row(ui, "Field", |ui| {
+        row_combo(ui, "integral field", x.attribute.clone().unwrap_or_else(|| "(choose)".into())).show_ui(ui, |ui| {
             for (name, vector) in &fields {
                 ui.selectable_value(&mut x.attribute, Some(name.clone()), if *vector { format!("{name} (vector)") } else { name.clone() });
             }
@@ -1145,12 +1222,10 @@ pub(crate) fn integrate_panel(
         IntegrateOver::Iso { .. } => 2,
     };
     let mut chosen = kind;
-    ui.horizontal(|ui| {
-        ui.label("over");
-        ui.selectable_value(&mut chosen, 0, if has_volume { "Cells" } else { "Surface" }).on_hover_text("The volume of the cells, or the area of the surface");
-        if has_volume {
-            ui.selectable_value(&mut chosen, 1, "Plane").on_hover_text("The face where a plane cuts the mesh; a vector's flux is through it");
-            ui.selectable_value(&mut chosen, 2, "Iso-surface").on_hover_text("The surface where an attribute has one value");
+    form_row(ui, "Over", |ui| {
+        let options: Vec<&str> = if has_volume { vec!["Cells", "Plane", "Iso-surface"] } else { vec!["Surface"] };
+        if let Some(i) = segmented(ui, "integral-over", &options, kind.min(options.len() - 1), 410.0) {
+            chosen = i;
         }
     });
     if chosen != kind {
@@ -1169,18 +1244,15 @@ pub(crate) fn integrate_panel(
         IntegrateOver::Data => {}
         IntegrateOver::Plane { origin, normal } => {
             let span = bounds.map_or(1.0, |b| b.radius()).max(1e-6);
-            for (label, v) in [("origin", origin), ("normal", normal)] {
-                ui.horizontal(|ui| {
-                    ui.label(label);
-                    let speed = if label == "origin" { span * 0.005 } else { 0.01 };
-                    for k in 0..3 {
-                        ui.add(egui::DragValue::new(&mut v[k]).speed(speed));
-                    }
-                });
-            }
-            ui.horizontal(|ui| {
+            form_row(ui, "Origin", |ui| {
+                xyz(ui, origin, f64::from(span * 0.005), None);
+            });
+            form_row(ui, "Normal", |ui| {
+                xyz(ui, normal, 0.01, None);
+            });
+            indented(ui, |ui| {
                 for (label, axis) in [("X", Vec3::X), ("Y", Vec3::Y), ("Z", Vec3::Z)] {
-                    if ui.small_button(label).on_hover_text("Normal along this axis").clicked() {
+                    if chip(ui, label).on_hover_text("Normal along this axis").clicked() {
                         *normal = axis;
                     }
                 }
@@ -1188,70 +1260,69 @@ pub(crate) fn integrate_panel(
         }
         IntegrateOver::Iso { attribute, level } => {
             let scalars: Vec<String> = attrs.iter().map(|a| a.0.clone()).collect();
-            ui.horizontal(|ui| {
+            form_row(ui, "Attribute", |ui| {
                 attribute_picker(ui, "integral iso attribute", &scalars, attribute);
-                ui.label("attribute");
             });
-            ui.horizontal(|ui| {
-                ui.label("level");
+            form_row(ui, "Level", |ui| {
                 let range = attribute.as_ref().and_then(|a| attrs.iter().find(|n| n.0 == *a)).map(|n| n.1);
                 let step = range.map_or(0.01, |(lo, hi)| ((hi - lo) / 200.0).max(1e-9));
-                ui.add(egui::DragValue::new(level).speed(step));
+                ui.add_sized([120.0, 28.0], egui::DragValue::new(level).speed(step));
             });
         }
     }
-    ui.separator();
     match result {
         None => {
-            if x.attribute.is_none() {
-                ui.weak("Choose a field.");
-            } else {
-                ui.weak("Nothing worked out yet.");
-            }
+            ui.add_space(4.0);
+            ui.weak(if x.attribute.is_none() { "Choose a field." } else { "Nothing worked out yet." });
         }
         Some(Err(e)) => {
-            ui.colored_label(egui::Color32::from_rgb(240, 100, 90), e);
+            ui.add_space(4.0);
+            notice(ui, Tone::Bad, &e, "");
         }
         Some(Ok(r)) => {
             let i = &r.integral;
-            let row = |ui: &mut egui::Ui, name: &str, value: String| {
-                ui.horizontal(|ui| {
-                    ui.label(name);
-                    ui.strong(value);
-                });
-            };
-            row(ui, if r.volume { "Volume" } else { "Area" }, number(i.measure));
-            row(ui, if r.volume { "Cells" } else { "Triangles" }, i.count.to_string());
+            section(ui, "Domain");
+            value_row(ui, if r.volume { "Volume" } else { "Area" }, &number(i.measure));
+            value_row(ui, if r.volume { "Cells" } else { "Triangles" }, &group_digits(i.count));
             if i.count == 0 {
                 ui.weak(format!("There is nothing of {} to integrate over.", r.over));
             }
-            egui::Grid::new("integral values").num_columns(3).show(ui, |ui| {
-                ui.weak("");
-                ui.weak("integral");
-                ui.weak("mean");
+            if section_copy(ui, "Result") {
+                ui.ctx().copy_text(r.text());
+            }
+            let weak = |ui: &mut egui::Ui, t: &str| ui.label(egui::RichText::new(t).small().color(ui.visuals().weak_text_color()));
+            egui::Grid::new("integral values").num_columns(3).striped(true).spacing(egui::vec2(14.0, 8.0)).show(ui, |ui| {
+                ui.label("");
+                for h in ["integral", "mean"] {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| weak(ui, h));
+                }
                 ui.end_row();
-                for ((name, total), mean) in r.names.iter().zip(&i.totals).zip(i.means()) {
+                let row = |ui: &mut egui::Ui, name: &str, total: f64, mean: f64| {
                     ui.label(name);
-                    ui.strong(number(*total));
-                    ui.label(number(mean));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(number(total)));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(number(mean)));
                     ui.end_row();
+                };
+                for ((name, total), mean) in r.names.iter().zip(&i.totals).zip(i.means()) {
+                    row(ui, name, *total, mean);
                 }
                 if let (Some(m), Some(mean)) = (i.magnitude, i.mean_magnitude()) {
-                    ui.label(format!("{} magnitude", r.attribute));
-                    ui.strong(number(m));
-                    ui.label(number(mean));
-                    ui.end_row();
+                    row(ui, &format!("|{}|", r.attribute), m, mean);
                 }
             });
             if let Some(flux) = i.flux {
-                row(ui, "Flux", number(flux));
+                ui.add_space(4.0);
+                value_row(ui, "Flux", &number(flux));
                 ui.weak(match &x.over {
                     IntegrateOver::Plane { .. } => "Positive towards where the normal points.",
                     _ => "Positive towards higher values of the attribute.",
                 });
             }
-            if ui.button("Copy numbers").on_hover_text("Copy the results as text for a spreadsheet").clicked() {
-                ui.ctx().copy_text(r.text());
+            if i.magnitude.is_some() {
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(format!("Mean of |{0}| is the mean speed, not |mean {0}|.", r.attribute)).small().color(ui.visuals().weak_text_color()),
+                );
             }
         }
     }

@@ -242,6 +242,47 @@ pub(crate) fn caption(ui: &mut egui::Ui, text: &str) {
     });
 }
 
+/// A section title with a rule and, at the right end, a button that copies the numbers under it. Returns whether
+/// it was clicked.
+pub(crate) fn section_copy(ui: &mut egui::Ui, title: &str) -> bool {
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(title).color(ui.visuals().weak_text_color()));
+        let size = egui::vec2(26.0, 26.0);
+        let y = ui.cursor().center().y;
+        let from = ui.cursor().left() + 4.0;
+        let to = ui.max_rect().right() - size.x - 6.0;
+        ui.painter().hline(from..=to, y, ui.visuals().widgets.noninteractive.bg_stroke);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+            let color = if response.hovered() { ui.visuals().strong_text_color() } else { ui.visuals().weak_text_color() };
+            let stroke = egui::Stroke::new(1.3, color);
+            let c = rect.center();
+            ui.painter().rect_stroke(egui::Rect::from_center_size(c + egui::vec2(2.0, -2.0), egui::vec2(10.0, 11.0)), 2.0, stroke, egui::StrokeKind::Middle);
+            ui.painter().rect_stroke(egui::Rect::from_center_size(c + egui::vec2(-2.0, 2.0), egui::vec2(10.0, 11.0)), 2.0, stroke, egui::StrokeKind::Middle);
+            response.on_hover_text("Copy these numbers as text").clicked()
+        })
+        .inner
+    })
+    .inner
+}
+
+/// A name on the left and its value on the right.
+pub(crate) fn value_row(ui: &mut egui::Ui, name: &str, value: &str) {
+    ui.horizontal(|ui| {
+        ui.label(name);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(value));
+    });
+}
+
+/// The colors the levels of an iso-surface are marked with, in turn.
+pub(crate) const LEVEL_COLORS: [egui::Color32; 4] = [
+    egui::Color32::from_rgb(80, 205, 175),
+    egui::Color32::from_rgb(240, 180, 70),
+    egui::Color32::from_rgb(120, 160, 245),
+    egui::Color32::from_rgb(235, 110, 150),
+];
+
 pub(crate) const GB: u64 = 1024 * 1024 * 1024;
 
 /// What the cache holds against its budget, both in GB: "1.52 / 2.0 GB".
