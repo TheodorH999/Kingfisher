@@ -118,7 +118,7 @@ fn dart_throwing(points: &[Vec3], b: &Bounds, radius: f32, target: usize, order:
     // Boxes so small that two points of one box are always nearer than `radius`: a box holds at most one taken point.
     let side = (radius / 3f32.sqrt()).max(f32::MIN_POSITIVE);
     let size = b.max - b.min;
-    let count = |a: usize| if size[a] > 0.0 { (((size[a] / side) as i64).min(i64::MAX / 4) + 1) } else { 1 };
+    let count = |a: usize| if size[a] > 0.0 { ((size[a] / side) as i64).min(i64::MAX / 4) + 1 } else { 1 };
     let (nx, ny, nz) = (count(0), count(1), count(2));
     let boxes = nx.saturating_mul(ny).saturating_mul(nz);
     let at = |p: Vec3| {

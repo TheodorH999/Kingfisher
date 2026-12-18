@@ -54,12 +54,15 @@ impl Subset {
     }
 
     /// The numbers (ascending) of the `count` items that are kept; `at` gives where each is.
-    fn keep(&self, count: usize, at: impl FnOnce() -> Vec<Vec3>) -> Arc<Vec<u32>> {
+    ///
+    /// `at` is asked for only if where they are matters (a box, or the spread pick): a reader that reads part of a
+    /// file takes the positions from it by themselves, before the rest. A result with none left is an error.
+    pub(crate) fn keep(&self, count: usize, what: &str, at: impl FnOnce() -> Result<Vec<Vec3>, LoadError>) -> Result<Arc<Vec<u32>>, LoadError> {
         let mut chosen = self.chosen.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(c) = chosen.as_ref().filter(|c| c.of == count) {
-            return c.keep.clone();
+            return check(c.keep.clone(), what);
         }
-        let places = at();
+        let places = if self.region.is_some() || matches!(self.thin, Thin::Spaced(2..)) { at()? } else { Vec::new() };
         let inside: Vec<u32> = match self.region {
             None => (0..count as u32).collect(),
             Some([lo, hi]) => (0..count as u32).filter(|&i| places[i as usize].cmpge(lo).all() && places[i as usize].cmple(hi).all()).collect(),
@@ -67,8 +70,10 @@ impl Subset {
         let keep: Vec<u32> = match self.thin {
             Thin::All | Thin::Every(0..=1) | Thin::Spaced(0..=1) => inside,
             Thin::Every(n) => kf_core::every_nth(inside.len(), n).into_iter().map(|k| inside[k as usize]).collect(),
+            Thin::Spaced(n) if self.region.is_none() => kf_core::spaced_sample(&places, n),
             Thin::Spaced(n) => {
                 let spots: Vec<Vec3> = inside.iter().map(|&i| places[i as usize]).collect();
+                drop(places);
                 kf_core::spaced_sample(&spots, n).into_iter().map(|k| inside[k as usize]).collect()
             }
         };
@@ -76,7 +81,7 @@ impl Subset {
         if chosen.is_none() {
             *chosen = Some(Chosen { of: count, keep: keep.clone() });
         }
-        keep
+        check(keep, what)
     }
 
     /// Leave out of a geometry what is not wanted (after a reader read all of it).
@@ -90,22 +95,20 @@ impl Subset {
         }
         match g {
             Geometry::Points(p) => {
-                let keep = self.keep(p.positions.len(), || p.positions.clone());
+                let keep = self.keep(p.positions.len(), "points", || Ok(p.positions.clone()))?;
                 *p = p.subset(&keep);
-                check(keep.len(), "points")
+                Ok(())
             }
             Geometry::Mesh(m) => match m.volume.clone() {
                 Some(v) => {
-                    let keep = self.keep(v.cell_count(), || v.centroids());
-                    check(keep.len(), "cells")?;
+                    let keep = self.keep(v.cell_count(), "cells", || Ok(v.centroids()))?;
                     let part = v.subset(&keep);
                     *m = part.surface(None);
                     m.volume = Some(Arc::new(part));
                     Ok(())
                 }
                 None => {
-                    let keep = self.keep(m.indices.len() / 3, || m.triangle_centers());
-                    check(keep.len(), "triangles")?;
+                    let keep = self.keep(m.indices.len() / 3, "triangles", || Ok(m.triangle_centers()))?;
                     *m = m.subset(&keep);
                     Ok(())
                 }
@@ -114,8 +117,8 @@ impl Subset {
     }
 }
 
-fn check(kept: usize, what: &str) -> Result<(), LoadError> {
-    if kept == 0 { Err(LoadError::Format(format!("no {what} are left in the part to read"))) } else { Ok(()) }
+fn check(keep: Arc<Vec<u32>>, what: &str) -> Result<Arc<Vec<u32>>, LoadError> {
+    if keep.is_empty() { Err(LoadError::Format(format!("no {what} are left in the part to read"))) } else { Ok(keep) }
 }
 
 #[cfg(test)]
@@ -134,7 +137,8 @@ mod tests {
 
     /// A cloud of a 10 x 10 x 10 lattice with one value, each point's number.
     fn cloud(shift: f32) -> String {
-        let mut s = "ply\nformat ascii 1.0\nelement vertex 1000\nproperty float x\nproperty float y\nproperty float z\nproperty float id\nend_header\n".to_string();
+        let mut s =
+            "ply\nformat ascii 1.0\nelement vertex 1000\nproperty float x\nproperty float y\nproperty float z\nproperty float id\nend_header\n".to_string();
         for i in 0..1000 {
             s += &format!("{} {} {} {i}\n", (i % 10) as f32 + shift, (i / 10 % 10) as f32, (i / 100) as f32);
         }
@@ -170,6 +174,64 @@ mod tests {
         // A box with nothing in it is an error, not an empty cloud.
         assert!(load_select(&path, &Select::all().with_subset(Subset::new(Some([Vec3::splat(50.0), Vec3::splat(60.0)]), Thin::All))).is_err());
         std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    /// A binary cloud of the same points as `cloud`, with a colour, as little or big endian.
+    fn binary_cloud(big: bool) -> Vec<u8> {
+        let order = if big { "binary_big_endian" } else { "binary_little_endian" };
+        let mut b = format!("ply\nformat {order} 1.0\nelement vertex 1000\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nproperty double id\nend_header\n").into_bytes();
+        for i in 0..1000u32 {
+            let xyz = [(i % 10) as f32, (i / 10 % 10) as f32, (i / 100) as f32 + (i % 7) as f32 * 0.01];
+            for v in xyz {
+                b.extend(if big { v.to_be_bytes() } else { v.to_le_bytes() });
+            }
+            b.extend([i as u8, 1, 2]);
+            b.extend(if big { (i as f64).to_be_bytes() } else { (i as f64).to_le_bytes() });
+        }
+        b
+    }
+
+    #[test]
+    fn a_binary_cloud_read_in_part_is_the_same_as_read_whole_and_cut() {
+        let region = Some([Vec3::new(-0.5, 1.5, -1.0), Vec3::new(6.5, 99.0, 99.0)]);
+        let thins = [Thin::All, Thin::Every(7), Thin::Spaced(5)];
+        for big in [false, true] {
+            let dir = std::env::temp_dir().join(format!("kf-io-part-{big}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("b.ply");
+            std::fs::write(&path, binary_cloud(big)).unwrap();
+            for region in [None, region] {
+                for thin in thins {
+                    let sub = Subset::new(region, thin);
+                    if sub.is_all() {
+                        continue;
+                    }
+                    // Streamed (what load_select does for a binary cloud) against the whole, then cut.
+                    let part = load_select(&path, &Select::all().with_subset(sub.clone())).unwrap();
+                    let mut whole = crate::ply::load(&path, &Select::all()).unwrap();
+                    Subset::new(region, thin).apply(&mut whole).unwrap();
+                    assert_eq!(part.positions(), whole.positions(), "{big} {region:?} {thin:?}");
+                    let (Geometry::Points(a), Geometry::Points(b)) = (&part, &whole) else { panic!("points") };
+                    assert_eq!(a.colors, b.colors);
+                    assert_eq!(
+                        a.attrs.iter().map(|x| (&x.name, &x.values)).collect::<Vec<_>>(),
+                        b.attrs.iter().map(|x| (&x.name, &x.values)).collect::<Vec<_>>()
+                    );
+                }
+            }
+            // Only some attributes, and a second frame that takes the first's points.
+            let select = Select::only(["id".to_string()]).with_subset(Subset::new(None, Thin::Spaced(4)));
+            let g = load_select(&path, &select).unwrap();
+            assert_eq!(g.attrs().len(), 1);
+            let f = load_frame_select(&path, &Topology::of(&g), &select).unwrap();
+            assert_eq!(f.positions, g.positions());
+            // A box with nothing in it, and a file that ends early, are errors.
+            assert!(load_select(&path, &Select::all().with_subset(Subset::new(Some([Vec3::splat(50.0), Vec3::splat(60.0)]), Thin::All))).is_err());
+            let bytes = std::fs::read(&path).unwrap();
+            std::fs::write(&path, &bytes[..bytes.len() - 5]).unwrap();
+            assert!(load_select(&path, &Select::all().with_subset(Subset::new(None, Thin::Every(3)))).is_err());
+            std::fs::remove_dir_all(&dir).ok();
+        }
     }
 
     #[test]

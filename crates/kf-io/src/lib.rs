@@ -205,6 +205,7 @@ fn read_raw(path: &Path, select: &Select) -> Result<Geometry, LoadError> {
     // (The readers of cases choose among the fields, which the scan lists by their name without the component: what they
     // read is what is wanted.)
     let chooses_itself = foam::case_of(path).is_some() || ensight::case_of(path).is_some();
+    let mut part_read = false;
     let mut g = if foam::case_of(path).is_some() {
         foam::load(path, select)
     } else if ensight::case_of(path).is_some() {
@@ -214,7 +215,14 @@ fn read_raw(path: &Path, select: &Select) -> Result<Geometry, LoadError> {
     } else {
         match ext.as_str() {
             "stl" => stl::load(path),
-            "ply" => ply::load(path, select),
+            "ply" => match ply::load_part(path, select)? {
+                // (A reader that read only the part has done what the subset does.)
+                Some(g) => {
+                    part_read = true;
+                    Ok(g)
+                }
+                None => ply::load(path, select),
+            },
             "obj" => obj::load(path),
             "msh" => gmsh::load(path),
             "su2" => su2::load(path),
@@ -226,7 +234,9 @@ fn read_raw(path: &Path, select: &Select) -> Result<Geometry, LoadError> {
     if !chooses_itself {
         select.apply(&mut g);
     }
-    select.subset.apply(&mut g)?;
+    if !part_read {
+        select.subset.apply(&mut g)?;
+    }
     Ok(g)
 }
 

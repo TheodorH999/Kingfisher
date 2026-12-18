@@ -179,6 +179,66 @@ fn color_byte(v: f64, ty: Ty) -> u8 {
     if matches!(ty, Ty::F32 | Ty::F64) { (v * 255.0).round().clamp(0.0, 255.0) as u8 } else { v.clamp(0.0, 255.0) as u8 }
 }
 
+/// Offset and type of red, green, blue and (if there) alpha.
+type Colour = ((usize, Ty), (usize, Ty), (usize, Ty), Option<(usize, Ty)>);
+
+/// Where in a record of the vertex element each thing is.
+struct Layout {
+    x: (usize, Ty),
+    y: (usize, Ty),
+    z: (usize, Ty),
+    color: Option<Colour>,
+    /// The other numeric properties that are read: name, offset, type.
+    cols: Vec<(String, usize, Ty)>,
+}
+
+impl Layout {
+    fn of(el: &Element, select: &crate::Select) -> Result<Layout, LoadError> {
+        let mut offs = [None; 7]; // x y z r g b a -> (offset, ty)
+        let mut cols = vec![];
+        let mut o = 0;
+        for p in &el.props {
+            let slot = match p.role {
+                Role::X => 0,
+                Role::Y => 1,
+                Role::Z => 2,
+                Role::R => 3,
+                Role::G => 4,
+                Role::B => 5,
+                Role::A => 6,
+                _ => 9,
+            };
+            if slot < 7 {
+                offs[slot] = Some((o, p.ty));
+            }
+            // Every other scalar property becomes an attribute.
+            if p.role == Role::Other && select.wants(&p.name) {
+                cols.push((p.name.clone(), o, p.ty));
+            }
+            o += p.ty.size();
+        }
+        let (Some(x), Some(y), Some(z)) = (offs[0], offs[1], offs[2]) else { return err("vertex lacks x/y/z") };
+        let color = if let (Some(r), Some(g), Some(b)) = (offs[3], offs[4], offs[5]) { Some((r, g, b, offs[6])) } else { None };
+        Ok(Layout { x, y, z, color, cols })
+    }
+
+    #[inline]
+    fn position(&self, rec: &[u8], be: bool) -> Vec3 {
+        Vec3::new(self.x.1.read(&rec[self.x.0..], be) as f32, self.y.1.read(&rec[self.y.0..], be) as f32, self.z.1.read(&rec[self.z.0..], be) as f32)
+    }
+
+    #[inline]
+    fn color_of(&self, rec: &[u8], be: bool) -> Option<[u8; 4]> {
+        let (r, g, b, a) = self.color?;
+        Some([
+            color_byte(r.1.read(&rec[r.0..], be), r.1),
+            color_byte(g.1.read(&rec[g.0..], be), g.1),
+            color_byte(b.1.read(&rec[b.0..], be), b.1),
+            a.map_or(255, |a| color_byte(a.1.read(&rec[a.0..], be), a.1)),
+        ])
+    }
+}
+
 fn fan(out: &mut Vec<u32>, poly: &[u32]) {
     for i in 1..poly.len().saturating_sub(1) {
         out.extend_from_slice(&[poly[0], poly[i], poly[i + 1]]);
@@ -187,6 +247,104 @@ fn fan(out: &mut Vec<u32>, poly: &[u32]) {
 
 pub fn load(path: &Path, select: &crate::Select) -> Result<Geometry, LoadError> {
     parse_with(&std::fs::read(path)?, select)
+}
+
+/// How much of the start of a file is looked at for the header.
+const HEAD: u64 = 1 << 20;
+/// How many bytes of records are read at a time.
+const CHUNK: usize = 4 << 20;
+
+/// Reads only the part of a binary point cloud that the subset keeps, without the rest of the file ever being in
+/// memory: the records are read in chunks, and the ones that are kept are all that is held. `None` if this file is not
+/// one for that (ascii, or with faces) and the whole of it is to be read.
+pub fn load_part(path: &Path, select: &crate::Select) -> Result<Option<Geometry>, LoadError> {
+    use std::io::{Read, Seek, SeekFrom};
+    if select.subset.is_all() {
+        return Ok(None);
+    }
+    let mut file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    let mut head = vec![0u8; len.min(HEAD) as usize];
+    file.read_exact(&mut head)?;
+    let Ok((format, elements, body)) = parse_header(&head) else { return Ok(None) };
+    drop(head);
+    if format == Format::Ascii || elements.iter().any(|e| e.name == "face" && e.count > 0) {
+        return Ok(None);
+    }
+    let be = format == Format::Be;
+    // The vertex element, and where it starts: what is before it must be records of a fixed size.
+    let mut start = body as u64;
+    let mut found = None;
+    for el in &elements {
+        if el.name == "vertex" {
+            found = Some(el);
+            break;
+        }
+        if el.props.iter().any(|p| p.list_count.is_some()) {
+            return Ok(None);
+        }
+        let stride: usize = el.props.iter().map(|p| p.ty.size()).sum();
+        start = (stride as u64).checked_mul(el.count as u64).and_then(|n| n.checked_add(start)).ok_or_else(|| LoadError::Format("size overflow".into()))?;
+    }
+    let Some(el) = found else { return Ok(None) };
+    if el.props.iter().any(|p| p.list_count.is_some()) {
+        return Ok(None);
+    }
+    let layout = Layout::of(el, select)?;
+    let stride: usize = el.props.iter().map(|p| p.ty.size()).sum();
+    let total = (stride as u64).checked_mul(el.count as u64).ok_or_else(|| LoadError::Format("size overflow".into()))?;
+    if start.checked_add(total).is_none_or(|end| end > len) {
+        return err("truncated 'vertex' data");
+    }
+
+    // Visits the records numbered by `keep` (ascending; all if `None`), a chunk of records at a time; the chunks with
+    // none of them are not read.
+    let mut visit = |keep: Option<&[u32]>, f: &mut dyn FnMut(&[u8])| -> Result<(), LoadError> {
+        let per = (CHUNK / stride).max(1);
+        let mut buf = vec![0u8; per * stride];
+        let (mut first, mut next) = (0usize, 0usize);
+        while first < el.count {
+            let n = per.min(el.count - first);
+            let wanted = match keep {
+                None => true,
+                Some(k) => k.get(next).is_some_and(|&i| (i as usize) < first + n),
+            };
+            if wanted {
+                file.seek(SeekFrom::Start(start + (first * stride) as u64))?;
+                file.read_exact(&mut buf[..n * stride])?;
+                match keep {
+                    None => buf[..n * stride].chunks_exact(stride).for_each(&mut *f),
+                    Some(k) => {
+                        while let Some(&i) = k.get(next).filter(|&&i| (i as usize) < first + n) {
+                            let at = (i as usize - first) * stride;
+                            f(&buf[at..at + stride]);
+                            next += 1;
+                        }
+                    }
+                }
+            }
+            first += n;
+        }
+        Ok(())
+    };
+
+    let keep = select.subset.keep(el.count, "points", || {
+        let mut places = Vec::with_capacity(el.count);
+        visit(None, &mut |rec| places.push(layout.position(rec, be)))?;
+        Ok(places)
+    })?;
+    let mut positions = Vec::with_capacity(keep.len());
+    let mut colors = Vec::with_capacity(if layout.color.is_some() { keep.len() } else { 0 });
+    let mut columns: Vec<Vec<f32>> = layout.cols.iter().map(|_| Vec::with_capacity(keep.len())).collect();
+    visit(Some(&keep), &mut |rec| {
+        positions.push(layout.position(rec, be));
+        colors.extend(layout.color_of(rec, be));
+        for (column, &(_, off, ty)) in columns.iter_mut().zip(&layout.cols) {
+            column.push(ty.read(&rec[off..], be) as f32);
+        }
+    })?;
+    let attrs = layout.cols.iter().zip(columns).map(|((name, _, _), values)| Attribute::new(name.clone(), values)).collect();
+    Ok(Some(Geometry::Points(PointCloud { positions, colors: layout.color.is_some().then_some(colors), attrs })))
 }
 
 #[cfg(test)]
@@ -231,55 +389,24 @@ fn read_binary(d: &[u8], be: bool, elements: &[Element], out: &mut Out) -> Resul
             }
             if el.name == "vertex" {
                 out.saw_vertex = true;
-                let mut offs = [None; 7]; // x y z r g b a -> (offset, ty)
-                let mut o = 0;
-                for p in &el.props {
-                    let slot = match p.role {
-                        Role::X => 0,
-                        Role::Y => 1,
-                        Role::Z => 2,
-                        Role::R => 3,
-                        Role::G => 4,
-                        Role::B => 5,
-                        Role::A => 6,
-                        _ => 9,
-                    };
-                    if slot < 7 {
-                        offs[slot] = Some((o, p.ty));
-                    }
-                    o += p.ty.size();
-                }
-                let (Some(x), Some(y), Some(z)) = (offs[0], offs[1], offs[2]) else { return err("vertex lacks x/y/z") };
-                let color = if let (Some(r), Some(g), Some(b)) = (offs[3], offs[4], offs[5]) { Some((r, g, b, offs[6])) } else { None };
-                // Every other scalar property becomes an attribute.
+                let layout = Layout::of(el, &out.select)?;
                 let base = out.attrs.len();
-                let mut cols: Vec<(usize, Ty)> = vec![];
-                let mut off = 0;
-                for p in &el.props {
-                    if p.role == Role::Other && out.select.wants(&p.name) {
-                        out.attrs.push((p.name.clone(), Vec::with_capacity(el.count)));
-                        cols.push((off, p.ty));
-                    }
-                    off += p.ty.size();
+                for (name, _, _) in &layout.cols {
+                    out.attrs.push((name.clone(), Vec::with_capacity(el.count)));
                 }
                 out.positions.reserve(el.count);
-                if color.is_some() {
+                if layout.color.is_some() {
                     out.colors.reserve(el.count);
                     out.has_color = true;
                 }
                 for i in 0..el.count {
                     let rec = &d[pos + i * stride..pos + (i + 1) * stride];
-                    out.positions.push(Vec3::new(x.1.read(&rec[x.0..], be) as f32, y.1.read(&rec[y.0..], be) as f32, z.1.read(&rec[z.0..], be) as f32));
-                    for (k, &(off, ty)) in cols.iter().enumerate() {
+                    out.positions.push(layout.position(rec, be));
+                    for (k, &(_, off, ty)) in layout.cols.iter().enumerate() {
                         out.attrs[base + k].1.push(ty.read(&rec[off..], be) as f32);
                     }
-                    if let Some((r, g, b, a)) = color {
-                        out.colors.push([
-                            color_byte(r.1.read(&rec[r.0..], be), r.1),
-                            color_byte(g.1.read(&rec[g.0..], be), g.1),
-                            color_byte(b.1.read(&rec[b.0..], be), b.1),
-                            a.map_or(255, |a| color_byte(a.1.read(&rec[a.0..], be), a.1)),
-                        ]);
+                    if let Some(c) = layout.color_of(rec, be) {
+                        out.colors.push(c);
                     }
                 }
             }

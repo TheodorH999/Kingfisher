@@ -189,3 +189,15 @@ fn a_legacy_vtk_attribute_with_a_component_count_beyond_counting_is_an_error_whe
     assert!(load_select(&path, &Select::only(["q".to_string()])).is_err());
     assert!(started.elapsed().as_secs() < 5);
 }
+
+#[test]
+fn a_binary_cloud_that_claims_more_points_than_it_holds_is_an_error_when_part_of_it_is_read() {
+    let mut bytes =
+        b"ply\nformat binary_little_endian 1.0\nelement vertex 4000000000\nproperty float x\nproperty float y\nproperty float z\nend_header\n".to_vec();
+    bytes.extend([0u8; 48]);
+    let path = write("claims-more.ply", &bytes);
+    let part = Select::all().with_subset(Subset::new(None, Thin::Every(10)));
+    assert!(load(&path).is_err());
+    assert!(load_select(&path, &part).is_err());
+    assert!(load_select(&path, &Select::all().with_subset(Subset::new(None, Thin::Spaced(10)))).is_err());
+}
