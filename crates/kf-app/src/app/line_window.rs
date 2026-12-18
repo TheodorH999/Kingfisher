@@ -195,9 +195,6 @@ impl App {
                         if plot.view != line_plot::TimeView::Now {
                             ui.add(egui::DragValue::new(&mut plot.keep).range(1..=line_plot::MAX_KEPT).prefix("last ").suffix(" times"))
                                 .on_hover_text("How many times are shown, the nearest to the current one. They are what the line had when the timeline was there: play or step through the frames, or sample all of them");
-                            if ui.button("Forget").on_hover_text("Clear the times kept").clicked() {
-                                plot.history.clear();
-                            }
                             match plot.sweep.as_ref().map(|s| (s.target, s.of)) {
                                 Some((at, of)) => {
                                     ui.label(format!("Sampling frame {} of {of}", at + 1));
