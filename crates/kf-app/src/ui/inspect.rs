@@ -294,7 +294,7 @@ pub(crate) fn plot_panel(ui: &mut egui::Ui, session: &mut Session) {
     });
     ui.separator();
     let avail = ui.available_rect_before_wrap();
-    let left_width = if plot.traces.iter().any(|t| !t.particle) { 250.0_f32.min(avail.width() * 0.4) } else { 0.0 };
+    let left_width = if plot.traces.iter().any(|t| !t.particle) { 165.0_f32.min(avail.width() * 0.4) } else { 0.0 };
     let left = egui::Rect::from_min_max(avail.min, egui::pos2(avail.min.x + left_width, avail.max.y));
     let right = egui::Rect::from_min_max(egui::pos2(avail.min.x + left_width + if left_width > 0.0 { 12.0 } else { 0.0 }, avail.min.y), avail.max);
     ui.advance_cursor_after_rect(avail);
