@@ -387,6 +387,30 @@ pub(crate) fn section_head(ui: &mut egui::Ui, key: &str, title: &str, default_op
     open
 }
 
+/// A statistic or series that is shown or hidden by clicking it: a rounded outline in its color, a dot that is filled
+/// while it is shown, and its name.
+pub(crate) fn stat_chip(ui: &mut egui::Ui, on: &mut bool, color: egui::Color32, text: &str, hint: &str) -> egui::Response {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let galley = ui.painter().layout_no_wrap(text.to_string(), font, ui.visuals().text_color());
+    let (rect, mut response) = ui.allocate_exact_size(egui::vec2(galley.size().x + 40.0, 28.0), egui::Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    let (fill, border) =
+        if *on { (color.gamma_multiply(0.16), color.gamma_multiply(0.85)) } else { (egui::Color32::TRANSPARENT, egui::Color32::from_gray(75)) };
+    let radius = rect.height() / 2.0;
+    ui.painter().rect(rect, radius, fill, egui::Stroke::new(1.0, border), egui::StrokeKind::Inside);
+    let dot = egui::pos2(rect.left() + 15.0, rect.center().y);
+    if *on {
+        ui.painter().circle_filled(dot, 5.0, color);
+    } else {
+        ui.painter().circle_stroke(dot, 4.5, egui::Stroke::new(1.4, color.gamma_multiply(0.8)));
+    }
+    ui.painter().galley(egui::pos2(rect.left() + 28.0, rect.center().y - galley.size().y / 2.0), galley, ui.visuals().text_color());
+    response.on_hover_text(hint)
+}
+
 pub(crate) const GB: u64 = 1024 * 1024 * 1024;
 
 /// What the cache holds against its budget, both in GB: "1.52 / 2.0 GB".

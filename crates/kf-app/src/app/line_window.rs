@@ -90,15 +90,41 @@ impl App {
             let ruler_name = self.session.rulers.iter().find(|r| r.id == plot.ruler).map(|r| r.name.clone()).unwrap_or_default();
             let notation = plot.spec.datasets.first().and_then(|id| self.session.datasets.iter().find(|d| d.id == *id)).map_or(Notation::Auto, |d| d.notation);
             let mut save = false;
+            let mut load = false;
+            let mut fit = false;
             let mut close = false;
             ui.push_id(("line plot", number), |ui| {
                 ui.horizontal(|ui| {
-                    ui.strong("Plot over line");
+                    ui.label(egui::RichText::new("Plot over line").size(16.0).strong());
+                    ui.label(egui::RichText::new("along").color(ui.visuals().weak_text_color()));
+                    ui.label(egui::RichText::new(format!("{ruler_name} {}", notation.short((b - a).length()))).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         close = crate::ui::x_button(ui, crate::ui::XKind::Close).on_hover_text("Close this plot").clicked();
+                        crate::ui::ghost_menu_button(ui, crate::ui::Ghost::More, |ui| {
+                            if ui.button("Load reference\u{2026}").on_hover_text("A table of numbers (csv, txt or dat) to draw dashed over the curves").clicked() {
+                                load = true;
+                                ui.close();
+                            }
+                            if ui.add_enabled(plot.reference.is_some(), egui::Button::new("Remove reference")).clicked() {
+                                plot.reference = None;
+                                ui.close();
+                            }
+                            if ui.add_enabled(!plot.samples.curves.is_empty(), egui::Button::new("Save CSV\u{2026}")).clicked() {
+                                save = true;
+                                ui.close();
+                            }
+                        });
                     });
                 });
-                egui::CollapsingHeader::new("Settings").default_open(true).show(ui, |ui| {
+                ui.separator();
+                let avail = ui.available_rect_before_wrap();
+                let left_width = 290.0_f32.min(avail.width() * 0.45);
+                let left = egui::Rect::from_min_max(avail.min, egui::pos2(avail.min.x + left_width, avail.max.y));
+                let right = egui::Rect::from_min_max(egui::pos2(avail.min.x + left_width + 12.0, avail.min.y), avail.max);
+                ui.advance_cursor_after_rect(avail);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
+                    egui::ScrollArea::vertical().id_salt("line controls").show(ui, |ui| {
+                    {
                     ui.horizontal(|ui| {
                         ui.label(format!("{ruler_name}, length {}", notation.short((b - a).length())));
                         ui.add(egui::DragValue::new(&mut plot.spec.count).range(2..=20000).prefix("samples "));
@@ -151,10 +177,9 @@ impl App {
                             ui.add(egui::DragValue::new(&mut plot.spec.reach).range(0.1..=20.0).speed(0.05).prefix("reach "));
                         });
                     }
-                    ui.horizontal(|ui| {
-                        if ui.button("Load reference…").on_hover_text("A table of numbers (csv, txt or dat) to draw dashed over the curves").clicked()
-                            && let Some(path) = rfd::FileDialog::new().add_filter("Table", &["csv", "txt", "dat"]).pick_file()
-                        {
+                    if load {
+                        load = false;
+                        if let Some(path) = rfd::FileDialog::new().add_filter("Table", &["csv", "txt", "dat"]).pick_file() {
                             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                             match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| line_plot::parse_table(&name, &t)) {
                                 Ok(mut r) => {
@@ -165,11 +190,7 @@ impl App {
                                 Err(e) => plot.problem = Some(e),
                             }
                         }
-                        if plot.reference.is_some() && ui.button("Remove reference").clicked() {
-                            plot.reference = None;
-                        }
-                        save = ui.add_enabled(!plot.samples.curves.is_empty(), egui::Button::new("Save CSV…")).clicked();
-                    });
+                    }
                     if let Some(p) = &plot.problem {
                         ui.colored_label(egui::Color32::LIGHT_RED, p);
                     }
@@ -247,8 +268,10 @@ impl App {
                             }
                         }
                     });
+                    }
+                    });
                 });
-                ui.separator();
+                let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(right));
                 if plot.view == line_plot::TimeView::Waterfall {
                     let count = plot.spec.datasets.len();
                     line_plot::draw_waterfall(ui, &mut plot, count, notation);
@@ -259,6 +282,12 @@ impl App {
                     if plot.samples.curves.is_empty() {
                         ui.weak("Choose data and attributes to plot.");
                     }
+                    let missed = !plot.samples.curves.is_empty() && plot.samples.curves.iter().all(|c| c.values.iter().all(|v| v.is_nan()));
+                    if missed {
+                        ui.add_space(6.0);
+                        crate::ui::notice(ui, crate::ui::Tone::Warn, &format!("{ruler_name} doesn't pass through the data"), "Drag its ends into the data, or fit it to the data.");
+                        fit = ui.button("Fit line to data").clicked();
+                    }
                 }
             });
             if save {
@@ -268,6 +297,18 @@ impl App {
                         Ok(()) => format!("Saved the values along the line to {}", path.display()),
                         Err(e) => format!("Could not save the values: {e}"),
                     };
+                }
+            }
+            if fit && let Some(bb) = plot.spec.datasets.first().and_then(|id| self.session.selection_bounds(Some(*id), None, None)) {
+                let size = bb.max - bb.min;
+                let axis = (0..3).max_by(|&i, &j| size[i].total_cmp(&size[j])).unwrap_or(0);
+                let mut p = (bb.min + bb.max) * 0.5;
+                let mut q = p;
+                p[axis] = bb.min[axis];
+                q[axis] = bb.max[axis];
+                if let Some(r) = self.session.rulers.iter_mut().find(|r| r.id == plot.ruler) {
+                    r.a = p;
+                    r.b = q;
                 }
             }
             if close {

@@ -204,8 +204,12 @@ pub(crate) fn plot_panel(ui: &mut egui::Ui, session: &mut Session) {
     let drawn = plot.traces.iter().any(|t| t.particle) || plot.quantiles || plot.parts.contains(&true);
     let any_rows = series.iter().any(|s| s.rows.iter().any(Option::is_some));
     ui.horizontal_wrapped(|ui| {
-        ui.strong("Plot over time");
+        ui.label(egui::RichText::new("Plot over time").size(16.0).strong());
+        ui.label(egui::RichText::new("of").color(ui.visuals().weak_text_color()));
         for (i, t) in plot.traces.iter().enumerate() {
+            if let Some(d) = session.datasets.iter().find(|d| d.id == t.ds) {
+                icon(ui, dataset_icon(d));
+            }
             let text = egui::RichText::new(&names[i]);
             ui.label(if many { text.color(TRACE_COLORS[t.slot % TRACE_COLORS.len()]) } else { text });
             if many && crate::ui::x_button(ui, crate::ui::XKind::Delete).on_hover_text("Take it out of the plot").clicked() {
@@ -264,7 +268,7 @@ pub(crate) fn plot_panel(ui: &mut egui::Ui, session: &mut Session) {
                     {
                         calculate = true;
                     }
-                    ui.weak(format!("{known} of {total} frames"));
+                    ui.weak(format!("{known} of {total} frames read"));
                 }
             }
         }
@@ -276,33 +280,55 @@ pub(crate) fn plot_panel(ui: &mut egui::Ui, session: &mut Session) {
             if crate::ui::x_button(ui, crate::ui::XKind::Close).on_hover_text("Close the plot").clicked() {
                 open = false;
             }
-            if ui
-                .add_enabled(drawn && any_rows, egui::Button::new("Save CSV"))
-                .on_hover_text("The curves shown, a row per frame. Frames that are not in the plot yet are left empty: \"Calculate all\" reads them.")
-                .clicked()
-            {
-                save = true;
-            }
+            ghost_menu_button(ui, Ghost::More, |ui| {
+                if ui
+                    .add_enabled(drawn && any_rows, egui::Button::new("Save CSV\u{2026}"))
+                    .on_hover_text("The curves shown, a row per frame. Frames that are not in the plot yet are left empty: \"Calculate all\" reads them.")
+                    .clicked()
+                {
+                    save = true;
+                    ui.close();
+                }
+            });
         });
     });
-    if plot.traces.iter().any(|t| !t.particle) {
-        ui.horizontal(|ui| {
-            ui.label("Show");
+    ui.separator();
+    let avail = ui.available_rect_before_wrap();
+    let left_width = if plot.traces.iter().any(|t| !t.particle) { 250.0_f32.min(avail.width() * 0.4) } else { 0.0 };
+    let left = egui::Rect::from_min_max(avail.min, egui::pos2(avail.min.x + left_width, avail.max.y));
+    let right = egui::Rect::from_min_max(egui::pos2(avail.min.x + left_width + if left_width > 0.0 { 12.0 } else { 0.0 }, avail.min.y), avail.max);
+    ui.advance_cursor_after_rect(avail);
+    if left_width > 0.0 {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
+            ui.label(egui::RichText::new("Show").color(ui.visuals().weak_text_color()));
             for (part, name, hint) in PLOT_PARTS {
-                let text = egui::RichText::new(name);
-                ui.checkbox(&mut plot.parts[part], if many { text } else { text.color(plot_color(part)) }).on_hover_text(hint);
+                stat_chip(ui, &mut plot.parts[part], plot_color(part), name, hint);
             }
-            ui.separator();
-            let text = egui::RichText::new("quantiles");
-            ui.checkbox(&mut plot.quantiles, if many { text } else { text.color(QUANTILE_COLOR) })
-                .on_hover_text("A pair of curves: this share of the points lies below the lower one, and the same share above the upper one");
-            ui.add_enabled(plot.quantiles, egui::DragValue::new(&mut plot.quantile).range(1..=50).speed(0.2).suffix(" %"))
-                .on_hover_text("25 %: the quartiles. 10 %: the deciles. 1 %: the 1st and 99th percentile. 50 %: the median.");
-            if many {
-                ui.weak("solid: mean, dashed: max and min, dotted: sum and quantiles");
-            }
+            ui.horizontal(|ui| {
+                stat_chip(
+                    ui,
+                    &mut plot.quantiles,
+                    QUANTILE_COLOR,
+                    "quantiles",
+                    "A pair of curves: this share of the points lies below the lower one, and the same share above the upper one",
+                );
+                ui.add_enabled(plot.quantiles, egui::DragValue::new(&mut plot.quantile).range(1..=50).speed(0.2).suffix(" %"))
+                    .on_hover_text("25 %: the quartiles. 10 %: the deciles. 1 %: the 1st and 99th percentile. 50 %: the median.");
+            });
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(if many {
+                    "Click a statistic to show or hide it. Solid: mean, dashed: max and min, dotted: sum and quantiles."
+                } else {
+                    "Click a statistic to show or hide it."
+                })
+                .small()
+                .color(ui.visuals().weak_text_color()),
+            );
         });
     }
+    let mut right_ui = ui.new_child(egui::UiBuilder::new().max_rect(right));
+    let ui = &mut right_ui;
     let cursor = session.timeline.current_time();
     let mut go_to = None;
     let curves = plot_curves(plot, &names);
