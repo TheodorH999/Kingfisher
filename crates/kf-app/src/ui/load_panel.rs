@@ -202,7 +202,7 @@ pub(super) fn data_to_load(ui: &mut egui::Ui, d: &mut Dataset, (bounds, points):
         ui.add_space(2.0);
         let gap = ui.spacing().item_spacing.x;
         let width = ((ui.available_width() - gap) / 2.0).floor();
-        egui::ScrollArea::vertical().id_salt(("data rows", d.id)).max_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
+        {
             for pair in rows.chunks(2) {
                 ui.horizontal(|ui| {
                     for (label, parts, vector) in pair {
@@ -221,7 +221,7 @@ pub(super) fn data_to_load(ui: &mut egui::Ui, d: &mut Dataset, (bounds, points):
                     }
                 });
             }
-        });
+        }
 
         // A modifier that works on an attribute that will not be read does nothing.
         let unread: Vec<(&'static str, String)> = d
