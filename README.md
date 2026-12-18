@@ -147,7 +147,7 @@ Floating windows (Render, shortcuts, background, history, the add menus) close o
 - Volume rendering samples the cells on a regular grid (256 along the longest side by default), so smaller cells are lost; every new frame of a sequence is sampled again. Translucent surfaces and overlapping volumes do not blend exactly with it, and a click picks the cell on the outer surface.
 - There is no HDF5 support yet, and of the VTK XML family `.vtu`, `.vtp`, `.vti`, `.vts`, `.vtr`, `.pvtu`, `.pvtp`, `.pvti`, `.pvts` and `.pvtr` are read (LZ4 and LZMA compression are not understood). Structured grids are kept as their dimensions and drawn as cells (200³ points load in 0.15 s and 290 MB).
 
-- Reading files you did not make: the readers are written in Rust without `unsafe`, check the sizes a file declares against what it holds, and limit what they inflate, but a single honest file can still be larger than your memory. See the [security overview](docs/security-overview.md).
+- Reading files you did not make: the readers are written in Rust without `unsafe`, check the sizes a file declares against what it holds, and limit what they inflate, but a single honest file can still be larger than your memory.
 
 ## Development
 
