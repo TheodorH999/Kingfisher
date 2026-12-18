@@ -98,6 +98,13 @@ impl App {
                     ui.label(egui::RichText::new("Plot over line").size(16.0).strong());
                     ui.label(egui::RichText::new("along").color(ui.visuals().weak_text_color()));
                     ui.label(egui::RichText::new(format!("{ruler_name} {}", notation.short((b - a).length()))).strong());
+                    ui.label(egui::RichText::new("through").color(ui.visuals().weak_text_color()));
+                    for id in &plot.spec.datasets {
+                        if let Some(d) = self.session.datasets.iter().find(|d| d.id == *id) {
+                            crate::ui::icon(ui, crate::ui::dataset_icon(d));
+                            ui.label(&d.name);
+                        }
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         close = crate::ui::x_button(ui, crate::ui::XKind::Close).on_hover_text("Close this plot").clicked();
                         crate::ui::ghost_menu_button(ui, crate::ui::Ghost::More, |ui| {
@@ -124,154 +131,178 @@ impl App {
                 ui.advance_cursor_after_rect(avail);
                 ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
                     egui::ScrollArea::vertical().id_salt("line controls").show(ui, |ui| {
-                    {
-                    ui.horizontal(|ui| {
-                        ui.label(format!("{ruler_name}, length {}", notation.short((b - a).length())));
-                        ui.add(egui::DragValue::new(&mut plot.spec.count).range(2..=20000).prefix("samples "));
-                    });
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("Data:");
-                        for d in &self.session.datasets {
-                            let mut on = plot.spec.datasets.contains(&d.id);
-                            if ui.checkbox(&mut on, &d.name).changed() {
-                                if on {
-                                    plot.spec.datasets.push(d.id);
-                                } else {
-                                    plot.spec.datasets.retain(|x| *x != d.id);
+                        let weak = ui.visuals().weak_text_color();
+                        let mut names: Vec<String> = vec![];
+                        for id in &plot.spec.datasets {
+                            for n in self.session.line_attributes(*id) {
+                                if !names.contains(&n) {
+                                    names.push(n);
                                 }
                             }
                         }
-                    });
-                    let mut names: Vec<String> = vec![];
-                    for id in &plot.spec.datasets {
-                        for n in self.session.line_attributes(*id) {
-                            if !names.contains(&n) {
-                                names.push(n);
-                            }
-                        }
-                    }
-                    egui::ScrollArea::vertical().id_salt("line attributes").max_height(70.0).show(ui, |ui| {
+                        ui.label(egui::RichText::new("Series").color(weak));
                         ui.horizontal_wrapped(|ui| {
-                            for n in &names {
-                                let mut on = plot.spec.attributes.contains(n);
-                                if ui.checkbox(&mut on, n).changed() {
-                                    if on {
-                                        plot.spec.attributes.push(n.clone());
-                                    } else {
-                                        plot.spec.attributes.retain(|x| x != n);
-                                    }
+                            let mut remove = None;
+                            for (i, n) in plot.spec.attributes.iter().enumerate() {
+                                let mut on = true;
+                                let color = line_plot::COLORS[i % line_plot::COLORS.len()];
+                                crate::ui::stat_chip(ui, &mut on, color, n, "Click to remove it from the plot");
+                                if !on {
+                                    remove = Some(i);
                                 }
                             }
-                        });
-                    });
-                    let loose = plot.spec.datasets.iter().any(|id| !self.session.line_is_volume(*id));
-                    if loose {
-                        ui.horizontal(|ui| {
-                            ui.label("Particles and surfaces:");
-                            crate::ui::combo_id("line method")
-                                .selected_text(if plot.spec.method == kf_core::compare::Method::Nearest { "nearest" } else { "average" })
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut plot.spec.method, kf_core::compare::Method::Nearest, "nearest");
-                                    ui.selectable_value(&mut plot.spec.method, kf_core::compare::Method::Average, "average");
-                                });
-                            ui.add(egui::DragValue::new(&mut plot.spec.reach).range(0.1..=20.0).speed(0.05).prefix("reach "));
-                        });
-                    }
-                    if load {
-                        load = false;
-                        if let Some(path) = rfd::FileDialog::new().add_filter("Table", &["csv", "txt", "dat"]).pick_file() {
-                            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                            match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| line_plot::parse_table(&name, &t)) {
-                                Ok(mut r) => {
-                                    r.path = Some(path.clone());
-                                    plot.reference = Some(r);
-                                    plot.problem = None;
-                                }
-                                Err(e) => plot.problem = Some(e),
+                            if let Some(i) = remove {
+                                plot.spec.attributes.remove(i);
                             }
-                        }
-                    }
-                    if let Some(p) = &plot.problem {
-                        ui.colored_label(egui::Color32::LIGHT_RED, p);
-                    }
-                    if let Some(r) = &mut plot.reference {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.weak(&r.name);
-                            for (label, column) in [("x", &mut r.x_column), ("y", &mut r.y_column)] {
-                                crate::ui::combo_id(("reference", label))
-                                    .selected_text(format!("{label}: {}", r.columns.get(*column).map_or("-", |c| c.as_str())))
-                                    .show_ui(ui, |ui| {
-                                        for (i, c) in r.columns.iter().enumerate() {
-                                            ui.selectable_value(column, i, c);
+                            let add = ui.add(egui::Button::new(egui::RichText::new("+ Add").color(ui.visuals().hyperlink_color)).frame(false));
+                            let ids: Vec<u64> = self.session.datasets.iter().map(|d| d.id).collect();
+                            egui::Popup::menu(&add).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                                ui.set_min_width(180.0);
+                                if ids.len() > 1 {
+                                    ui.label(egui::RichText::new("Data").color(weak));
+                                    for d in &self.session.datasets {
+                                        let mut on = plot.spec.datasets.contains(&d.id);
+                                        if ui.checkbox(&mut on, &d.name).changed() {
+                                            if on {
+                                                plot.spec.datasets.push(d.id);
+                                            } else {
+                                                plot.spec.datasets.retain(|x| *x != d.id);
+                                            }
                                         }
+                                    }
+                                    ui.separator();
+                                }
+                                ui.label(egui::RichText::new("Attributes").color(weak));
+                                egui::ScrollArea::vertical().id_salt("line attributes").max_height(260.0).show(ui, |ui| {
+                                    for n in &names {
+                                        let mut on = plot.spec.attributes.contains(n);
+                                        if ui.checkbox(&mut on, n).changed() {
+                                            if on {
+                                                plot.spec.attributes.push(n.clone());
+                                            } else {
+                                                plot.spec.attributes.retain(|x| x != n);
+                                            }
+                                        }
+                                    }
+                                });
+                            });
+                        });
+                        ui.add_space(8.0);
+                        ui.label(egui::RichText::new("Sampling").color(weak));
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(&mut plot.spec.count).range(2..=20000).prefix("samples "));
+                            if plot.spec.datasets.iter().any(|id| !self.session.line_is_volume(*id)) {
+                                crate::ui::combo_id("line method")
+                                    .selected_text(if plot.spec.method == kf_core::compare::Method::Nearest { "Nearest" } else { "Average" })
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut plot.spec.method, kf_core::compare::Method::Nearest, "Nearest");
+                                        ui.selectable_value(&mut plot.spec.method, kf_core::compare::Method::Average, "Average");
                                     });
                             }
-                            ui.add(egui::DragValue::new(&mut r.x_shift).speed(0.01).prefix("x + "));
-                            ui.add(egui::DragValue::new(&mut r.x_scale).speed(0.01).prefix("x × "));
-                            ui.add(egui::DragValue::new(&mut r.y_scale).speed(0.01).prefix("y × "));
                         });
-                    }
-                    ui.horizontal(|ui| {
-                        ui.label("Over time");
+                        if plot.spec.datasets.iter().any(|id| !self.session.line_is_volume(*id)) {
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(&mut plot.spec.reach).range(0.1..=20.0).speed(0.05).prefix("reach "));
+                                ui.label(egui::RichText::new("\u{d7} spacing").color(weak));
+                            });
+                        }
+                        if load {
+                            load = false;
+                            if let Some(path) = rfd::FileDialog::new().add_filter("Table", &["csv", "txt", "dat"]).pick_file() {
+                                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                                match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| line_plot::parse_table(&name, &t)) {
+                                    Ok(mut r) => {
+                                        r.path = Some(path.clone());
+                                        plot.reference = Some(r);
+                                        plot.problem = None;
+                                    }
+                                    Err(e) => plot.problem = Some(e),
+                                }
+                            }
+                        }
+                        if let Some(p) = &plot.problem {
+                            ui.colored_label(egui::Color32::LIGHT_RED, p);
+                        }
+                        if let Some(r) = &mut plot.reference {
+                            ui.add_space(8.0);
+                            ui.label(egui::RichText::new(format!("Reference: {}", r.name)).color(weak));
+                            ui.horizontal_wrapped(|ui| {
+                                for (label, column) in [("x", &mut r.x_column), ("y", &mut r.y_column)] {
+                                    crate::ui::combo_id(("reference", label))
+                                        .selected_text(format!("{label}: {}", r.columns.get(*column).map_or("-", |c| c.as_str())))
+                                        .show_ui(ui, |ui| {
+                                            for (i, c) in r.columns.iter().enumerate() {
+                                                ui.selectable_value(column, i, c);
+                                            }
+                                        });
+                                }
+                                ui.add(egui::DragValue::new(&mut r.x_shift).speed(0.01).prefix("x + "));
+                                ui.add(egui::DragValue::new(&mut r.x_scale).speed(0.01).prefix("x \u{d7} "));
+                                ui.add(egui::DragValue::new(&mut r.y_scale).speed(0.01).prefix("y \u{d7} "));
+                            });
+                        }
+                        ui.add_space(8.0);
+                        ui.label(egui::RichText::new("Time").color(weak));
                         crate::ui::combo_id("time view").selected_text(plot.view.label()).show_ui(ui, |ui| {
                             for v in line_plot::TimeView::ALL {
                                 ui.selectable_value(&mut plot.view, v, v.label());
                             }
                         });
                         if plot.view != line_plot::TimeView::Now {
-                            ui.add(egui::DragValue::new(&mut plot.keep).range(1..=line_plot::MAX_KEPT).prefix("last ").suffix(" times"))
-                                .on_hover_text("How many times are shown, the nearest to the current one. They are what the line had when the timeline was there: play or step through the frames, or sample all of them");
-                            match plot.sweep.as_ref().map(|s| (s.target, s.of)) {
-                                Some((at, of)) => {
-                                    ui.label(format!("Sampling frame {} of {of}", at + 1));
-                                    if ui.button("Stop").clicked() {
-                                        self.session.stop_line_sweep(&mut plot);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.add(egui::DragValue::new(&mut plot.keep).range(1..=line_plot::MAX_KEPT).prefix("last ").suffix(" times"))
+                                    .on_hover_text("How many times are shown, the nearest to the current one. They are what the line had when the timeline was there: play or step through the frames, or sample all of them");
+                                match plot.sweep.as_ref().map(|s| (s.target, s.of)) {
+                                    Some((at, of)) => {
+                                        ui.label(format!("Sampling frame {} of {of}", at + 1));
+                                        if ui.button("Stop").clicked() {
+                                            self.session.stop_line_sweep(&mut plot);
+                                        }
+                                        ui.ctx().request_repaint();
                                     }
-                                    ui.ctx().request_repaint();
-                                }
-                                None => {
-                                    if ui
-                                        .add_enabled(self.session.timeline.times.len() > 1, egui::Button::new("Sample all frames"))
-                                        .on_hover_text("Step the timeline through every frame to fill in all the times, then return to this one")
-                                        .clicked()
-                                    {
-                                        self.session.start_line_sweep(&mut plot);
+                                    None => {
+                                        if ui
+                                            .add_enabled(self.session.timeline.times.len() > 1, egui::Button::new("Sample all frames"))
+                                            .on_hover_text("Step the timeline through every frame to fill in all the times, then return to this one")
+                                            .clicked()
+                                        {
+                                            self.session.start_line_sweep(&mut plot);
+                                        }
                                     }
                                 }
-                            }
+                            });
                         }
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label("Over all times");
-                        ui.checkbox(&mut plot.envelope.min, "min").on_hover_text("At each point of the line, the smallest value of all the times so far (dashed)");
-                        ui.checkbox(&mut plot.envelope.mean, "mean").on_hover_text("At each point of the line, the mean of all the times so far (dotted)");
-                        ui.checkbox(&mut plot.envelope.max, "max").on_hover_text("At each point of the line, the largest value of all the times so far (dashed)");
-                        ui.weak("of the times played or sampled");
-                    });
-                    ui.horizontal(|ui| {
-                        let mut fixed = plot.y_range.is_some();
-                        if ui
-                            .checkbox(&mut fixed, "Fixed y range")
-                            .on_hover_text("Keep the vertical axis where it is instead of fitting it to the curves as they change")
-                            .changed()
-                        {
-                            plot.y_range = fixed.then(|| line_plot::auto_range(&plot.samples, &[], plot.reference.as_ref()).unwrap_or((0.0, 1.0)));
-                        }
-                        if let Some((lo, hi)) = &mut plot.y_range {
-                            let speed = ((*hi - *lo) * 0.01).max(1e-6);
-                            ui.add(egui::DragValue::new(lo).speed(speed).prefix("min "));
-                            ui.add(egui::DragValue::new(hi).speed(speed).prefix("max "));
-                            if ui.button("Fit now").on_hover_text("Set the range to what the curves cover at the moment").clicked()
-                                && let Some(r) = line_plot::auto_range(&plot.samples, &[], plot.reference.as_ref())
-                            {
-                                (*lo, *hi) = r;
-                            }
-                        }
-                    });
-                    }
+                        ui.horizontal(|ui| {
+                            let grey = egui::Color32::from_gray(170);
+                            crate::ui::stat_chip(ui, &mut plot.envelope.min, grey, "min", "At each point of the line, the smallest value of all the times so far (dashed)");
+                            crate::ui::stat_chip(ui, &mut plot.envelope.mean, grey, "mean", "At each point of the line, the mean of all the times so far (dotted)");
+                            crate::ui::stat_chip(ui, &mut plot.envelope.max, grey, "max", "At each point of the line, the largest value of all the times so far (dashed)");
+                        });
+                        ui.label(egui::RichText::new("Envelope over the frames played").small().color(weak));
                     });
                 });
                 let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(right));
+                ui.horizontal(|ui| {
+                    let mut fixed = plot.y_range.is_some();
+                    if ui
+                        .selectable_label(fixed, "Lock y")
+                        .on_hover_text("Keep the vertical axis where it is instead of fitting it to the curves as they change")
+                        .clicked()
+                    {
+                        fixed = !fixed;
+                        plot.y_range = fixed.then(|| line_plot::auto_range(&plot.samples, &[], plot.reference.as_ref()).unwrap_or((0.0, 1.0)));
+                    }
+                    if let Some((lo, hi)) = &mut plot.y_range {
+                        let speed = ((*hi - *lo) * 0.01).max(1e-6);
+                        ui.add(egui::DragValue::new(lo).speed(speed).prefix("min "));
+                        ui.add(egui::DragValue::new(hi).speed(speed).prefix("max "));
+                        if ui.button("Fit now").on_hover_text("Set the range to what the curves cover at the moment").clicked()
+                            && let Some(r) = line_plot::auto_range(&plot.samples, &[], plot.reference.as_ref())
+                        {
+                            (*lo, *hi) = r;
+                        }
+                    }
+                });
                 if plot.view == line_plot::TimeView::Waterfall {
                     let count = plot.spec.datasets.len();
                     line_plot::draw_waterfall(ui, &mut plot, count, notation);
