@@ -217,6 +217,8 @@ pub struct Sweep {
 
 /// How far the eye is from the middle of the box (the box is about 1 across).
 const EYE: f32 = 6.0;
+/// How strongly the times far behind the current one, and the ones ahead of it, are drawn.
+const FAINT: f32 = 0.1;
 /// The furthest up or down that the box can be turned.
 const PITCH_LIMIT: f32 = 1.55;
 pub const DEFAULT_YAW: f32 = -0.55;
@@ -245,8 +247,8 @@ impl LinePlot {
     }
 
     /// The times kept that the 3D view shows, the oldest first, with how strongly each is drawn (1 is the current one,
-    /// which the caller adds): the `keep` before the current time, fading quickly with their age so that only the ones
-    /// just behind it stand out, and the `keep` after it, only faintly.
+    /// which the caller adds): the `keep` before the current time, fading quickly with their age, down to what the ones
+    /// ahead of it have (they are drawn that faintly, and the oldest are not fainter).
     pub fn around(&self) -> Vec<(&Past, f32)> {
         let now = self.time.unwrap_or(0);
         let keep = self.keep.clamp(1, MAX_KEPT);
@@ -255,10 +257,10 @@ impl LinePlot {
             .enumerate()
             .map(|(i, p)| {
                 let left = (keep - i) as f32 / (keep + 1) as f32;
-                (p, 0.8 * left * left * left)
+                (p, FAINT + (0.8 - FAINT) * left * left * left)
             })
             .collect();
-        shown.extend(self.history.iter().filter(|p| p.time > now).take(keep).map(|p| (p, 0.1)));
+        shown.extend(self.history.iter().filter(|p| p.time > now).take(keep).map(|p| (p, FAINT)));
         shown.sort_by_key(|(p, _)| p.time);
         shown
     }
@@ -518,15 +520,14 @@ pub fn draw_waterfall(ui: &mut egui::Ui, plot: &mut LinePlot, datasets: usize, n
             painter.text(project(x, 0.0, near_z) + vec2(0.0, 4.0), egui::Align2::CENTER_TOP, notation.short(v as f32), font.clone(), ink);
         }
     }
-    // The title of the distance beyond whichever end of its edge is the right one on the screen.
-    let right_x = if project(w, 0.0, near_z).x >= project(0.0, 0.0, near_z).x { w } else { 0.0 };
-    painter.text(project(right_x, 0.0, near_z) + vec2(6.0, 4.0), egui::Align2::LEFT_TOP, "distance", font.clone(), ink);
+    // The title of the distance below the numbers, in the middle of their edge.
+    painter.text(project(w / 2.0, 0.0, near_z) + vec2(0.0, 20.0), egui::Align2::CENTER_TOP, "distance", font.clone(), ink);
     if span > 0.0 {
         // The times at the ends of the edge of the time, outside of the box.
         for (z, t) in [(depth, first), (0.0, last)] {
             let p = project(near_x, 0.0, z);
             let (side, align) = if p.x >= centre.x { (6.0, egui::Align2::LEFT_CENTER) } else { (-6.0, egui::Align2::RIGHT_CENTER) };
-            painter.text(p + vec2(side, 0.0), align, format!("time {t}"), font.clone(), ink);
+            painter.text(p + vec2(side, 14.0), align, format!("time {t}"), font.clone(), ink);
         }
     }
     // The oldest (furthest) first, so that the nearer curves are drawn over them.
