@@ -370,3 +370,11 @@ fn typing_a_word_offers_the_functions_and_variables_that_start_with_it() {
     assert_eq!(word_at("sqrt(U_x) * sq", 14), (12, 14));
     assert_eq!(splice("1 * sq", 4, 6, "sqrt()"), "1 * sqrt()");
 }
+
+#[test]
+fn a_percentile_range_leaves_out_the_extremes() {
+    let values: Vec<f32> = (0..=1000).map(|i| i as f32).chain([f32::NAN, 1e9]).collect();
+    let [lo, hi] = crate::ui::percentile_range(&values, 2.0, 98.0).unwrap();
+    assert!((lo - 20.0).abs() <= 1.0 && (hi - 980.0).abs() <= 11.0, "{lo} {hi}");
+    assert!(crate::ui::percentile_range(&[f32::NAN], 2.0, 98.0).is_none());
+}

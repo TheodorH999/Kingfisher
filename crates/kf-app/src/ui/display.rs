@@ -331,7 +331,8 @@ impl App {
                 section(ui, "Color");
                 color_by_picker(ui, d, o);
                 load_cmap = colormap_settings(ui, d, o, &cmap_choices, hidden_colormaps);
-                color_range(ui, d, o);
+                let colors = cmap_choices.iter().find(|c| c.0 == o.style.colormap).map(|c| c.2.clone()).unwrap_or_default();
+                color_range(ui, d, o, &colors);
                 // (With the range it settles; it holds the bounds too, so it is there however the data is colored.)
                 if d.is_animated() {
                     scan = whole_sequence(ui, d);
@@ -353,15 +354,32 @@ impl App {
 /// Taking bounds and color range from the whole sequence rather than the frame shown. Returns the dataset if
 /// all its frames are to be scanned.
 fn whole_sequence(ui: &mut egui::Ui, d: &mut Dataset) -> Option<u64> {
-    ui.checkbox(&mut d.lock_range, "Lock to whole sequence")
-        .on_hover_text("Keeps the bounds and the color range of all the frames seen so far. Scan loads every frame to make it exact.");
+    let mut scan = None;
+    let frames = d.frames.len();
+    indented(ui, |ui| {
+        let ticked = check_with_hint(ui, &mut d.lock_range, "Use whole sequence for range", &format!("Scans all {frames} frames once"))
+            .on_hover_text("Keeps the bounds and the color range of every frame. Scanning loads each frame once to make it exact.");
+        // (Ticking it starts the scan; a session that was saved ticked does not scan by itself.)
+        if ticked.changed() && d.lock_range && matches!(d.scan, Scan::Idle) {
+            scan = Some(d.id);
+        }
+    });
     match d.scan {
-        Scan::Idle | Scan::Done => ui.button(if matches!(d.scan, Scan::Done) { "Rescan all frames" } else { "Scan all frames" }).clicked().then_some(d.id),
+        Scan::Idle => {}
+        Scan::Done => {
+            indented(ui, |ui| {
+                if chip(ui, "Rescan all frames").clicked() {
+                    scan = Some(d.id);
+                }
+            });
+        }
         Scan::Running { done } => {
-            ui.add(egui::ProgressBar::new(done as f32 / d.frames.len() as f32).text(format!("scanning {done}/{}", d.frames.len())));
-            None
+            indented(ui, |ui| {
+                ui.add(egui::ProgressBar::new(done as f32 / frames as f32).text(format!("scanning {done}/{frames}")));
+            });
         }
     }
+    scan
 }
 
 /// Size and look of the points of a cloud.
@@ -373,20 +391,24 @@ fn point_style(ui: &mut egui::Ui, o: &mut SceneObject, shown_count: usize) {
         o.style.point_world_size = kf_render::typical_point_spacing(&o.bounds, shown_count);
     }
     let step = (o.style.point_world_size * 0.01).max(1e-9);
-    ui.add(egui::DragValue::new(&mut o.style.point_world_size).speed(step).range(1e-9..=f32::MAX).prefix("point diameter ").max_decimals(6))
-        .on_hover_text("Every point is a disc of this diameter in the data's own units, so it shrinks with distance");
+    form_row(ui, "Diameter", |ui| {
+        ui.add(egui::DragValue::new(&mut o.style.point_world_size).speed(step).range(1e-9..=f32::MAX).max_decimals(6))
+            .on_hover_text("Every point is a disc of this diameter in the data's own units, so it shrinks with distance");
+    });
     let now = o.style.point_look;
-    let combo = crate::ui::combo_label("look").selected_text((egui::Atom::custom(egui::IdSalt::new("look-now"), egui::vec2(ICON, ICON)), now.name())).show_ui(
-        ui,
-        |ui| {
-            for l in kf_render::PointLook::ALL {
-                if look_item(ui, o.style.point_look == l, l).clicked() {
-                    o.style.point_look = l;
+    form_row(ui, "Look", |ui| {
+        let combo = crate::ui::combo_id("look")
+            .width(ui.available_width() - 24.0)
+            .selected_text((egui::Atom::custom(egui::IdSalt::new("look-now"), egui::vec2(ICON, ICON)), now.name()))
+            .show_ui(ui, |ui| {
+                for l in kf_render::PointLook::ALL {
+                    if look_item(ui, o.style.point_look == l, l).clicked() {
+                        o.style.point_look = l;
+                    }
                 }
-            }
-        },
-    );
-    paint_look(ui.painter(), closed_icon_place(ui, &combo.response), now);
+            });
+        paint_look(ui.painter(), closed_icon_place(ui, &combo.response), now);
+    });
 }
 
 /// Representation, edges, shading and opacity of a mesh. With `cells` it can be shown as a volume, and `volume`
@@ -402,23 +424,28 @@ fn mesh_style(ui: &mut egui::Ui, o: &mut SceneObject, cells: bool, volume: Optio
     };
     let place = egui::IdSalt::new("representation-icon");
     let now = o.style.representation;
-    let combo = crate::ui::combo_label("representation").selected_text((egui::Atom::custom(place, egui::vec2(ICON, ICON)), name(now))).show_ui(ui, |ui| {
-        let mut item = |ui: &mut egui::Ui, r: Representation| {
-            if representation_item(ui, o.style.representation == r, r, name(r)).clicked() {
-                o.style.representation = r;
-            }
-        };
-        item(ui, Representation::Surface);
-        ui.add_enabled_ui(o.has_edges, |ui| {
-            for r in [Representation::SurfaceEdges, Representation::Wireframe, Representation::SurfaceFeatureEdges, Representation::FeatureEdges] {
-                item(ui, r);
-            }
-        })
-        .response
-        .on_disabled_hover_text("This mesh is too large for edge modes on this GPU (storage buffer limit)");
-        if cells {
-            item(ui, Representation::Volume);
-        }
+    let combo = form_row(ui, "Representation", |ui| {
+        crate::ui::combo_id("representation")
+            .width(ui.available_width() - 24.0)
+            .selected_text((egui::Atom::custom(place, egui::vec2(ICON, ICON)), name(now)))
+            .show_ui(ui, |ui| {
+                let mut item = |ui: &mut egui::Ui, r: Representation| {
+                    if representation_item(ui, o.style.representation == r, r, name(r)).clicked() {
+                        o.style.representation = r;
+                    }
+                };
+                item(ui, Representation::Surface);
+                ui.add_enabled_ui(o.has_edges, |ui| {
+                    for r in [Representation::SurfaceEdges, Representation::Wireframe, Representation::SurfaceFeatureEdges, Representation::FeatureEdges] {
+                        item(ui, r);
+                    }
+                })
+                .response
+                .on_disabled_hover_text("This mesh is too large for edge modes on this GPU (storage buffer limit)");
+                if cells {
+                    item(ui, Representation::Volume);
+                }
+            })
     });
     paint_representation(ui.painter(), closed_icon_place(ui, &combo.response), now);
     if o.style.representation == Representation::Volume && cells {
@@ -426,24 +453,28 @@ fn mesh_style(ui: &mut egui::Ui, o: &mut SceneObject, cells: bool, volume: Optio
         return;
     }
     if matches!(o.style.representation, Representation::FeatureEdges | Representation::SurfaceFeatureEdges) {
-        ui.add(egui::Slider::new(&mut o.style.feature_angle, 1.0..=179.0).suffix("\u{b0}").text("feature angle"))
-            .on_hover_text("Edges between faces whose normals differ by more than this angle");
-        ui.checkbox(&mut o.style.boundary_edges, "Boundary (open) edges");
+        form_row(ui, "Feature angle", |ui| {
+            fill_slider(ui, &mut o.style.feature_angle, 1.0..=179.0, "\u{b0}", 0.0)
+                .on_hover_text("Edges between faces whose normals differ by more than this angle");
+        });
+        indented(ui, |ui| {
+            ui.checkbox(&mut o.style.boundary_edges, "Boundary (open) edges");
+        });
     }
     if matches!(o.style.representation, Representation::SurfaceEdges | Representation::SurfaceFeatureEdges) {
-        ui.horizontal(|ui| {
+        form_row(ui, "Edge color", |ui| {
             ui.color_edit_button_rgb(&mut o.style.edge_color);
-            ui.label("edge color");
         });
     }
     let mut smooth = !o.style.flat_shading;
-    if ui.checkbox(&mut smooth, "Smooth shading").on_hover_text("Off: every face is shaded flat. On: normals are blended across the faces").changed() {
-        o.style.flat_shading = !smooth;
-    }
-    ui.horizontal(|ui| {
-        ui.label("Opacity");
+    form_row(ui, "Shading", |ui| {
+        if ui.checkbox(&mut smooth, "Smooth shading").on_hover_text("Off: every face is shaded flat. On: normals are blended across the faces").changed() {
+            o.style.flat_shading = !smooth;
+        }
+    });
+    form_row(ui, "Opacity", |ui| {
         ui.spacing_mut().slider_width = (ui.available_width() - 60.0).max(60.0);
-        ui.add(egui::Slider::new(&mut o.style.opacity, 0.0..=1.0).trailing_fill(true))
+        ui.add(egui::Slider::new(&mut o.style.opacity, 0.0..=1.0).trailing_fill(true).custom_formatter(|v, _| format!("{v:.2}")))
             .on_hover_text("Below 1 the surface is see-through; overlapping translucent surfaces blend in any viewing order");
     });
 }
@@ -506,8 +537,12 @@ fn color_by_picker(ui: &mut egui::Ui, d: &mut Dataset, o: &SceneObject) {
         ColorBy::Coordinate(_) => "Coordinate".to_string(),
         ColorBy::Attribute(n) => current_group.map_or_else(|| n.clone(), |g| group_names[g].0.clone()),
     };
-    ui.horizontal(|ui| {
-        crate::ui::combo_id("color by").selected_text(label).show_ui(ui, |ui| {
+    let has_part = matches!(d.color_by, ColorBy::Coordinate(_)) || current_group.is_some();
+    form_row(ui, "Color by", |ui| {
+        let gap = ui.spacing().item_spacing.x;
+        let whole = ui.available_width();
+        let first = if has_part { (whole - gap) * 0.55 } else { whole };
+        crate::ui::combo_id("color by").width(first - 24.0).selected_text(label).show_ui(ui, |ui| {
             ui.selectable_value(&mut d.color_by, ColorBy::Solid, "Solid color");
             if o.has_colors {
                 ui.selectable_value(&mut d.color_by, ColorBy::FileColors, "File colors");
@@ -529,7 +564,7 @@ fn color_by_picker(ui: &mut egui::Ui, d: &mut Dataset, o: &SceneObject) {
             }
         });
         if let ColorBy::Coordinate(a) = d.color_by {
-            crate::ui::combo_id("color by part").width(60.0).selected_text(a.name()).show_ui(ui, |ui| {
+            crate::ui::combo_id("color by part").width((whole - gap) * 0.45 - 24.0).selected_text(a.name()).show_ui(ui, |ui| {
                 for a in Axis::ALL {
                     ui.selectable_value(&mut d.color_by, ColorBy::Coordinate(a), a.name());
                 }
@@ -538,13 +573,12 @@ fn color_by_picker(ui: &mut egui::Ui, d: &mut Dataset, o: &SceneObject) {
             let parts = &group_names[g].1;
             let shown = |i: usize| ["Magnitude", "X", "Y", "Z"][i];
             let at = parts.iter().position(|p| d.color_by == ColorBy::Attribute(p.clone())).unwrap_or(0);
-            crate::ui::combo_id("color by part").width(90.0).selected_text(shown(at)).show_ui(ui, |ui| {
+            crate::ui::combo_id("color by part").width((whole - gap) * 0.45 - 24.0).selected_text(shown(at)).show_ui(ui, |ui| {
                 for (i, p) in parts.iter().enumerate() {
                     ui.selectable_value(&mut d.color_by, ColorBy::Attribute(p.clone()), shown(i));
                 }
             });
         }
-        ui.label("color by");
     });
 }
 
@@ -555,16 +589,20 @@ fn colormap_settings(ui: &mut egui::Ui, d: &mut Dataset, o: &mut SceneObject, cm
     match &d.color_by {
         ColorBy::Solid => {
             let mut rgb = [o.style.color[0], o.style.color[1], o.style.color[2]];
-            if ui.color_edit_button_rgb(&mut rgb).changed() {
-                o.style.color = [rgb[0], rgb[1], rgb[2], 1.0];
-            }
+            form_row(ui, "Color", |ui| {
+                if ui.color_edit_button_rgb(&mut rgb).changed() {
+                    o.style.color = [rgb[0], rgb[1], rgb[2], 1.0];
+                }
+                let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                ui.label(egui::RichText::new(format!("#{:02X}{:02X}{:02X}", byte(rgb[0]), byte(rgb[1]), byte(rgb[2]))).monospace());
+            });
         }
         ColorBy::FileColors => {}
         ColorBy::Coordinate(_) | ColorBy::Attribute(_) => {
             let current = cmap_choices.iter().find(|c| c.0 == o.style.colormap).map_or("Custom".to_string(), |c| c.1.clone());
             let wish_delete = |ui: &egui::Ui, cm: Colormap| ui.ctx().data_mut(|d| d.insert_temp(egui::Id::NULL, crate::cmap_maker::Deleted(Some(cm))));
-            ui.horizontal(|ui| {
-                crate::ui::combo_label("colormap").selected_text(current).height(480.0).show_ui(ui, |ui| {
+            form_row(ui, "Colormap", |ui| {
+                crate::ui::combo_id("colormap").width(ui.available_width() - 56.0).selected_text(current).height(480.0).show_ui(ui, |ui| {
                     // (A deleted built-in one stays while something still uses it.)
                     let in_use = o.style.colormap;
                     for (cm, name, colors) in cmap_choices.iter().filter(|c| !hidden.contains(&c.1) || c.0 == in_use) {
@@ -592,7 +630,7 @@ fn colormap_settings(ui: &mut egui::Ui, d: &mut Dataset, o: &mut SceneObject, cm
                         load_cmap = true;
                     }
                 });
-                ui.menu_button("…", |ui| {
+                super::ghost::ghost_menu_button(ui, super::ghost::Ghost::More, |ui| {
                     if ui
                         .button("Create colormap…")
                         .on_hover_text("Make one from colors you pick, with steps and colors for values outside the range")
@@ -635,22 +673,21 @@ fn colormap_settings(ui: &mut egui::Ui, d: &mut Dataset, o: &mut SceneObject, cm
                         ui.close();
                     }
                 })
-                .response
+                .0
                 .on_hover_text("Make, load or delete colormaps");
             });
-            ui.horizontal(|ui| {
+            indented(ui, |ui| {
                 pill(ui, &mut o.style.reverse_map, "Reverse").on_hover_text("Turn the colormap around");
                 pill(ui, &mut d.symmetric, "Symmetric").on_hover_text("Automatic range centred on zero: -m .. m");
                 pill(ui, &mut o.style.log_scale, "Log").on_hover_text("Logarithmic mapping; needs a range above zero");
             });
             if o.style.below.is_some() || o.style.above.is_some() {
-                ui.horizontal(|ui| {
+                form_row(ui, "Outside range", |ui| {
                     for (label, color) in [("below", &mut o.style.below), ("above", &mut o.style.above)] {
                         if let Some(c) = color {
                             ui.color_edit_button_rgb(c).on_hover_text(format!("The color of values {label} the range"));
                         }
                     }
-                    ui.label("outside the range");
                     if crate::ui::x_button(ui, crate::ui::XKind::Close).on_hover_text("Back to the ends of the colormap").clicked() {
                         (o.style.below, o.style.above) = (None, None);
                     }
@@ -659,29 +696,113 @@ fn colormap_settings(ui: &mut egui::Ui, d: &mut Dataset, o: &mut SceneObject, cm
             if o.style.log_scale && !o.style.is_log() {
                 ui.weak("log scale waits for a range above zero");
             }
-            crate::ui::combo_label("numbers").selected_text(d.notation.name()).show_ui(ui, |ui| {
+            form_row(ui, "Numbers", |ui| {
+                crate::ui::combo_id("numbers").width(ui.available_width() - 24.0).selected_text(d.notation.name()).show_ui(ui, |ui| {
                 for n in Notation::ALL { ui.selectable_value(&mut d.notation, n, n.name()); }
-            }).response.on_hover_text("How values are written on the color bar, in the range fields and in the plot. Auto uses scientific notation for very large and very small values.");
+            }).response.on_hover_text("How values are written on the color bar, in the range fields and in the plot. Auto uses scientific notation for very large and very small values.")
+            });
         }
     }
     load_cmap
 }
 
+/// Where the range comes from for "Percentile": the values from `low` to `high` percent of what the data holds
+/// (of a sample of it, when there are very many).
+pub(crate) fn percentile_range(values: &[f32], low: f32, high: f32) -> Option<[f32; 2]> {
+    let step = (values.len() / 200_000).max(1);
+    let mut sample: Vec<f32> = values.iter().step_by(step).copied().filter(|v| v.is_finite()).collect();
+    if sample.is_empty() {
+        return None;
+    }
+    sample.sort_by(f32::total_cmp);
+    let at = |percent: f32| sample[(((sample.len() - 1) as f32) * (percent / 100.0)).round() as usize];
+    Some([at(low), at(high)])
+}
+
+/// Whether the range follows percentiles of the values (not kept in the session), and what it was set to.
+#[derive(Clone, Default)]
+struct PercentMode {
+    on: bool,
+    /// What the range was last worked out for: the attribute and the frame.
+    key: (String, String),
+    range: [f32; 2],
+}
+
+/// The colors of the colormap shown as a thin strip.
+fn color_strip(ui: &mut egui::Ui, colors: &[[u8; 3]], reverse: bool) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width().clamp(120.0, 400.0), 10.0), egui::Sense::hover());
+    if colors.len() < 2 {
+        return;
+    }
+    let mut mesh = egui::Mesh::default();
+    for (i, c) in colors.iter().enumerate() {
+        let x = rect.left() + rect.width() * i as f32 / (colors.len() - 1) as f32;
+        let color = egui::Color32::from_rgb(c[0], c[1], c[2]);
+        let base = mesh.vertices.len() as u32;
+        mesh.colored_vertex(egui::pos2(x, rect.top()), color);
+        mesh.colored_vertex(egui::pos2(x, rect.bottom()), color);
+        if i > 0 {
+            mesh.add_triangle(base - 2, base - 1, base);
+            mesh.add_triangle(base - 1, base, base + 1);
+        }
+    }
+    if reverse {
+        for v in &mut mesh.vertices {
+            v.pos.x = rect.left() + rect.right() - v.pos.x;
+        }
+    }
+    ui.painter().add(egui::Shape::mesh(mesh));
+}
+
 /// The range of the colors, with the histogram of the values.
-fn color_range(ui: &mut egui::Ui, d: &mut Dataset, o: &SceneObject) {
+fn color_range(ui: &mut egui::Ui, d: &mut Dataset, o: &SceneObject, colors: &[[u8; 3]]) {
     if matches!(d.color_by, ColorBy::Attribute(_) | ColorBy::Coordinate(_)) {
         let mut r = o.style.scalar_range;
         let speed = ((r[1] - r[0]) * 0.01).max(1e-6);
         section(ui, "Range");
-        match segmented(ui, "range-mode", &["Auto", "Manual"], usize::from(d.manual_range.is_some()), f32::INFINITY) {
-            Some(0) => d.manual_range = None,
-            Some(_) => d.manual_range = Some(r),
-            None => {}
+        // Percentile follows the values: it is worked out again when the attribute or the frame changes.
+        let pid = ui.make_persistent_id(("percent-range", d.id));
+        let mut pm: PercentMode = ui.data(|x| x.get_temp(pid)).unwrap_or_default();
+        if pm.on && (d.manual_range != Some(pm.range) || !matches!(d.color_by, ColorBy::Attribute(_))) {
+            // (Edited by hand, or no longer an attribute.)
+            pm.on = false;
         }
-        ui.horizontal(|ui| {
-            let a = committed_number(ui, &mut r[0], speed, "min ", d.notation);
-            let b = committed_number(ui, &mut r[1], speed, "max ", d.notation);
-            if a || b {
+        let mode = if pm.on { 2 } else { usize::from(d.manual_range.is_some()) };
+        form_row(ui, "Mode", |ui| match segmented(ui, "range-mode", &["Auto", "Manual", "Percentile"], mode, f32::INFINITY) {
+            Some(0) => (pm.on, d.manual_range) = (false, None),
+            Some(1) => (pm.on, d.manual_range) = (false, Some(r)),
+            Some(_) => pm.on = matches!(d.color_by, ColorBy::Attribute(_)),
+            None => {}
+        });
+        if pm.on
+            && let ColorBy::Attribute(n) = &d.color_by
+        {
+            let key = (n.clone(), format!("{:?}", d.shown()));
+            if pm.key != key || d.manual_range != Some(pm.range) {
+                if let Some(found) = d.any_attr(n).and_then(|a| percentile_range(&a.values, 2.0, 98.0)) {
+                    pm.range = found;
+                    pm.key = key;
+                    d.manual_range = Some(found);
+                    r = found;
+                } else {
+                    pm.on = false;
+                }
+            }
+            ui.label(
+                egui::RichText::new("The 2nd to the 98th percentile of the values, worked out again for every frame")
+                    .small()
+                    .color(ui.visuals().weak_text_color()),
+            );
+        }
+        ui.data_mut(|x| x.insert_temp(pid, pm));
+        indented(ui, |ui| {
+            let gap = ui.spacing().item_spacing.x;
+            let width = (ui.available_width() - gap) / 2.0;
+            let mut edited = false;
+            for (value, prefix) in r.iter_mut().zip(["min  ", "max  "]) {
+                edited |= ui.add_sized([width, 28.0], number_field(value, d.notation).speed(speed).prefix(prefix).update_while_editing(false)).changed();
+            }
+            if edited {
                 d.manual_range = Some(r);
             }
         });
@@ -700,22 +821,27 @@ fn color_range(ui: &mut egui::Ui, d: &mut Dataset, o: &SceneObject) {
                 }
             }
         }
-        ui.weak(if d.manual_range.is_some() {
-            "range: manual"
+        color_strip(ui, colors, o.style.reverse_map);
+        let source = if d.manual_range.is_some() {
+            "manual"
         } else if d.lock_range {
-            "range: whole sequence"
+            "whole sequence"
         } else if d.is_animated() && matches!(d.color_by, ColorBy::Attribute(_)) {
-            "range: current frame"
+            "current frame"
         } else {
-            "range: data"
-        });
-        if let ColorBy::Attribute(n) = &d.color_by
-            && let Some((lo, hi)) = d.attr_ranges.get(n)
-        {
-            ui.weak(format!("data: {} .. {}", d.notation.short(*lo), d.notation.short(*hi)));
-            if let Some([a, b]) = d.shown_range() {
-                ui.weak(format!("shown: {} .. {}", d.notation.short(a), d.notation.short(b)));
+            "data"
+        };
+        ui.horizontal(|ui| {
+            let weak = |ui: &mut egui::Ui, text: String| ui.label(egui::RichText::new(text).small().color(ui.visuals().weak_text_color()));
+            if let ColorBy::Attribute(n) = &d.color_by
+                && let Some((lo, hi)) = d.attr_ranges.get(n)
+            {
+                weak(ui, format!("Data {} \u{2013} {}", d.notation.short(*lo), d.notation.short(*hi)));
+                if let Some([a, b]) = d.shown_range() {
+                    weak(ui, format!("\u{b7} shown {} \u{2013} {}", d.notation.short(a), d.notation.short(b)));
+                }
             }
-        }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| weak(ui, source.to_string()));
+        });
     }
 }

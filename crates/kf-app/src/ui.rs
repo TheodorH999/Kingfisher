@@ -10,6 +10,8 @@ mod load_panel;
 mod modifier_panels;
 mod viewport;
 mod widgets;
+#[cfg(test)]
+pub(crate) use display::percentile_range;
 pub(crate) use ghost::*;
 pub(crate) use icons::*;
 pub(crate) use inspect::*;
