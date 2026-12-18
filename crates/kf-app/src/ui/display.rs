@@ -153,6 +153,11 @@ impl App {
         if plot_line {
             self.open_line_plot();
         }
+        if ctx.data_mut(|d| d.remove_temp::<RulerDelete>(egui::Id::NULL)).is_some_and(|d| d.0)
+            && let Some(id) = self.selected_ruler.take()
+        {
+            self.session.remove_ruler(id);
+        }
         // While a modifier is selected its properties replace the dataset's.
         let mut modifier_shown = false;
         if let Some((owner, mid)) = self.selected_mod {

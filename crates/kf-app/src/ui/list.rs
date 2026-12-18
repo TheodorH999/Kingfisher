@@ -57,13 +57,12 @@ pub(crate) fn ruler_rows(
         act.order.push(ListRow::Ruler(r.id));
         let on = selected == Some(r.id) || act.marked.contains(&ListRow::Ruler(r.id));
         let row = ui.horizontal(|ui| {
+            let back = row_back(ui, on);
             left_column(ui, |ui| {
                 eye_toggle(ui, &mut r.visible, look.hidden_by_group);
             });
-            if look.depth > 0 {
-                gutter(ui);
-            }
             member_indent(ui, look.depth);
+            gutter(ui);
             icon(
                 ui,
                 if r.corner.is_some() {
@@ -75,12 +74,9 @@ pub(crate) fn ruler_rows(
                 },
             )
             .on_hover_text(r.kind());
-            // Its color, as in the views.
-            let (swatch, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
-            ui.painter().circle_filled(swatch.center(), 4.0, egui::Color32::from_rgb(r.color[0], r.color[1], r.color[2]));
             let label = if r.name.trim().is_empty() { r.kind() } else { r.name.as_str() };
             let name = ui
-                .add(egui::Button::selectable(on, label).sense(egui::Sense::click_and_drag()))
+                .add(row_name(label, on, !r.visible || look.hidden_by_group, false).sense(egui::Sense::click_and_drag()))
                 .on_hover_text("Drag above or below another ruler to reorder, or onto a group to move it there");
             #[cfg(test)]
             act.ruler_rects.push((r.id, name.rect));
@@ -92,7 +88,12 @@ pub(crate) fn ruler_rows(
                 act.select_ruler = Some(r.id);
                 act.pick = Pick::of(ui);
             }
-            ui.weak(reading(r));
+            // Its color, as in the views.
+            let (swatch, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+            ui.painter().circle_filled(swatch.center(), 4.0, egui::Color32::from_rgb(r.color[0], r.color[1], r.color[2]));
+            let text = if r.line { length_text(r.length()) } else { reading(r) };
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(egui::RichText::new(text).weak()));
+            paint_row_back(ui, back, on);
         });
         centers.push(row.response.rect.center().y);
         drop_next_to(ui, row.response.rect, row.response.rect.center().y, ListRow::Ruler(r.id), act);
@@ -100,58 +101,135 @@ pub(crate) fn ruler_rows(
     centers
 }
 
-/// The properties of a ruler or protractor: its name, its points, and what it measures.
+/// A key as the small box it is drawn as in a hint.
+fn keycap(ui: &mut egui::Ui, key: &str) {
+    egui::Frame::new().stroke(egui::Stroke::new(1.0, egui::Color32::from_gray(80))).corner_radius(4.0).inner_margin(egui::Margin::symmetric(5, 1)).show(
+        ui,
+        |ui| {
+            ui.label(egui::RichText::new(key).small());
+        },
+    );
+}
+
+/// What a ruler panel's "..." menu asked for (kept for the caller).
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) struct RulerDelete(pub bool);
+
+/// The properties of a ruler, line or protractor: its name, color and points, what it measures, and what to do with it.
+/// Returns whether to plot over it.
 pub(crate) fn ruler_panel(ui: &mut egui::Ui, r: &mut Ruler) -> bool {
-    ui.heading(r.kind());
-    ui.horizontal(|ui| {
-        ui.label("Name");
-        ui.text_edit_singleline(&mut r.name);
-    });
-    ui.checkbox(&mut r.visible, "Visible");
-    ui.horizontal(|ui| {
-        ui.label("Color");
-        ui.color_edit_button_srgb(&mut r.color);
-    });
-    let mut plot = false;
     let protractor = r.corner.is_some();
-    let ends = if protractor { ["End of arm 1", "End of arm 2"] } else { ["Start", "End"] };
-    for (label, p) in [("Corner", r.corner.as_mut()), (ends[0], Some(&mut r.a)), (ends[1], Some(&mut r.b))] {
-        let Some(p) = p else { continue };
-        ui.label(label);
-        ui.horizontal(|ui| {
-            ui.add(egui::DragValue::new(&mut p.x).speed(0.01).prefix("x "));
-            ui.add(egui::DragValue::new(&mut p.y).speed(0.01).prefix("y "));
-            ui.add(egui::DragValue::new(&mut p.z).speed(0.01).prefix("z "));
+    let kind = r.kind().to_string();
+    ui.label(egui::RichText::new(&kind).color(ui.visuals().weak_text_color()));
+    let editing_id = ui.make_persistent_id(("ruler-rename", r.id));
+    let mut editing = ui.data(|d| d.get_temp::<bool>(editing_id)).unwrap_or(false);
+    ui.horizontal(|ui| {
+        icon(
+            ui,
+            if protractor {
+                Icon::Protractor
+            } else if r.line {
+                Icon::Line
+            } else {
+                Icon::Ruler
+            },
+        );
+        if editing {
+            let edit = ui.add(egui::TextEdit::singleline(&mut r.name).hint_text(kind.as_str()).desired_width(160.0));
+            edit.request_focus();
+            if edit.lost_focus() {
+                editing = false;
+            }
+        } else {
+            ui.heading(if r.name.trim().is_empty() { kind.as_str() } else { r.name.as_str() });
+            if ui.add(egui::Button::new("\u{270e}").frame(false)).on_hover_text("Rename").clicked() {
+                editing = true;
+            }
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ghost_menu_button(ui, Ghost::More, |ui| {
+                if ui
+                    .add(
+                        egui::Button::new(egui::RichText::new(format!("Delete {}", kind.to_lowercase())).color(egui::Color32::from_rgb(240, 100, 110)))
+                            .shortcut_text("X"),
+                    )
+                    .clicked()
+                {
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::NULL, RulerDelete(true)));
+                    ui.close();
+                }
+            });
+        });
+    });
+    ui.data_mut(|d| d.insert_temp(editing_id, editing));
+    ui.add_space(4.0);
+    form_row(ui, "Color", |ui| {
+        ui.color_edit_button_srgb(&mut r.color);
+        ui.label(egui::RichText::new(format!("#{:02X}{:02X}{:02X}", r.color[0], r.color[1], r.color[2])).monospace());
+    });
+    section(ui, "Points");
+    let names = if protractor { ["Arm 1 end", "Arm 2 end"] } else { ["Start", "End"] };
+    if let Some(c) = r.corner.as_mut() {
+        form_row(ui, "Corner", |ui| {
+            xyz(ui, c, 0.01, None);
         });
     }
-    match r.corner {
-        Some(c) => {
-            ui.label(format!("Angle {}", reading(r)));
-            ui.label(format!("Arms {} and {}", length_text(c.distance(r.a)), length_text(c.distance(r.b))));
-        }
+    form_row(ui, names[0], |ui| {
+        xyz(ui, &mut r.a, 0.01, None);
+    });
+    if !protractor {
+        indented(ui, |ui| {
+            if ui.add(egui::Button::new(egui::RichText::new("\u{21c5} Swap ends").color(ui.visuals().hyperlink_color)).frame(false)).clicked() {
+                std::mem::swap(&mut r.a, &mut r.b);
+            }
+        });
+    }
+    form_row(ui, names[1], |ui| {
+        xyz(ui, &mut r.b, 0.01, None);
+    });
+    ui.add_space(6.0);
+    let (big, small) = match r.corner {
+        Some(c) => (reading(r), format!("arms {} \u{b7} {}", length_text(c.distance(r.a)), length_text(c.distance(r.b)))),
         None => {
-            if !r.line {
-                ui.label(format!("Length {}", reading(r)));
-            }
-            let hint = if r.line {
-                "Values of the data along the line, to compare with a reference"
-            } else {
-                "Make this ruler a line (it then shows no length) and plot the values of the data along it"
-            };
-            if ui.button("Plot over this line").on_hover_text(hint).clicked() {
-                r.set_line(true);
-                plot = true;
-            }
-            if r.line && ui.button("Make it a ruler").on_hover_text("Show its length again").clicked() {
-                r.set_line(false);
-            }
+            let d = r.b - r.a;
+            (length_text(r.length()), format!("\u{394} {}, {}, {}", fmt_value(d.x), fmt_value(d.y), fmt_value(d.z)))
+        }
+    };
+    egui::Frame::new().fill(egui::Color32::from_white_alpha(10)).corner_radius(8.0).inner_margin(egui::Margin::symmetric(14, 12)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(big).size(26.0));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(egui::RichText::new(small).color(ui.visuals().weak_text_color())));
+        });
+    });
+    let mut plot = false;
+    if !protractor {
+        section(ui, "Use it");
+        let hint = if r.line {
+            "Values of the data along the line, to compare with a reference"
+        } else {
+            "Make this ruler a line (it then shows no length) and plot the values of the data along it"
+        };
+        let button = egui::Button::new(egui::RichText::new("Plot over this line").color(egui::Color32::WHITE))
+            .fill(ui.visuals().selection.bg_fill)
+            .min_size(egui::vec2(0.0, 32.0));
+        if ui.add(button).on_hover_text(hint).clicked() {
+            r.set_line(true);
+            plot = true;
+        }
+        let mut ruler = !r.line;
+        if ui.checkbox(&mut ruler, "Show as a ruler").on_hover_text("Shows its length again; off, it is a plain line to plot along").changed() {
+            r.set_line(!ruler);
         }
     }
-    ui.weak(format!(
-        "Drag the {} in the viewport; hold Ctrl (or Cmd) to snap to the nearest vertex or particle. X removes the {}.",
-        if protractor { "points" } else { "end points" },
-        r.kind().to_lowercase()
-    ));
+    ui.add_space(6.0);
+    ui.label(egui::RichText::new(if protractor { "Drag the points in the view." } else { "Drag the ends in the view." }).color(ui.visuals().weak_text_color()));
+    ui.horizontal_wrapped(|ui| {
+        keycap(ui, if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" });
+        ui.label(egui::RichText::new("snaps to a vertex or particle,").color(ui.visuals().weak_text_color()));
+        keycap(ui, "X");
+        ui.label(egui::RichText::new("deletes it.").color(ui.visuals().weak_text_color()));
+    });
     plot
 }
 
