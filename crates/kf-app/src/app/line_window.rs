@@ -193,8 +193,10 @@ impl App {
                             }
                         });
                         if plot.view != line_plot::TimeView::Now {
-                            ui.add(egui::DragValue::new(&mut plot.keep).range(1..=line_plot::MAX_KEPT).prefix("last ").suffix(" times"))
-                                .on_hover_text("How many times are shown, the nearest to the current one. They are what the line had when the timeline was there: play or step through the frames, or sample all of them");
+                            if plot.view != line_plot::TimeView::Statistics {
+                                ui.add(egui::DragValue::new(&mut plot.keep).range(1..=line_plot::MAX_KEPT).prefix("last ").suffix(" times"))
+                                    .on_hover_text("How many times are shown, the nearest to the current one. They are what the line had when the timeline was there: play or step through the frames, or sample all of them");
+                            }
                             match plot.sweep.as_ref().map(|s| (s.target, s.of)) {
                                 Some((at, of)) => {
                                     ui.label(format!("Sampling frame {} of {of}", at + 1));
@@ -237,7 +239,9 @@ impl App {
                     });
                 });
                 ui.separator();
-                if plot.view == line_plot::TimeView::Waterfall {
+                if plot.view == line_plot::TimeView::Statistics {
+                    line_plot::draw_statistics(ui, &plot, plot.spec.datasets.len(), notation);
+                } else if plot.view == line_plot::TimeView::Waterfall {
                     let count = plot.spec.datasets.len();
                     line_plot::draw_waterfall(ui, &mut plot, count, notation);
                 } else {

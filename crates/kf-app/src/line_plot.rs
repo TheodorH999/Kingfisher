@@ -50,10 +50,13 @@ pub struct Curve {
     pub values: Vec<f32>,
 }
 
+/// The smallest, the mean and the largest value of a curve.
+pub type Stats = (f32, f32, f32);
+
 impl Curve {
     /// The smallest, the mean and the largest of the values along the line (those that there are: not where the line
     /// is outside the data).
-    pub fn stats(&self) -> Option<(f32, f32, f32)> {
+    pub fn stats(&self) -> Option<Stats> {
         let mut values = self.values.iter().copied().filter(|v| v.is_finite()).peekable();
         values.peek()?;
         let (mut lo, mut hi, mut sum, mut n) = (f32::INFINITY, f32::NEG_INFINITY, 0.0f64, 0usize);
@@ -165,15 +168,18 @@ pub enum TimeView {
     Ghosts,
     /// Distance across, value up, and time going away from the screen, in perspective.
     Waterfall,
+    /// The smallest, mean and largest value of each curve against the time.
+    Statistics,
 }
 
 impl TimeView {
-    pub const ALL: [TimeView; 3] = [TimeView::Now, TimeView::Ghosts, TimeView::Waterfall];
+    pub const ALL: [TimeView; 4] = [TimeView::Now, TimeView::Ghosts, TimeView::Waterfall, TimeView::Statistics];
     pub fn label(self) -> &'static str {
         match self {
             TimeView::Now => "Now",
             TimeView::Ghosts => "Fading past",
             TimeView::Waterfall => "3D over time",
+            TimeView::Statistics => "Min, mean, max over time",
         }
     }
     pub fn code(self) -> u8 {
@@ -454,6 +460,91 @@ pub fn draw(
     }
 }
 
+/// The smallest, mean and largest value of each curve against the time, over the times that were sampled (all of
+/// those kept, and the current one, marked): the mean is solid, the smallest and the largest dashed.
+pub fn draw_statistics(ui: &mut egui::Ui, plot: &LinePlot, datasets: usize, notation: Notation) {
+    let size = ui.available_size().max(vec2(160.0, 90.0));
+    let (outer, response) = ui.allocate_exact_size(size, Sense::hover());
+    let painter = ui.painter().with_clip_rect(outer);
+    let area = Rect::from_min_max(outer.min + vec2(64.0, 4.0), outer.max - vec2(10.0, 18.0));
+    let ink = ui.visuals().weak_text_color();
+    let grid = Stroke::new(1.0, ink.gamma_multiply(0.25));
+    painter.rect_stroke(area, 0.0, Stroke::new(1.0, ink.gamma_multiply(0.5)), egui::StrokeKind::Inside);
+    let font = egui::FontId::proportional(11.0);
+    let now = plot.time.unwrap_or(0);
+    let mut times: Vec<(i64, &Samples)> = plot.history.iter().filter(|p| p.time != now).map(|p| (p.time, &p.samples)).collect();
+    let at = times.partition_point(|t| t.0 < now);
+    times.insert(at, (now, &plot.samples));
+    // Per curve: the time, and the smallest, mean and largest.
+    let series: Vec<Vec<(i64, Stats)>> =
+        (0..plot.samples.curves.len()).map(|i| times.iter().filter_map(|(t, s)| Some((*t, s.curves.get(i)?.stats()?))).collect()).collect();
+    let (first, last) = (times[0].0, times[times.len() - 1].0);
+    let (lo_x, hi_x) = if last > first { (first as f64, last as f64) } else { (first as f64 - 1.0, first as f64 + 1.0) };
+    let found = series.iter().flatten().fold(None, |r: Option<(f32, f32)>, (_, (lo, _, hi))| Some(r.map_or((*lo, *hi), |(a, b)| (a.min(*lo), b.max(*hi)))));
+    let Some((data_lo, data_hi)) = found else {
+        painter.text(area.center(), egui::Align2::CENTER_CENTER, "Choose data and attributes to plot.", font, ink);
+        return;
+    };
+    let (lo_y, hi_y) = plot.y_range.filter(|r| r.1 > r.0).unwrap_or_else(|| {
+        let pad = if data_hi > data_lo { (data_hi - data_lo) * 0.05 } else { data_lo.abs().max(1.0) * 0.05 };
+        (data_lo - pad, data_hi + pad)
+    });
+    let x = |t: f64| area.left() + ((t - lo_x) / (hi_x - lo_x)) as f32 * area.width();
+    let y = |v: f32| area.bottom() - (v - lo_y) / (hi_y - lo_y) * area.height();
+    for v in ticks(lo_x, hi_x, (area.width() / 90.0).max(2.0) as f64) {
+        painter.line_segment([pos2(x(v), area.top()), pos2(x(v), area.bottom())], grid);
+        painter.text(pos2(x(v), area.bottom() + 3.0), egui::Align2::CENTER_TOP, notation.short(v as f32), font.clone(), ink);
+    }
+    for v in ticks(f64::from(lo_y), f64::from(hi_y), (area.height() / 35.0).max(2.0) as f64) {
+        painter.line_segment([pos2(area.left(), y(v as f32)), pos2(area.right(), y(v as f32))], grid);
+        painter.text(pos2(area.left() - 4.0, y(v as f32)), egui::Align2::RIGHT_CENTER, notation.short(v as f32), font.clone(), ink);
+    }
+    let painter = painter.with_clip_rect(area);
+    // The current time.
+    painter.line_segment([pos2(x(now as f64), area.top()), pos2(x(now as f64), area.bottom())], Stroke::new(1.0, ink.gamma_multiply(0.7)));
+    for (i, points) in series.iter().enumerate() {
+        let color = COLORS[i % COLORS.len()];
+        for (pick, dashed) in [(0usize, true), (1, false), (2, true)] {
+            let value = |s: &Stats| [s.0, s.1, s.2][pick];
+            let line: Vec<Pos2> = points.iter().map(|(t, st)| pos2(x(*t as f64), y(value(st)))).collect();
+            if line.len() == 1 {
+                painter.circle_filled(line[0], 2.5, color);
+            } else if dashed {
+                painter.extend(egui::Shape::dashed_line(&line, Stroke::new(1.2, color), 7.0, 4.0));
+            } else {
+                painter.add(egui::Shape::line(line, Stroke::new(1.8, color)));
+            }
+        }
+    }
+    for (i, c) in plot.samples.curves.iter().enumerate() {
+        painter.text(
+            area.left_top() + vec2(6.0, 4.0 + 14.0 * i as f32),
+            egui::Align2::LEFT_TOP,
+            c.legend(datasets, notation),
+            font.clone(),
+            COLORS[i % COLORS.len()],
+        );
+    }
+    let note = if times.len() < 2 {
+        "Play or step through the frames, or sample all of them, to fill in the times."
+    } else {
+        "Solid: the mean. Dashed: the smallest and the largest."
+    };
+    painter.text(area.right_bottom() - vec2(6.0, 4.0), egui::Align2::RIGHT_BOTTOM, note, font, ink);
+    // The time under the pointer: what every curve had then.
+    if let Some(p) = response.hover_pos().filter(|p| area.contains(*p)) {
+        let at = lo_x + f64::from((p.x - area.left()) / area.width()) * (hi_x - lo_x);
+        let nearest = times.iter().map(|t| t.0).min_by(|a, b| (*a as f64 - at).abs().total_cmp(&(*b as f64 - at).abs())).unwrap_or(now);
+        let mut lines = vec![format!("time {nearest}")];
+        for (c, points) in plot.samples.curves.iter().zip(&series) {
+            if let Some((_, (lo, mean, hi))) = points.iter().find(|(t, _)| *t == nearest) {
+                lines.push(format!("{}  min {}  mean {}  max {}", c.label(datasets), notation.exact(*lo), notation.exact(*mean), notation.exact(*hi)));
+            }
+        }
+        response.on_hover_text_at_pointer(lines.join("\n"));
+    }
+}
+
 /// The curves over the distance along the line and the time, in perspective: the distance across, the value up, and
 /// the time away from the screen (the present nearest). Dragging turns it, a double click puts it back.
 pub fn draw_waterfall(ui: &mut egui::Ui, plot: &mut LinePlot, datasets: usize, notation: Notation) {
@@ -718,6 +809,12 @@ mod tests {
         assert_eq!(curve(vec![f32::NAN, f32::NAN]).stats(), None);
         assert_eq!(curve(vec![]).stats(), None);
         assert!(curve(vec![1.0, 2.0]).legend(1, Notation::Auto).starts_with("p   min 1  mean 1.5  max 2"));
+    }
+
+    #[test]
+    fn the_statistics_view_is_a_time_view_that_is_saved_by_its_code() {
+        assert_eq!(TimeView::from_code(TimeView::Statistics.code()), TimeView::Statistics);
+        assert_eq!(TimeView::Waterfall.code(), 2, "the codes of the older views stay");
     }
 
     #[test]
