@@ -215,6 +215,10 @@ pub struct Sweep {
     pub since: std::time::Instant,
 }
 
+/// How far the eye is from the middle of the box (the box is about 1 across).
+const EYE: f32 = 4.0;
+/// The furthest up or down that the box can be turned.
+const PITCH_LIMIT: f32 = 1.55;
 pub const DEFAULT_YAW: f32 = -0.55;
 pub const DEFAULT_PITCH: f32 = 0.3;
 
@@ -422,8 +426,9 @@ pub fn draw_waterfall(ui: &mut egui::Ui, plot: &mut LinePlot, datasets: usize, n
     let font = egui::FontId::proportional(11.0);
     if response.dragged() {
         let d = response.drag_delta();
-        plot.yaw = (plot.yaw + d.x * 0.01).clamp(-1.4, 1.4);
-        plot.pitch = (plot.pitch + d.y * 0.01).clamp(-1.2, 1.2);
+        // Like turning the box on a table: all the way round, and up or down to straight above or below (never on its side).
+        plot.yaw = (plot.yaw + d.x * 0.01).rem_euclid(std::f32::consts::TAU);
+        plot.pitch = (plot.pitch + d.y * 0.01).clamp(-PITCH_LIMIT, PITCH_LIMIT);
     }
     if response.double_clicked() {
         (plot.yaw, plot.pitch) = (DEFAULT_YAW, DEFAULT_PITCH);
@@ -455,8 +460,9 @@ pub fn draw_waterfall(ui: &mut egui::Ui, plot: &mut LinePlot, datasets: usize, n
         let (x, y, z) = (x - w / 2.0, y - h / 2.0, z - depth / 2.0);
         let (x, z) = (x * cy + z * sy, -x * sy + z * cy);
         let (y, z) = (y * cp - z * sp, y * sp + z * cp);
-        // The eye is 2.4 in front of the middle of the box; what is further away is smaller.
-        let k = 2.4 / (2.4 + z);
+        // The eye is `EYE` in front of the middle of the box (whose corners are at most 0.75 from it); what is further
+        // away is smaller.
+        let k = EYE / (EYE + z);
         pos2(centre.x + x * k * scale, centre.y - y * k * scale)
     };
     let along = |d: f32| d / length * w;
