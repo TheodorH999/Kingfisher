@@ -89,42 +89,6 @@ pub(crate) fn paint_representation(painter: &egui::Painter, rect: egui::Rect, r:
     }
 }
 
-/// The small button that copies the display settings (two sheets) or pastes them (a clipboard).
-pub(crate) fn clipboard_button(ui: &mut egui::Ui, enabled: bool, paste: bool) -> egui::Response {
-    ui.add_enabled_ui(enabled, |ui| {
-        let place = egui::IdSalt::new(("clipboard-icon", paste));
-        let item = egui::Button::new(egui::Atom::custom(place, egui::vec2(ICON, ICON))).atom_ui(ui);
-        if let Some(rect) = item.rect(place) {
-            let color = ui.style().interact(&item.response).fg_stroke.color;
-            let mut painter = ui.painter().clone();
-            if !ui.is_enabled() {
-                painter.multiply_opacity(0.4);
-            }
-            paint_clipboard(&painter, rect, color, paste);
-        }
-        item.response
-    })
-    .inner
-}
-
-pub(crate) fn paint_clipboard(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32, paste: bool) {
-    use egui::{Rect, Shape, Stroke, StrokeKind};
-    let at = |x: f32, y: f32| rect.min + egui::vec2(x, y);
-    let line = Stroke::new(1.3, color);
-    if paste {
-        // The board with its clip, and the lines of what is on it.
-        painter.add(Shape::line(vec![at(5.5, 2.5), at(3.0, 2.5), at(3.0, 14.5), at(13.0, 14.5), at(13.0, 2.5), at(10.5, 2.5)], line));
-        painter.rect_filled(Rect::from_min_max(at(5.5, 1.0), at(10.5, 4.0)), 1.0, color);
-        for y in [7.5, 10.5] {
-            painter.line_segment([at(5.5, y), at(10.5, y)], line);
-        }
-    } else {
-        // A sheet in front of another.
-        painter.add(Shape::line(vec![at(5.0, 11.0), at(2.0, 11.0), at(2.0, 1.5), at(10.5, 1.5), at(10.5, 4.5)], line));
-        painter.rect_stroke(Rect::from_min_max(at(5.0, 4.5), at(14.0, 14.5)), 1.0, line, StrokeKind::Middle);
-    }
-}
-
 /// A point look in the menu: its icon and its name.
 pub(crate) fn look_item(ui: &mut egui::Ui, selected: bool, look: kf_render::PointLook) -> egui::Response {
     let place = egui::IdSalt::new("look-icon");

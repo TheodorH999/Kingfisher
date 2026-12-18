@@ -230,22 +230,6 @@ impl App {
                     }),
                 ModOwner::Group(_) => None,
             };
-            let copied = self.session.copied_modifier.as_ref().map(|c| c.name());
-            ui.horizontal(|ui| {
-                if clipboard_button(ui, true, false)
-                    .on_hover_text(format!("Copy this modifier, to paste it on another dataset or group ({})", command_key("C")))
-                    .clicked()
-                {
-                    act.copy_modifier = Some((owner, mid));
-                }
-                if clipboard_button(ui, copied.is_some(), true)
-                    .on_hover_text(format!("Paste the copied {} here ({})", copied.unwrap_or("modifier"), command_key("V")))
-                    .on_disabled_hover_text("Paste: copy a modifier first")
-                    .clicked()
-                {
-                    act.paste_modifier = Some(owner);
-                }
-            });
             if let Some(m) = self.session.modifiers_of_mut(owner).and_then(|ms| ms.iter_mut().find(|m| m.id == mid)) {
                 modifier_panel(
                     ui,
@@ -253,6 +237,22 @@ impl App {
                     PanelEnv { bounds, view_dir, attrs, hist, calc_errors, has_mesh, size, quality, meshes, animated, others, made, integral, has_volume },
                 );
                 modifier_shown = true;
+            }
+            match take_menu(&ctx) {
+                Some(ModMenu::Copy) => act.copy_modifier = Some((owner, mid)),
+                Some(ModMenu::Paste) => act.paste_modifier = Some(owner),
+                Some(ModMenu::Delete) => act.remove_modifier = Some((owner, mid)),
+                Some(ModMenu::Reset) => {
+                    let center = bounds.map_or(Vec3::ZERO, |b| b.center());
+                    if let Some(m) = self.session.modifiers_of_mut(owner).and_then(|ms| ms.iter_mut().find(|m| m.id == mid)) {
+                        match &mut m.kind {
+                            ModifierKind::ClipPlane(c) => *c = ClipPlane::plane(center, Vec3::X),
+                            ModifierKind::Calculator(c) => c.expr.clear(),
+                            _ => {}
+                        }
+                    }
+                }
+                None => {}
             }
             if self.session.modifiers_of(owner).is_some_and(|ms| ms.iter().any(|m| m.id == mid && matches!(m.kind, ModifierKind::Outliers(_)))) {
                 let infos = self.session.outlier_info(Some(owner));
@@ -348,28 +348,6 @@ impl App {
         }
         (scan, load_cmap)
     }
-}
-
-/// A section title with a rule after it.
-fn section(ui: &mut egui::Ui, title: &str) {
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(title).strong().color(ui.visuals().weak_text_color()));
-        let y = ui.cursor().center().y;
-        let (from, to) = (ui.cursor().left() + 4.0, ui.max_rect().right());
-        ui.painter().hline(from..=to, y, ui.visuals().widgets.noninteractive.bg_stroke);
-    });
-}
-
-/// A rounded on/off toggle in place of a check box.
-fn pill(ui: &mut egui::Ui, on: &mut bool, text: &str) -> egui::Response {
-    let fill = if *on { ui.visuals().selection.bg_fill } else { egui::Color32::from_black_alpha(70) };
-    let mut response = ui.add(egui::Button::new(text).fill(fill).corner_radius(egui::CornerRadius::same(12)).stroke(egui::Stroke::NONE));
-    if response.clicked() {
-        *on = !*on;
-        response.mark_changed();
-    }
-    response
 }
 
 /// Taking bounds and color range from the whole sequence rather than the frame shown. Returns the dataset if
@@ -695,7 +673,7 @@ fn color_range(ui: &mut egui::Ui, d: &mut Dataset, o: &SceneObject) {
         let mut r = o.style.scalar_range;
         let speed = ((r[1] - r[0]) * 0.01).max(1e-6);
         section(ui, "Range");
-        match super::load_panel::segmented(ui, &["Auto", "Manual"], usize::from(d.manual_range.is_some())) {
+        match segmented(ui, "range-mode", &["Auto", "Manual"], usize::from(d.manual_range.is_some()), f32::INFINITY) {
             Some(0) => d.manual_range = None,
             Some(_) => d.manual_range = Some(r),
             None => {}

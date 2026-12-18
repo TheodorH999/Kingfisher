@@ -42,16 +42,27 @@ pub(crate) fn named_palette_button(ui: &mut egui::Ui, label: &str, _name: &str, 
     r.clicked()
 }
 
-/// The variables, constants, operators and functions the calculator offers, as buttons; the one
+/// Which part of the palette is shown.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub(crate) enum PaletteTab {
+    #[default]
+    Variables,
+    Functions,
+    Constants,
+    /// Everything at once (tests look for any button).
+    All,
+}
+
+/// The variables, functions, constants and operators the calculator offers, as buttons; the one
 /// clicked says what to put into the expression. `attrs` are the data's attributes (not this
 /// calculator's own).
-pub(crate) fn calculator_palette(ui: &mut egui::Ui, attrs: &[String], functions_open: bool) -> Option<Insert> {
+pub(crate) fn calculator_palette(ui: &mut egui::Ui, attrs: &[String], tab: PaletteTab) -> Option<Insert> {
     #[cfg(test)]
     PALETTE.with(|p| p.borrow_mut().clear());
     let mut pick = None;
     let mut put = |text: String, back: usize| pick = Some(Insert { text, back });
-    egui::CollapsingHeader::new("Variables").default_open(true).show(ui, |ui| {
-        ui.weak("Attributes of the data (also the ones other calculators made), and the position of each point.");
+    let show = |t: PaletteTab| tab == t || tab == PaletteTab::All;
+    if show(PaletteTab::Variables) {
         // The position of each point can be used too, unless the data has attributes of those names.
         let mut names = attrs.to_vec();
         for c in session::COORDINATES {
@@ -65,79 +76,82 @@ pub(crate) fn calculator_palette(ui: &mut egui::Ui, attrs: &[String], functions_
         };
         // First the vectors, a row each: the coordinates, then every vector with its magnitude and components.
         let groups = attribute_groups(&names);
-        egui::Grid::new("calculator-vectors").num_columns(2).show(ui, |ui| {
-            for (group, parts) in &groups {
-                ui.label(group);
+        for (group, parts) in &groups {
+            form_row(ui, if group == "Coordinate" { "Point" } else { group }, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     for (part, n) in parts {
-                        if named_palette_button(ui, &part.to_lowercase(), n, &hint(n)) {
+                        let label = if *part == "Magnitude" { format!("|{group}|") } else { part.to_lowercase() };
+                        if named_palette_button(ui, if group == "Coordinate" { &label } else { n }, n, &hint(n)) {
                             put(variable_text(n), 0);
                         }
                     }
                 });
-                ui.end_row();
-            }
-        });
+            });
+        }
         // The tensors, to go inside the functions that take one.
         let tensors = kf_core::tensors(attrs);
         if !tensors.is_empty() {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("tensors");
-                for (name, full) in &tensors {
-                    if named_palette_button(
-                        ui,
-                        name,
-                        name,
-                        if *full { "All 9 components: for von_mises() or q_criterion()" } else { "A symmetric tensor: for von_mises()" },
-                    ) {
-                        put(variable_text(name), 0);
+            form_row(ui, "Tensors", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for (name, full) in &tensors {
+                        if named_palette_button(
+                            ui,
+                            name,
+                            name,
+                            if *full { "All 9 components: for von_mises() or q_criterion()" } else { "A symmetric tensor: for von_mises()" },
+                        ) {
+                            put(variable_text(name), 0);
+                        }
                     }
-                }
+                });
             });
         }
         // Then the scalars.
         let scalars: Vec<&String> = names.iter().filter(|n| !groups.iter().any(|(_, parts)| parts.iter().any(|p| p.1 == **n))).collect();
-        if scalars.is_empty() {
-            return;
+        if !scalars.is_empty() {
+            form_row(ui, "Scalars", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for n in scalars {
+                        if palette_button(ui, n, &hint(n)) {
+                            put(variable_text(n), 0);
+                        }
+                    }
+                });
+            });
         }
-        if !groups.is_empty() {
-            ui.separator();
-        }
-        ui.horizontal_wrapped(|ui| {
-            for n in scalars {
-                if palette_button(ui, n, &hint(n)) {
-                    put(variable_text(n), 0);
+    }
+    if show(PaletteTab::Constants) {
+        form_row(ui, "Constants", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for (name, _, hint) in kf_core::CONSTANTS {
+                    if palette_button(ui, name, hint) {
+                        put(name.to_string(), 0);
+                    }
                 }
-            }
+            });
         });
-    });
-    egui::CollapsingHeader::new("Constants and operators").default_open(true).show(ui, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            for (name, _, hint) in kf_core::CONSTANTS {
-                if palette_button(ui, name, hint) {
-                    put(name.to_string(), 0);
+        form_row(ui, "Operators", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for (op, hint) in kf_core::OPERATORS {
+                    if op == "( )" {
+                        if palette_button(ui, "(", "open a bracket") {
+                            put("(".into(), 0);
+                        }
+                        if palette_button(ui, ")", "close a bracket") {
+                            put(")".into(), 0);
+                        }
+                        if palette_button(ui, ",", "separates the arguments of a function") {
+                            put(", ".into(), 0);
+                        }
+                    } else if palette_button(ui, op, hint) {
+                        // "-" also negates, so it goes in without the spaces.
+                        put(if op == "-" { " - ".into() } else { format!(" {op} ") }, 0);
+                    }
                 }
-            }
-            ui.separator();
-            for (op, hint) in kf_core::OPERATORS {
-                if op == "( )" {
-                    if palette_button(ui, "(", "open a bracket") {
-                        put("(".into(), 0);
-                    }
-                    if palette_button(ui, ")", "close a bracket") {
-                        put(")".into(), 0);
-                    }
-                    if palette_button(ui, ",", "separates the arguments of a function") {
-                        put(", ".into(), 0);
-                    }
-                } else if palette_button(ui, op, hint) {
-                    // "-" also negates, so it goes in without the spaces.
-                    put(if op == "-" { " - ".into() } else { format!(" {op} ") }, 0);
-                }
-            }
+            });
         });
-    });
-    egui::CollapsingHeader::new("Functions").default_open(functions_open).show(ui, |ui| {
+    }
+    if show(PaletteTab::Functions) {
         let all = kf_core::functions();
         let mut groups: Vec<&str> = vec![];
         for f in &all {
@@ -146,18 +160,60 @@ pub(crate) fn calculator_palette(ui: &mut egui::Ui, attrs: &[String], functions_
             }
         }
         for group in groups {
-            ui.label(egui::RichText::new(group).strong());
-            ui.horizontal_wrapped(|ui| {
-                for f in all.iter().filter(|f| f.group == group) {
-                    // The brackets come with it, the cursor lands inside them.
-                    if palette_button(ui, f.name, f.help) {
-                        put(format!("{}()", f.name), 1);
+            form_row(ui, group, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for f in all.iter().filter(|f| f.group == group) {
+                        // The brackets come with it, the cursor lands inside them.
+                        if palette_button(ui, f.name, f.help) {
+                            put(format!("{}()", f.name), 1);
+                        }
                     }
-                }
+                });
             });
         }
-    });
+    }
     pick
+}
+
+/// The names that start with the word being typed at `cursor` (a function or a variable), best first, each as
+/// what is shown, what it puts in place of the word, and how far back the cursor goes. Up to `limit`.
+pub(crate) fn completions(text: &str, cursor: usize, variables: &[String], limit: usize) -> Vec<(String, String, String, usize)> {
+    let before: Vec<char> = text.chars().take(cursor).collect();
+    let start = before.iter().rposition(|c| !(c.is_alphanumeric() || *c == '_')).map_or(0, |i| i + 1);
+    let word: String = before[start..].iter().collect();
+    if word.is_empty() || word.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        return vec![];
+    }
+    let lower = word.to_lowercase();
+    let mut out: Vec<(String, String, String, usize)> = vec![];
+    for f in kf_core::functions() {
+        if f.name.to_lowercase().starts_with(&lower) && f.name != word {
+            out.push((format!("{}(x)", f.name), f.help.to_string(), format!("{}()", f.name), 1));
+        }
+    }
+    for v in variables {
+        if v.to_lowercase().starts_with(&lower) && *v != word {
+            out.push((v.clone(), "attribute".to_string(), variable_text(v), 0));
+        }
+    }
+    out.truncate(limit);
+    out
+}
+
+/// The word before `cursor` that a completion replaces, as the range of characters it covers.
+pub(crate) fn word_at(text: &str, cursor: usize) -> (usize, usize) {
+    let before: Vec<char> = text.chars().take(cursor).collect();
+    let start = before.iter().rposition(|c| !(c.is_alphanumeric() || *c == '_')).map_or(0, |i| i + 1);
+    (start, before.len())
+}
+
+/// A tick in a circle, for what is right.
+fn paint_ok(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+    let green = egui::Color32::from_rgb(90, 200, 120);
+    let c = rect.center();
+    ui.painter().circle_stroke(c, 7.5, egui::Stroke::new(1.3, green));
+    ui.painter().add(egui::Shape::line(vec![c + egui::vec2(-3.5, 0.5), c + egui::vec2(-1.0, 3.0), c + egui::vec2(3.5, -2.5)], egui::Stroke::new(1.5, green)));
 }
 
 /// Properties of a calculator modifier: a new attribute from an expression of the existing ones.
@@ -179,15 +235,76 @@ pub(crate) fn calculator_panel(
     if (draft.0.as_str(), draft.1.as_str()) != (c.name.as_str(), c.expr.as_str()) {
         draft = (c.name.clone(), c.expr.clone(), c.name.clone(), c.expr.clone());
     }
-    ui.label("Name of the new attribute");
-    let name = ui.add(egui::TextEdit::singleline(&mut draft.2).desired_width(f32::INFINITY));
-    ui.label("Expression");
+    ui.add_space(4.0);
+    let name = form_row(ui, "Name", |ui| {
+        ui.add(egui::TextEdit::singleline(&mut draft.2).font(egui::TextStyle::Monospace).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(8, 6)))
+    });
+    let changed = (draft.2.trim(), draft.3.trim()) != (c.name.as_str(), c.expr.as_str());
+    let mut apply_clicked = false;
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("Expression").color(ui.visuals().weak_text_color()));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            apply_clicked = ui.add_enabled(changed, egui::Button::new("Apply").shortcut_text(command_key("Enter"))).clicked();
+        });
+    });
     let expr_id = ui.make_persistent_id(("calculator-expression", modifier));
-    let expr = ui.add(egui::TextEdit::singleline(&mut draft.3).id(expr_id).hint_text("e.g. sqrt(vx^2 + vy^2)").desired_width(f32::INFINITY));
-    let enter = (name.lost_focus() || expr.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
-
-    // What can be used: this data's attributes, without the one this calculator makes itself.
+    // What can be used: this data's attributes, without the one this calculator makes itself, and the position.
     let available: Vec<String> = attrs.iter().map(|a| a.0.clone()).filter(|n| *n != c.name).collect();
+    let mut names = available.clone();
+    for p in session::COORDINATES {
+        if !names.iter().any(|n| n == p) {
+            names.push(p.to_string());
+        }
+    }
+    // Tab takes the first suggestion (read before the field sees the key).
+    let before = egui::TextEdit::load_state(ui.ctx(), expr_id).and_then(|s| s.cursor.char_range()).map(|r| usize::from(r.primary.index));
+    let len = draft.3.chars().count();
+    let suggestions = if ui.memory(|m| m.has_focus(expr_id)) { completions(&draft.3, before.unwrap_or(len).min(len), &names, 5) } else { vec![] };
+    let tab = !suggestions.is_empty() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab));
+    let expr = ui.add(
+        egui::TextEdit::singleline(&mut draft.3)
+            .id(expr_id)
+            .font(egui::TextStyle::Monospace)
+            .hint_text("e.g. sqrt(vx^2 + vy^2)")
+            .desired_width(f32::INFINITY)
+            .margin(egui::Margin::symmetric(8, 8)),
+    );
+    let enter = (name.lost_focus() || expr.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    let mut insert = None;
+    if tab {
+        insert = suggestions.first().map(|s| (s.2.clone(), s.3));
+    } else if !suggestions.is_empty() {
+        // Under the field: a click takes one.
+        let width = expr.rect.width();
+        egui::Area::new(ui.make_persistent_id(("calculator-suggestions", modifier)))
+            .order(egui::Order::Foreground)
+            .fixed_pos(expr.rect.left_bottom() + egui::vec2(0.0, 2.0))
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_width(width - 16.0);
+                    for (i, (shown, help, text, back)) in suggestions.iter().enumerate() {
+                        let r =
+                            ui.add(egui::Button::selectable(i == 0, egui::RichText::new(shown).monospace()).min_size(egui::vec2(ui.available_width(), 0.0)));
+                        ui.label(egui::RichText::new(help).small().color(ui.visuals().weak_text_color()));
+                        if r.clicked() {
+                            insert = Some((text.clone(), *back));
+                        }
+                    }
+                });
+            });
+    }
+    if let Some((text, back)) = insert {
+        let cursor = before.unwrap_or(len).min(len);
+        let (from, to) = word_at(&draft.3, cursor);
+        draft.3 = splice(&draft.3, from, to, &text);
+        let at = from + text.chars().count() - back;
+        let mut state = egui::TextEdit::load_state(ui.ctx(), expr_id).unwrap_or_default();
+        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(at))));
+        state.store(ui.ctx(), expr_id);
+        ui.memory_mut(|m| m.request_focus(expr_id));
+    }
+    let apply_key = ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter));
+
     let parsed = kf_core::Expr::parse(&draft.3);
     match &parsed {
         Err(e) if !draft.3.trim().is_empty() => {
@@ -201,7 +318,22 @@ pub(crate) fn calculator_panel(
                 ui.colored_label(egui::Color32::from_rgb(240, 180, 90), problem);
             } else if unknown.is_empty() {
                 let used: Vec<&str> = e.variables().iter().map(String::as_str).chain(e.tensors().iter().map(|t| t.name.as_str())).collect();
-                ui.weak(format!("uses {}", if used.is_empty() { "no variables".to_string() } else { used.join(", ") }));
+                ui.horizontal(|ui| {
+                    paint_ok(ui);
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new(format!("Uses {}", if used.is_empty() { "no variables".to_string() } else { used.join(", ") }))
+                                .color(egui::Color32::from_rgb(120, 210, 140)),
+                        );
+                        if let Some((lo, hi)) = attrs.iter().find(|a| a.0 == c.name && !changed).map(|a| a.1) {
+                            ui.label(
+                                egui::RichText::new(format!("Range {} \u{2013} {} on this frame", fmt_value(lo), fmt_value(hi)))
+                                    .small()
+                                    .color(ui.visuals().weak_text_color()),
+                            );
+                        }
+                    });
+                });
             } else {
                 let list = unknown.iter().map(|u| u.as_str()).collect::<Vec<_>>().join(", ");
                 ui.colored_label(egui::Color32::from_rgb(240, 180, 90), format!("not available here: {list}. Pick from the variables below."));
@@ -209,28 +341,29 @@ pub(crate) fn calculator_panel(
         }
     }
 
-    let changed = (draft.2.trim(), draft.3.trim()) != (c.name.as_str(), c.expr.as_str());
     let mut problem = None;
-    ui.horizontal(|ui| {
-        if ui.add_enabled(changed, egui::Button::new("Apply")).clicked() || (enter && changed) {
-            let new_name = draft.2.trim().to_string();
-            match parsed {
-                _ if new_name.is_empty() => problem = Some("give the new attribute a name".to_string()),
-                Err(e) => problem = Some(e),
-                Ok(_) => {
-                    c.name = new_name;
-                    c.expr = draft.3.trim().to_string();
-                    draft = (c.name.clone(), c.expr.clone(), c.name.clone(), c.expr.clone());
-                }
+    if apply_clicked || ((enter || apply_key) && changed) {
+        let new_name = draft.2.trim().to_string();
+        match parsed {
+            _ if new_name.is_empty() => problem = Some("give the new attribute a name".to_string()),
+            Err(e) => problem = Some(e),
+            Ok(_) => {
+                c.name = new_name;
+                c.expr = draft.3.trim().to_string();
+                draft = (c.name.clone(), c.expr.clone(), c.name.clone(), c.expr.clone());
             }
         }
-        if changed && ui.button("Revert").clicked() {
-            draft = (c.name.clone(), c.expr.clone(), c.name.clone(), c.expr.clone());
-        }
-        if !draft.3.is_empty() && ui.button("Clear").on_hover_text("Empty the expression").clicked() {
-            draft.3.clear();
-        }
-    });
+    }
+    if changed || !draft.3.is_empty() {
+        ui.horizontal(|ui| {
+            if changed && chip(ui, "Revert").clicked() {
+                draft = (c.name.clone(), c.expr.clone(), c.name.clone(), c.expr.clone());
+            }
+            if !draft.3.is_empty() && chip(ui, "Clear").on_hover_text("Empty the expression").clicked() {
+                draft.3.clear();
+            }
+        });
+    }
     if let Some(p) = &problem {
         ui.colored_label(egui::Color32::LIGHT_RED, p);
     }
@@ -240,10 +373,19 @@ pub(crate) fn calculator_panel(
     }
 
     // The palette: a click puts its text into the expression at the cursor (over the selection, if any).
-    ui.separator();
+    section(ui, "Insert");
+    let tab_key = ui.make_persistent_id(("calculator-tab", modifier));
+    let mut tab: PaletteTab = ui.data(|d| d.get_temp(tab_key)).unwrap_or_default();
+    let tabs = [PaletteTab::Variables, PaletteTab::Functions, PaletteTab::Constants];
+    let now = tabs.iter().position(|t| *t == tab).unwrap_or(0);
+    if let Some(i) = segmented(ui, "calculator-tabs", &["Variables", "Functions", "Constants"], now, 340.0) {
+        tab = tabs[i];
+        ui.data_mut(|d| d.insert_temp(tab_key, tab));
+    }
+    ui.add_space(4.0);
     // It scrolls by itself, so that the expression stays in view above it.
     let palette = egui::ScrollArea::vertical().id_salt(("calculator-palette", modifier)).auto_shrink([false, false]);
-    if let Some(ins) = palette.show(ui, |ui| calculator_palette(ui, &available, false)).inner {
+    if let Some(ins) = palette.show(ui, |ui| calculator_palette(ui, &available, tab)).inner {
         let state = egui::TextEdit::load_state(ui.ctx(), expr_id);
         let len = draft.3.chars().count();
         let (from, to) = state
@@ -257,6 +399,11 @@ pub(crate) fn calculator_panel(
         state.store(ui.ctx(), expr_id);
         ui.memory_mut(|m| m.request_focus(expr_id));
     }
+    ui.label(
+        egui::RichText::new("Click to insert at the cursor. Hover a function to see its arguments, e.g. clamp(x, lo, hi).")
+            .small()
+            .color(ui.visuals().weak_text_color()),
+    );
     ui.data_mut(|d| d.insert_temp(key, draft));
 }
 
@@ -1237,13 +1384,12 @@ pub(crate) fn modifier_panel(ui: &mut egui::Ui, m: &mut Modifier, env: PanelEnv)
             ClipShape::Mesh { .. } => 2,
         };
         let (before, mut shape) = (kind(&c.shape), kind(&c.shape));
-        ui.horizontal(|ui| {
-            ui.label("Shape");
-            ui.selectable_value(&mut shape, 0, "Plane").on_hover_text("Keeps one side of a plane");
-            ui.selectable_value(&mut shape, 1, "Box").on_hover_text("Keeps what is inside a box lined up with the axes");
-            ui.add_enabled_ui(!meshes.is_empty(), |ui| {
-                ui.selectable_value(&mut shape, 2, "Mesh").on_hover_text("Keeps what is inside another dataset (a closed surface)");
-            });
+        form_row(ui, "Shape", |ui| {
+            if let Some(i) = segmented(ui, "clip-shape", &["Plane", "Box", "Mesh"], shape, f32::INFINITY)
+                && (i != 2 || !meshes.is_empty())
+            {
+                shape = i;
+            }
         });
         if shape != before {
             c.shape = match shape {
@@ -1262,25 +1408,29 @@ pub(crate) fn modifier_panel(ui: &mut egui::Ui, m: &mut Modifier, env: PanelEnv)
             return mesh_clip_panel(ui, dataset, file, &mut c.invert, meshes);
         }
     }
-    ui.horizontal(|ui| {
-        ui.label("Normal");
+    section(
+        ui,
+        if slice {
+            "Slice"
+        } else if mirror {
+            "Mirror"
+        } else {
+            "Plane"
+        },
+    );
+    form_row(ui, "Normal", |ui| {
+        xyz(ui, &mut c.normal, 0.01, None);
+    });
+    indented(ui, |ui| {
         for (name, axis) in [("X", Vec3::X), ("Y", Vec3::Y), ("Z", Vec3::Z)] {
-            if ui.button(name).on_hover_text(format!("Plane perpendicular to the {name} axis")).clicked() {
+            if chip(ui, name).on_hover_text(format!("Plane perpendicular to the {name} axis")).clicked() {
                 c.normal = axis;
             }
         }
-        if ui.button("View").on_hover_text("Normal along the current view direction, pointing away from the camera").clicked() {
+        if chip(ui, "Align to view").on_hover_text("Normal along the current view direction, pointing away from the camera").clicked() {
             c.normal = view_dir;
         }
     });
-    ui.horizontal(|ui| {
-        ui.add(egui::DragValue::new(&mut c.normal.x).speed(0.01).prefix("x "));
-        ui.add(egui::DragValue::new(&mut c.normal.y).speed(0.01).prefix("y "));
-        ui.add(egui::DragValue::new(&mut c.normal.z).speed(0.01).prefix("z "));
-    });
-    if !slice && !mirror {
-        ui.checkbox(&mut c.invert, "Flip (keep the other side)");
-    }
     if let Some(b) = bounds {
         // Position along the normal, over the extent of the dataset.
         let n = c.normal.try_normalize().unwrap_or(Vec3::X);
@@ -1294,56 +1444,80 @@ pub(crate) fn modifier_panel(ui: &mut egui::Ui, m: &mut Modifier, env: PanelEnv)
         if hi > lo {
             let before = n.dot(c.origin);
             let mut at = before;
-            if ui.add(egui::Slider::new(&mut at, lo..=hi).text("offset")).changed() {
-                c.origin += n * (at - before);
+            form_row(ui, "Offset", |ui| {
+                if fill_slider(ui, &mut at, lo..=hi, "", 36.0).changed() {
+                    c.origin += n * (at - before);
+                }
+                if crosshair_button(ui).on_hover_text("Put the plane through the center of the dataset").clicked() {
+                    c.origin = b.center();
+                }
+            });
+        }
+    }
+    if !slice && !mirror {
+        section(ui, "Result");
+        form_row(ui, "Keep", |ui| {
+            // (The normal points to the side that is kept, unless flipped.)
+            if let Some(i) = segmented(ui, "clip-keep", &["Behind plane", "In front"], usize::from(!c.invert), 340.0) {
+                c.invert = i == 0;
             }
-        }
-        if ui.button("Center on dataset").clicked() {
-            c.origin = b.center();
-        }
+        });
+        indented(ui, |ui| {
+            check_with_hint(ui, &mut c.crinkle, "Keep whole cells", "Cells crossing the plane stay intact")
+                .on_hover_text("Volume meshes: keep every cell the plane touches whole, with a stepped surface, instead of cutting through the cells.");
+        });
     }
-    ui.checkbox(&mut c.show_widget, "Show plane in viewport");
-    if !slice {
-        ui.checkbox(&mut c.crinkle, "Crinkle clip")
-            .on_hover_text("Volume meshes: keep every cell the plane touches whole, with a stepped surface, instead of cutting through the cells.");
-    }
+    section(ui, "Viewport");
+    indented(ui, |ui| {
+        check_with_hint(ui, &mut c.show_widget, "Show plane", "Drag the plane or its arrow to move it");
+    });
 }
 
 /// The part of a clip's panel that is about a mesh: which dataset, and which side to keep.
 pub(crate) fn mesh_clip_panel(ui: &mut egui::Ui, dataset: &mut Option<u64>, file: &mut Option<std::path::PathBuf>, flip: &mut bool, meshes: &[(u64, String)]) {
     let shown = dataset.and_then(|id| meshes.iter().find(|m| m.0 == id)).map_or_else(|| "(choose)".to_string(), |m| m.1.clone());
-    crate::ui::combo_label("mesh").selected_text(shown).show_ui(ui, |ui| {
-        for (id, name) in meshes {
-            if ui.selectable_label(*dataset == Some(*id), name).clicked() {
-                *dataset = Some(*id);
-                *file = None;
+    section(ui, "Mesh");
+    form_row(ui, "Mesh", |ui| {
+        crate::ui::combo_label("mesh").selected_text(shown).show_ui(ui, |ui| {
+            for (id, name) in meshes {
+                if ui.selectable_label(*dataset == Some(*id), name).clicked() {
+                    *dataset = Some(*id);
+                    *file = None;
+                }
             }
+        });
+    });
+    section(ui, "Result");
+    form_row(ui, "Keep", |ui| {
+        if let Some(i) = segmented(ui, "clip-mesh-keep", &["Inside", "Outside"], usize::from(*flip), 340.0) {
+            *flip = i == 1;
         }
     });
-    ui.checkbox(flip, "Flip (keep what is outside)");
-    ui.weak("The mesh must be a closed surface, else the inside is not told right. It is sampled on a 128 x 128 x 128 grid, so edges are as exact as that, and it follows the mesh when that moves.");
+    indented(ui, |ui| {
+        ui.label(egui::RichText::new("The mesh must be a closed surface, else the inside is not told right. It is sampled on a 128 x 128 x 128 grid, so edges are as exact as that, and it follows the mesh when that moves.").small().color(ui.visuals().weak_text_color()));
+    });
 }
 
 /// The part of a clip's panel that is about a box: where it is and how big, and the handles in the viewport.
 pub(crate) fn box_panel(ui: &mut egui::Ui, show_widget: &mut bool, center: &mut Vec3, size: &mut Vec3, bounds: Option<Bounds>) {
-    ui.label("Center");
-    ui.horizontal(|ui| {
-        ui.add(egui::DragValue::new(&mut center.x).speed(0.01).prefix("x "));
-        ui.add(egui::DragValue::new(&mut center.y).speed(0.01).prefix("y "));
-        ui.add(egui::DragValue::new(&mut center.z).speed(0.01).prefix("z "));
+    section(ui, "Box");
+    form_row(ui, "Center", |ui| {
+        xyz(ui, center, 0.01, None);
     });
-    ui.label("Size");
-    ui.horizontal(|ui| {
-        ui.add(egui::DragValue::new(&mut size.x).speed(0.01).range(0.0..=f32::MAX).prefix("x "));
-        ui.add(egui::DragValue::new(&mut size.y).speed(0.01).range(0.0..=f32::MAX).prefix("y "));
-        ui.add(egui::DragValue::new(&mut size.z).speed(0.01).range(0.0..=f32::MAX).prefix("z "));
+    form_row(ui, "Size", |ui| {
+        xyz(ui, size, 0.01, Some(0.0));
     });
-    if let Some(b) = bounds
-        && ui.button("Fit to dataset").on_hover_text("As big as the data").clicked()
-    {
-        (*center, *size) = (b.center(), b.max - b.min);
+    if let Some(b) = bounds {
+        indented(ui, |ui| {
+            if chip(ui, "Fit to dataset").on_hover_text("As big as the data").clicked() {
+                (*center, *size) = (b.center(), b.max - b.min);
+            }
+        });
     }
-    ui.checkbox(show_widget, "Show box in viewport").on_hover_text("Drag the dots on its faces to resize it");
+    section(ui, "Viewport");
+    indented(ui, |ui| {
+        check_with_hint(ui, show_widget, "Show box", "Drag the dots on its faces to resize it");
+    });
 }
 
 /// Properties of a transform: the numbers behind the handles in the viewport.

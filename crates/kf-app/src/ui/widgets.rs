@@ -1,8 +1,37 @@
 //! Small widgets and the way numbers and sizes are written.
 use super::*;
 
-/// The head of a modifier's panel: its name with a small question mark whose hover text explains the modifier,
-/// and under it the "Enabled" checkbox.
+/// What the "..." menu of a modifier's panel asked for.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub(crate) enum ModMenu {
+    #[default]
+    Copy,
+    Paste,
+    Reset,
+    Delete,
+}
+
+/// A rounded on/off switch.
+pub(crate) fn switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
+    let (rect, mut response) = ui.allocate_exact_size(egui::vec2(40.0, 22.0), egui::Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, ui.is_enabled(), *on, "Enabled"));
+    let t = ui.ctx().animate_bool_responsive(response.id, *on);
+    let off = egui::Color32::from_gray(70);
+    let fill = off.lerp_to_gamma(ui.visuals().selection.bg_fill, t);
+    let r = rect.height() / 2.0;
+    ui.painter().rect_filled(rect, r, fill);
+    let x = egui::lerp((rect.left() + r)..=(rect.right() - r), t);
+    ui.painter().circle_filled(egui::pos2(x, rect.center().y), r - 3.0, egui::Color32::WHITE);
+    response
+}
+
+/// The head of a modifier's panel: its name with a small question mark whose hover text explains the modifier, and
+/// to the right the on/off switch and the "..." menu (copy, paste, reset, delete: what was asked is left for the caller,
+/// see [`take_menu`]).
 pub(crate) fn enabled_row(ui: &mut egui::Ui, title: &str, enabled: &mut bool, help: &str) {
     ui.horizontal(|ui| {
         ui.heading(title);
@@ -14,8 +43,151 @@ pub(crate) fn enabled_row(ui: &mut egui::Ui, title: &str, enabled: &mut bool, he
             ui.set_max_width(320.0);
             ui.label(help);
         });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let mut asked = None;
+            super::ghost::ghost_menu_button(ui, super::ghost::Ghost::More, |ui| {
+                let key = |k: &str| command_key(k);
+                if ui.add(egui::Button::new("Copy settings").shortcut_text(key("C"))).clicked() {
+                    asked = Some(ModMenu::Copy);
+                }
+                if ui.add(egui::Button::new("Paste settings").shortcut_text(key("V"))).clicked() {
+                    asked = Some(ModMenu::Paste);
+                }
+                if ui.add_enabled(matches!(title, "Clip" | "Calculator"), egui::Button::new("Reset to defaults")).clicked() {
+                    asked = Some(ModMenu::Reset);
+                }
+                ui.separator();
+                if ui.add(egui::Button::new(egui::RichText::new("Delete modifier").color(egui::Color32::from_rgb(240, 100, 110)))).clicked() {
+                    asked = Some(ModMenu::Delete);
+                }
+                if asked.is_some() {
+                    ui.close();
+                }
+            });
+            if let Some(a) = asked {
+                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::NULL, a));
+            }
+            switch(ui, enabled).on_hover_text("Switch this modifier on or off");
+        });
     });
-    ui.checkbox(enabled, "Enabled");
+}
+
+/// What the "..." menu of the panel just drawn asked for, if anything.
+pub(crate) fn take_menu(ctx: &egui::Context) -> Option<ModMenu> {
+    ctx.data_mut(|d| d.remove_temp::<ModMenu>(egui::Id::NULL))
+}
+
+/// The width of the column of labels in a panel's rows.
+pub(crate) const LABEL_WIDTH: f32 = 84.0;
+
+/// A row of a panel: the label on the left in a column of its own, the control filling the rest.
+pub(crate) fn form_row<R>(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(LABEL_WIDTH, ui.spacing().interact_size.y), egui::Sense::hover());
+        ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, label, egui::TextStyle::Body.resolve(ui.style()), ui.visuals().weak_text_color());
+        add(ui)
+    })
+    .inner
+}
+
+/// A row without a label, lined up with the controls of the rows that have one.
+pub(crate) fn indented<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    form_row(ui, "", add)
+}
+
+/// A section title with a rule after it.
+pub(crate) fn section(ui: &mut egui::Ui, title: &str) {
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(title).color(ui.visuals().weak_text_color()));
+        let y = ui.cursor().center().y;
+        let (from, to) = (ui.cursor().left() + 4.0, ui.max_rect().right());
+        ui.painter().hline(from..=to, y, ui.visuals().widgets.noninteractive.bg_stroke);
+    });
+}
+
+/// A rounded on/off toggle in place of a check box.
+pub(crate) fn pill(ui: &mut egui::Ui, on: &mut bool, text: &str) -> egui::Response {
+    let fill = if *on { ui.visuals().selection.bg_fill } else { egui::Color32::from_black_alpha(70) };
+    let mut response = ui.add(egui::Button::new(text).fill(fill).corner_radius(egui::CornerRadius::same(12)).stroke(egui::Stroke::NONE));
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    response
+}
+
+/// A small rounded button, to act or to insert.
+pub(crate) fn chip(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
+    ui.add(egui::Button::new(text).fill(egui::Color32::from_white_alpha(10)).stroke(egui::Stroke::NONE).corner_radius(egui::CornerRadius::same(6)))
+}
+
+/// A check box with a line under it saying what it does.
+pub(crate) fn check_with_hint(ui: &mut egui::Ui, on: &mut bool, label: &str, hint: &str) -> egui::Response {
+    ui.vertical(|ui| {
+        let response = ui.checkbox(on, label);
+        ui.label(egui::RichText::new(hint).small().color(ui.visuals().weak_text_color()));
+        response
+    })
+    .inner
+}
+
+/// Three numbers side by side (x, y, z), each in a box that has its letter in front.
+pub(crate) fn xyz(ui: &mut egui::Ui, v: &mut Vec3, speed: f64, min: Option<f32>) -> bool {
+    let gap = ui.spacing().item_spacing.x;
+    let width = ((ui.available_width() - 2.0 * gap) / 3.0).max(40.0);
+    let mut changed = false;
+    for (value, letter) in [(&mut v.x, "x  "), (&mut v.y, "y  "), (&mut v.z, "z  ")] {
+        let mut field = egui::DragValue::new(value).speed(speed).prefix(letter);
+        if let Some(min) = min {
+            field = field.range(min..=f32::MAX);
+        }
+        changed |= ui.add_sized([width, 28.0], field).changed();
+    }
+    changed
+}
+
+/// A row of options of which one is chosen, in one rounded track `width` wide. Returns the one that was clicked.
+pub(crate) fn segmented(ui: &mut egui::Ui, salt: &str, options: &[&str], chosen: usize, width: f32) -> Option<usize> {
+    let height = 30.0;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width.min(ui.available_width()), height), egui::Sense::hover());
+    ui.painter().rect_filled(rect, egui::CornerRadius::same(8), egui::Color32::from_black_alpha(70));
+    let cell_width = rect.width() / options.len() as f32;
+    let mut clicked = None;
+    for (i, text) in options.iter().enumerate() {
+        let cell = egui::Rect::from_min_size(rect.min + egui::vec2(cell_width * i as f32, 0.0), egui::vec2(cell_width, height));
+        let response = ui.interact(cell.shrink(2.0), ui.make_persistent_id((salt, "segment", i)), egui::Sense::click());
+        let selected = i == chosen;
+        if selected {
+            ui.painter().rect_filled(cell.shrink(3.0), egui::CornerRadius::same(6), ui.visuals().selection.bg_fill);
+        } else if response.hovered() {
+            ui.painter().rect_filled(cell.shrink(3.0), egui::CornerRadius::same(6), egui::Color32::from_white_alpha(10));
+        }
+        let color = if selected { egui::Color32::WHITE } else { ui.visuals().text_color() };
+        ui.painter().text(cell.center(), egui::Align2::CENTER_CENTER, text, egui::TextStyle::Button.resolve(ui.style()), color);
+        if response.clicked() {
+            clicked = Some(i);
+        }
+    }
+    clicked
+}
+
+/// A slider as a bar filled up to the value, which is written on it, over the whole width left less `keep`.
+pub(crate) fn fill_slider(ui: &mut egui::Ui, value: &mut f32, range: std::ops::RangeInclusive<f32>, suffix: &str, keep: f32) -> egui::Response {
+    ui.spacing_mut().slider_width = (ui.available_width() - keep - 60.0).max(60.0);
+    ui.add(egui::Slider::new(value, range).trailing_fill(true).suffix(suffix))
+}
+
+/// A button with a crosshair (a target) on it.
+pub(crate) fn crosshair_button(ui: &mut egui::Ui) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::click());
+    let color = if response.hovered() { ui.visuals().strong_text_color() } else { ui.visuals().weak_text_color() };
+    let (c, stroke) = (rect.center(), egui::Stroke::new(1.3, color));
+    ui.painter().circle_stroke(c, 6.0, stroke);
+    for d in [egui::vec2(1.0, 0.0), egui::vec2(0.0, 1.0), egui::vec2(-1.0, 0.0), egui::vec2(0.0, -1.0)] {
+        ui.painter().line_segment([c + d * 4.0, c + d * 10.0], stroke);
+    }
+    response
 }
 
 pub(crate) const GB: u64 = 1024 * 1024 * 1024;

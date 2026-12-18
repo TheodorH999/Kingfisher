@@ -2,7 +2,7 @@
 //! attributes. Folded to one line that says what is read; open, it has the choices and, at the foot, what applying them
 //! changes.
 use super::*;
-use egui::{Color32, CornerRadius, Sense, Stroke, vec2};
+use egui::{Color32, Sense, Stroke, vec2};
 use kf_io::Thin;
 use std::collections::BTreeSet;
 
@@ -37,32 +37,6 @@ fn summary(d: &Dataset, points: bool) -> String {
         parts.push(format!("{} attributes", names.len()));
     }
     if parts.is_empty() { "all".into() } else { parts.join(" · ") }
-}
-
-/// A row of options of which one is chosen, in one rounded track. Returns the one that was clicked.
-pub(super) fn segmented(ui: &mut egui::Ui, options: &[&str], chosen: usize) -> Option<usize> {
-    let height = 30.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    let radius = CornerRadius::same(8);
-    ui.painter().rect_filled(rect, radius, Color32::from_black_alpha(70));
-    let width = rect.width() / options.len() as f32;
-    let mut clicked = None;
-    for (i, text) in options.iter().enumerate() {
-        let cell = egui::Rect::from_min_size(rect.min + vec2(width * i as f32, 0.0), vec2(width, height));
-        let response = ui.interact(cell.shrink(2.0), ui.make_persistent_id(("segment", i)), Sense::click());
-        let selected = i == chosen;
-        if selected {
-            ui.painter().rect_filled(cell.shrink(3.0), CornerRadius::same(6), ui.visuals().selection.bg_fill);
-        } else if response.hovered() {
-            ui.painter().rect_filled(cell.shrink(3.0), CornerRadius::same(6), Color32::from_white_alpha(10));
-        }
-        let color = if selected { Color32::WHITE } else { ui.visuals().text_color() };
-        ui.painter().text(cell.center(), egui::Align2::CENTER_CENTER, text, egui::TextStyle::Button.resolve(ui.style()), color);
-        if response.clicked() {
-            clicked = Some(i);
-        }
-    }
-    clicked
 }
 
 /// One attribute as a chip: a box that is ticked, its name and the memory it takes. Returns whether it was clicked.
@@ -157,7 +131,7 @@ pub(super) fn data_to_load(ui: &mut egui::Ui, d: &mut Dataset, (bounds, points):
             Thin::Spaced(n) if n > 1 => 2,
             _ => 0,
         };
-        if let Some(i) = segmented(ui, &["All", "Every Nth", "Spread out"], now) {
+        if let Some(i) = segmented(ui, "load-thin", &["All", "Every Nth", "Spread out"], now, f32::INFINITY) {
             let n = if let Thin::Every(n) | Thin::Spaced(n) = part.1 { n.max(2) } else { 10 };
             part.1 = [Thin::All, Thin::Every(n), Thin::Spaced(n)][i];
         }

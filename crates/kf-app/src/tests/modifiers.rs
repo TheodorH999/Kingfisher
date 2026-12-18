@@ -22,7 +22,7 @@ fn function_buttons_offer_every_function_and_put_the_call_in_with_the_cursor_bet
         let mut pick = None;
         let input = egui::RawInput { time: Some(time), events, screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(320.0, 1200.0))), ..Default::default() };
         let _ = ctx.run_ui_clean(input, |ui| {
-            pick = calculator_palette(ui, &["speed".to_string()], true).map(|i| (i.text, i.back));
+            pick = calculator_palette(ui, &["speed".to_string()], PaletteTab::All).map(|i| (i.text, i.back));
         });
         pick
     };
@@ -50,11 +50,14 @@ fn the_calculator_palette_puts_variables_and_operators_into_the_expression() {
     let mut calc = Calculator { name: "out".into(), expr: "1".into() };
     let mut enabled = true;
     let mut time = 0.0;
+    let tab = std::cell::Cell::new(PaletteTab::Variables);
     let mut frame = |events: Vec<Event>, calc: &mut Calculator| -> String {
         time += 0.05;
         let mut text = String::new();
         let input = egui::RawInput { time: Some(time), events, screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(320.0, 700.0))), ..Default::default() };
         let _ = ctx.run_ui_clean(input, |ui| {
+            let tab_key = ui.make_persistent_id(("calculator-tab", 7u64));
+            ui.data_mut(|d| d.insert_temp(tab_key, tab.get()));
             calculator_panel(ui, 7, &mut enabled, calc, &attrs, &[]);
             let key = ui.make_persistent_id(("calculator-draft", 7u64));
             text = ui.data(|d| d.get_temp::<(String, String, String, String)>(key)).map(|d| d.3).unwrap_or_default();
@@ -73,16 +76,27 @@ fn the_calculator_palette_puts_variables_and_operators_into_the_expression() {
     frame(vec![], &mut calc);
     assert_eq!(frame(vec![], &mut calc), "1");
     // Every kind of thing offered is there.
-    for label in ["speed", "v magnitude", "x", "y", "z", "pi", "e", "+", "-", "*", "/", "^", "%", "<", ">=", "==", "(", ")", ","] {
+    for label in ["speed", "v magnitude", "x", "y", "z"] {
+        assert!(rect_of(label).is_some(), "{label} is offered");
+    }
+    tab.set(PaletteTab::Constants);
+    frame(vec![], &mut calc);
+    frame(vec![], &mut calc);
+    for label in ["pi", "e", "+", "-", "*", "/", "^", "%", "<", ">=", "==", "(", ")", ","] {
         assert!(rect_of(label).is_some(), "{label} is offered");
     }
     // Variables go in as they must be written, operators with spaces around them.
     assert_eq!(press("*", &mut frame, &mut calc), "1 * ");
+    tab.set(PaletteTab::Variables);
+    frame(vec![], &mut calc);
     assert_eq!(press("v magnitude", &mut frame, &mut calc), "1 * `v magnitude`");
+    tab.set(PaletteTab::Constants);
+    frame(vec![], &mut calc);
     assert_eq!(press("+", &mut frame, &mut calc), "1 * `v magnitude` + ");
     assert_eq!(press("pi", &mut frame, &mut calc), "1 * `v magnitude` + pi");
     // The attribute this calculator makes itself is not offered (it would refer to itself).
     calc.name = "speed".into();
+    tab.set(PaletteTab::Variables);
     frame(vec![], &mut calc);
     assert!(rect_of("speed").is_none(), "its own output is not a variable");
 }
@@ -94,7 +108,7 @@ fn the_calculator_lists_the_vectors_a_row_each_above_the_scalars() {
     for _ in 0..2 {
         let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(320.0, 900.0))), ..Default::default() };
         let _ = ctx.run_ui_clean(input, |ui| {
-            calculator_palette(ui, &attrs, false);
+            calculator_palette(ui, &attrs, PaletteTab::All);
         });
     }
     let rect = |name: &str| PALETTE.with(|p| p.borrow().iter().find(|b| b.0 == name).map(|b| b.1)).unwrap_or_else(|| panic!("no button for {name}"));
@@ -343,4 +357,16 @@ fn dragging_the_arrow_sweeps_the_plane_by_the_matching_world_distance() {
     assert!((sweep_distance(o, tip, 2.0, vec2(50.0, 0.0)) - 1.0).abs() < 1e-5);
     assert!((sweep_distance(o, tip, 2.0, vec2(-25.0, 40.0)) + 0.5).abs() < 1e-5, "only the part along the arrow counts");
     assert_eq!(sweep_distance(o, o + vec2(0.1, 0.0), 2.0, vec2(30.0, 0.0)), 0.0, "end-on arrow doesn't move");
+}
+
+#[test]
+fn typing_a_word_offers_the_functions_and_variables_that_start_with_it() {
+    let vars = vec!["speed".to_string(), "sigma".to_string()];
+    let found = completions("sqrt(U_x^2) * sq", 16, &vars, 5);
+    assert!(found.iter().any(|f| f.2 == "sqrt()" && f.3 == 1), "{found:?}");
+    assert!(completions("a + sp", 6, &vars, 5).iter().any(|f| f.2 == "speed"));
+    assert!(completions("2 * ", 4, &vars, 5).is_empty(), "no word, no offer");
+    assert!(completions("12", 2, &vars, 5).is_empty(), "a number is not a word");
+    assert_eq!(word_at("sqrt(U_x) * sq", 14), (12, 14));
+    assert_eq!(splice("1 * sq", 4, 6, "sqrt()"), "1 * sqrt()");
 }
