@@ -6,6 +6,7 @@ mod ghost;
 mod icons;
 mod inspect;
 mod list;
+mod load_panel;
 mod modifier_panels;
 mod viewport;
 mod widgets;

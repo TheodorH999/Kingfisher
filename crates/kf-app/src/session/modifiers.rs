@@ -188,6 +188,22 @@ pub enum ModifierKind {
 }
 
 impl ModifierKind {
+    /// The attribute of the files that this modifier works on, if it has one chosen.
+    pub fn attribute_used(&self) -> Option<&str> {
+        match self {
+            ModifierKind::Threshold(m) => m.attribute.as_deref(),
+            ModifierKind::Isosurface(m) => m.attribute.as_deref(),
+            ModifierKind::Streamlines(m) => m.vector.as_deref(),
+            ModifierKind::Glyphs(m) => m.vector.as_deref(),
+            ModifierKind::Displace(m) => m.vector.as_deref(),
+            ModifierKind::Gradient(m) => m.attribute.as_deref(),
+            ModifierKind::Integrate(m) => m.attribute.as_deref(),
+            ModifierKind::Outliers(m) => m.attribute.as_deref(),
+            ModifierKind::Compare(m) => m.attribute.as_deref(),
+            _ => None,
+        }
+    }
+
     /// The sort of modifier this is, as one would ask for a new one.
     pub fn sort(&self) -> NewModifier {
         match self {

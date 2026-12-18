@@ -1,6 +1,5 @@
 //! The side panel: the list above, and below it the properties of what is selected.
 use super::*;
-use kf_io::Thin;
 use kf_render::SceneObject;
 
 impl App {
@@ -323,13 +322,13 @@ impl App {
                 color_by_picker(ui, d, o);
                 load_cmap = colormap_settings(ui, d, o, &cmap_choices, hidden_colormaps);
                 color_range(ui, d, o);
+                // (With the range it settles; it holds the bounds too, so it is there however the data is colored.)
+                if d.is_animated() {
+                    scan = whole_sequence(ui, d);
+                }
                 shape = (o.bounds, o.is_points);
             }
-            data_to_load(ui, d, shape, act);
-            // (Below the range it settles; it holds the bounds too, so it is there however the data is colored.)
-            if d.is_animated() {
-                scan = whole_sequence(ui, d);
-            }
+            super::load_panel::data_to_load(ui, d, shape, act);
         }
         if let Some(ds) = copy {
             self.session.copy_display(ds);
@@ -341,144 +340,11 @@ impl App {
     }
 }
 
-/// Choosing which of the attributes in the files are read at all: a mesh with a hundred fields on it rarely needs them all, and
-/// leaving them unread saves the time and the memory.
-fn data_to_load(ui: &mut egui::Ui, d: &mut Dataset, (bounds, points): (Bounds, bool), act: &mut ListActions) {
-    if d.object.is_none() {
-        return;
-    }
-    let part_now = (d.select.subset.region, d.select.subset.thin);
-    let mut title = "Data to load".to_string();
-    if let Some(n) = d.select.names() {
-        title += &format!(" ({} attributes)", n.len());
-    }
-    if !d.select.subset.is_all() {
-        title += if d.select.names().is_some() { ", part of it" } else { " (part of it)" };
-    }
-    egui::CollapsingHeader::new(title).id_salt(("data to load", d.id)).default_open(false).show(ui, |ui| {
-        ui.weak("Read only some of what is in the files: less memory, and faster to load.");
-        let what = if points { "points" } else { "cells" };
-        let part = d.part_draft.get_or_insert(part_now);
-        ui.label(format!("Which {what}"))
-            .on_hover_text("A sequence takes the same ones from every frame, chosen from the first. The points a cell has are read with it.");
-        ui.horizontal(|ui| {
-            let (all, every, spaced) = (matches!(part.1, Thin::All), matches!(part.1, Thin::Every(_)), matches!(part.1, Thin::Spaced(_)));
-            if ui.selectable_label(all, "All").clicked() {
-                part.1 = Thin::All;
-            }
-            if ui.selectable_label(every, "Every Nth").on_hover_text("Every Nth in the order of the file: fast, and the same as long as the file is").clicked()
-                && !every
-            {
-                part.1 = Thin::Every(10);
-            }
-            if ui
-                .selectable_label(spaced, "Spread out")
-                .on_hover_text(
-                    "One in N, chosen at random but evenly spread: none close to another, as a plain random pick leaves them. Takes a moment on millions",
-                )
-                .clicked()
-                && !spaced
-            {
-                part.1 = Thin::Spaced(10);
-            }
-            if let Thin::Every(n) | Thin::Spaced(n) = &mut part.1 {
-                ui.add(egui::DragValue::new(n).range(2..=1_000_000).speed(0.2).prefix("1 in "));
-            }
-        });
-        let mut boxed = part.0.is_some();
-        if ui.checkbox(&mut boxed, "Only inside a box").changed() {
-            part.0 = boxed.then(|| if bounds.is_empty() { [Vec3::splat(-1.0), Vec3::splat(1.0)] } else { [bounds.min, bounds.max] });
-        }
-        if let Some([lo, hi]) = &mut part.0 {
-            let size = (bounds.max - bounds.min).max_element().max(1e-6);
-            for (label, v) in [("min", lo), ("max", hi)] {
-                ui.horizontal(|ui| {
-                    ui.label(label);
-                    for (c, axis) in ["x", "y", "z"].iter().enumerate() {
-                        ui.add(egui::DragValue::new(&mut v[c]).speed(size * 0.005).prefix(format!("{axis} ")).max_decimals(6));
-                    }
-                });
-            }
-        }
-        ui.separator();
-        ui.label("Attributes");
-        let Some(names) = d.available.clone() else {
-            if ui.add_enabled(!d.listing, egui::Button::new(if d.listing { "Listing…" } else { "List the data in the files" })).clicked() {
-                act.list_data = Some(d.id);
-            }
-            apply_part(ui, d, part_now, None, act);
-            return;
-        };
-        let all: std::collections::BTreeSet<String> = names.iter().cloned().collect();
-        let applied = d.select.names().cloned().unwrap_or_else(|| all.clone());
-        let draft = d.select_draft.get_or_insert_with(|| applied.clone());
-        // A vector is one row (its three parts go together), the rest one row each.
-        let groups = kf_core::vector_groups(&names);
-        let mut rows: Vec<(String, Vec<String>)> =
-            groups.iter().map(|g| (format!("{} (vector)", g.0), g.1.iter().map(|&i| names[i].clone()).collect())).collect();
-        rows.extend(names.iter().enumerate().filter(|(i, _)| !groups.iter().any(|g| g.1.contains(i))).map(|(_, n)| (n.clone(), vec![n.clone()])));
-        ui.horizontal(|ui| {
-            if ui.small_button("All").clicked() {
-                *draft = all.clone();
-            }
-            if ui.small_button("None").clicked() {
-                draft.clear();
-            }
-            ui.weak(format!("{} of {} ticked", draft.len(), all.len()));
-        });
-        egui::ScrollArea::vertical().id_salt(("data rows", d.id)).max_height(220.0).show(ui, |ui| {
-            for (label, parts) in &rows {
-                let mut on = parts.iter().all(|p| draft.contains(p));
-                if ui.checkbox(&mut on, label).changed() {
-                    for p in parts {
-                        if on {
-                            draft.insert(p.clone());
-                        } else {
-                            draft.remove(p);
-                        }
-                    }
-                }
-            }
-        });
-        let chosen = (*draft != applied).then(|| if *draft == all { kf_io::Select::all() } else { kf_io::Select::only(draft.clone()) });
-        apply_part(ui, d, part_now, Some((chosen, all)), act);
-        ui.weak("Modifiers that use data that is not read do nothing until it is.");
-    });
-}
-
-/// The buttons that read the files again with what was chosen in the panel (the attributes if `attrs` has them: what
-/// changed, if anything, and all there are), or give it up.
-fn apply_part(
-    ui: &mut egui::Ui,
-    d: &mut Dataset,
-    part_now: (Option<[Vec3; 2]>, Thin),
-    attrs: Option<(Option<kf_io::Select>, std::collections::BTreeSet<String>)>,
-    act: &mut ListActions,
-) {
-    let part = d.part_draft.unwrap_or(part_now);
-    let part_changed = part != part_now;
-    let attrs_changed = attrs.as_ref().is_some_and(|a| a.0.is_some());
-    let changed = part_changed || attrs_changed;
-    let (mut read, mut undo) = (false, false);
-    ui.horizontal(|ui| {
-        read = ui.add_enabled(changed, egui::Button::new("Read these")).on_hover_text("Read the files again with only what is chosen").clicked();
-        undo = ui.add_enabled(changed, egui::Button::new("Undo")).clicked();
-    });
-    if read {
-        let base = attrs.and_then(|a| a.0).unwrap_or_else(|| d.select.clone());
-        act.choose_data = Some((d.id, base.with_subset(kf_io::Subset::new(part.0, part.1))));
-    }
-    if read || undo {
-        d.select_draft = None;
-        d.part_draft = None;
-    }
-}
-
 /// Taking bounds and color range from the whole sequence rather than the frame shown. Returns the dataset if
 /// all its frames are to be scanned.
 fn whole_sequence(ui: &mut egui::Ui, d: &mut Dataset) -> Option<u64> {
-    ui.checkbox(&mut d.lock_range, "Lock bounds & color range to whole sequence")
-        .on_hover_text("Uses the union of all frames seen so far. Scan loads every frame to make it exact.");
+    ui.checkbox(&mut d.lock_range, "Lock to whole sequence")
+        .on_hover_text("Keeps the bounds and the color range of all the frames seen so far. Scan loads every frame to make it exact.");
     match d.scan {
         Scan::Idle | Scan::Done => ui.button(if matches!(d.scan, Scan::Done) { "Rescan all frames" } else { "Scan all frames" }).clicked().then_some(d.id),
         Scan::Running { done } => {

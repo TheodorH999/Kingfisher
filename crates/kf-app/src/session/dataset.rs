@@ -767,6 +767,12 @@ impl Dataset {
             + self.volume_view.as_ref().and_then(|v| v.grid.as_ref()).map_or(0, |g| g.values.len() * 4)
     }
 
+    /// Bytes one frame holds of the attribute `name` (those it has that the files had), if it is loaded.
+    pub fn attr_bytes(&self, name: &str) -> Option<usize> {
+        let find = |attrs: &[kf_core::Attribute]| attrs.iter().find(|a| a.name == name).map(|a| a.values.len() * 4);
+        find(&self.static_attrs).or_else(|| self.cache.values().find_map(|c| find(&c.data.attrs)))
+    }
+
     /// Number of frames of a sequence currently held in the cache.
     pub fn cached_frame_count(&self) -> usize {
         self.cache.len()
