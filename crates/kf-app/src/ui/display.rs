@@ -770,7 +770,7 @@ fn colormap_settings(ui: &mut egui::Ui, d: &mut Dataset, o: &mut SceneObject, cm
                         }
                     }
                     ui.label("outside the range");
-                    if ui.small_button("x").on_hover_text("Back to the ends of the colormap").clicked() {
+                    if crate::ui::x_button(ui, crate::ui::XKind::Close).on_hover_text("Back to the ends of the colormap").clicked() {
                         (o.style.below, o.style.above) = (None, None);
                     }
                 });

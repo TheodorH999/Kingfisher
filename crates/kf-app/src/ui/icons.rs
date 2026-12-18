@@ -1149,3 +1149,39 @@ fn clock_badge(painter: &egui::Painter, ui: &egui::Ui, c: egui::Pos2, r: f32) {
     painter.line_segment([c, c + vec2(0.0, -r * 0.6)], hand);
     painter.line_segment([c, c + vec2(r * 0.45, r * 0.25)], hand);
 }
+
+/// What a cross button does: close something (neutral when the pointer is on it) or delete something (red).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum XKind {
+    Close,
+    Delete,
+}
+
+/// A small button with a cross: grey and plain at rest, in a rounded square when the pointer is on it, red for a
+/// deletion.
+pub(crate) fn x_button(ui: &mut egui::Ui, kind: XKind) -> egui::Response {
+    use egui::{Color32, Stroke};
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), if kind == XKind::Close { "close" } else { "delete" }));
+    if ui.is_rect_visible(rect) {
+        let (hovered, pressed) = (response.hovered(), response.is_pointer_button_down_on());
+        let visuals = ui.visuals();
+        let (fill, ink) = match (kind, hovered, pressed) {
+            (_, false, _) => (Color32::TRANSPARENT, visuals.weak_text_color()),
+            (XKind::Close, true, false) => (visuals.widgets.hovered.bg_fill, visuals.strong_text_color()),
+            (XKind::Close, true, true) => (visuals.widgets.active.bg_fill, visuals.strong_text_color()),
+            (XKind::Delete, true, false) => (Color32::from_rgba_unmultiplied(255, 90, 90, 42), Color32::from_rgb(255, 125, 125)),
+            (XKind::Delete, true, true) => (Color32::from_rgba_unmultiplied(255, 90, 90, 85), Color32::from_rgb(255, 150, 150)),
+        };
+        let painter = ui.painter();
+        painter.rect_filled(rect, 4.0, fill);
+        // The cross, with round ends.
+        let (c, r, w) = (rect.center(), 3.6, 1.7);
+        for (a, b) in [(egui::vec2(-r, -r), egui::vec2(r, r)), (egui::vec2(-r, r), egui::vec2(r, -r))] {
+            painter.line_segment([c + a, c + b], Stroke::new(w, ink));
+            painter.circle_filled(c + a, w / 2.0, ink);
+            painter.circle_filled(c + b, w / 2.0, ink);
+        }
+    }
+    response
+}

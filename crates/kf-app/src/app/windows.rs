@@ -242,7 +242,7 @@ pub(crate) fn overlay_controls(ui: &mut egui::Ui, text: &mut overlay::Overlay, f
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut label.text).desired_width(150.0).hint_text("text"));
             place(ui, &format!("label-place-{i}"), &mut label.place);
-            if ui.small_button("x").on_hover_text("Remove this label").clicked() {
+            if crate::ui::x_button(ui, crate::ui::XKind::Delete).on_hover_text("Remove this label").clicked() {
                 remove = Some(i);
             }
         });

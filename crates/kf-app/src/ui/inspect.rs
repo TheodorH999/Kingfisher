@@ -208,7 +208,7 @@ pub(crate) fn plot_panel(ui: &mut egui::Ui, session: &mut Session) {
         for (i, t) in plot.traces.iter().enumerate() {
             let text = egui::RichText::new(&names[i]);
             ui.label(if many { text.color(TRACE_COLORS[t.slot % TRACE_COLORS.len()]) } else { text });
-            if many && ui.small_button("x").on_hover_text("Take it out of the plot").clicked() {
+            if many && crate::ui::x_button(ui, crate::ui::XKind::Delete).on_hover_text("Take it out of the plot").clicked() {
                 remove = Some(i);
             }
         }
@@ -273,7 +273,7 @@ pub(crate) fn plot_panel(ui: &mut egui::Ui, session: &mut Session) {
         }
         // At the right end: the close button last, so it is the outermost.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("x").on_hover_text("Close the plot").clicked() {
+            if crate::ui::x_button(ui, crate::ui::XKind::Close).on_hover_text("Close the plot").clicked() {
                 open = false;
             }
             if ui
