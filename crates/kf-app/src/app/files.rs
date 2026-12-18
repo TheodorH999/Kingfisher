@@ -37,7 +37,8 @@ impl App {
 
     /// The state that undo and redo work on.
     pub(crate) fn edit_state(&self) -> AppEdit {
-        let mut plots: Vec<u32> = self.line_plots.iter().map(|p| p.0).collect();
+        // (A plot whose line is gone is gone with it: removing the line is one step, and undo brings both back.)
+        let mut plots: Vec<u32> = self.line_plots.iter().filter(|p| self.session.line_of(p.1.ruler).is_some()).map(|p| p.0).collect();
         plots.sort_unstable();
         AppEdit { session: self.session.edit_state(), plots }
     }
