@@ -9,39 +9,25 @@ impl App {
         self.sync_marked();
         act.marked = self.marked.clone();
         act.selected_ruler = self.selected_ruler;
-        // What is known about the selected dataset sits at the bottom, under its own header.
-        if let Some(d) = self.selected.and_then(|id| self.session.datasets.iter().find(|d| d.id == id)) {
-            let gpu = d.object.and_then(|o| self.session.renderer.object(o)).map(|o| o.gpu_bytes());
-            egui::Panel::bottom("dataset_info").resizable(false).show(ui, |ui| {
-                ui.heading("Information");
-                if d.is_animated() && d.object.is_some() {
-                    ui.label(format!("{} {} in current frame", d.shown_count, if d.is_points() { "points" } else { "vertices" }));
-                } else {
-                    ui.label(&d.info);
-                }
-                for line in memory_lines(d, gpu) {
-                    ui.label(line);
-                }
-                if let Some(e) = &d.load_error {
-                    ui.colored_label(egui::Color32::LIGHT_RED, e);
-                }
-                if d.is_animated() {
-                    let (a, b) = (d.frames[0].number, d.frames[d.frames.len() - 1].number);
-                    ui.label(format!(
-                        "{} frames ({a} … {b}), showing {}",
-                        d.frames.len(),
-                        d.shown_frame().map_or("-".into(), |i| d.frames[i].number.to_string())
-                    ));
-                    if !d.failed.is_empty() {
-                        let (i, e) = d.failed.iter().min_by_key(|(i, _)| **i).unwrap();
-                        ui.colored_label(egui::Color32::LIGHT_RED, format!("{} frame(s) failed, e.g. frame {}: {e}", d.failed.len(), d.frames[*i].number));
-                    }
-                }
-            });
-        }
-        dataset_list(ui, &mut self.session, self.selected, self.selected_mod, &mut act);
+        // The tree has the height the divider under it was given (it scrolls when it is taller).
+        let height_key = egui::Id::NULL.with("tree-height");
+        let mut height = ctx.data(|x| x.get_temp::<f32>(height_key)).unwrap_or(320.0);
+        egui::ScrollArea::vertical().id_salt("tree").max_height(height).auto_shrink([false, true]).show(ui, |ui| {
+            dataset_list(ui, &mut self.session, self.selected, self.selected_mod, &mut act);
+        });
         self.list_order = act.order.clone();
-        ui.separator();
+        {
+            let (rect, handle) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 12.0), egui::Sense::drag());
+            let handle = handle.on_hover_cursor(egui::CursorIcon::ResizeVertical).on_hover_text("Drag to make the list taller or shorter");
+            if handle.dragged() {
+                height = (height + handle.drag_delta().y).clamp(80.0, 1200.0);
+                ctx.data_mut(|x| x.insert_temp(height_key, height));
+            }
+            let color =
+                if handle.hovered() || handle.dragged() { ui.visuals().strong_text_color() } else { ui.visuals().widgets.noninteractive.bg_stroke.color };
+            ui.painter().hline(rect.x_range(), rect.center().y, ui.visuals().widgets.noninteractive.bg_stroke);
+            ui.painter().rect_filled(egui::Rect::from_center_size(rect.center(), egui::vec2(36.0, 4.0)), 2.0, color);
+        }
         // What the selected modifier makes can be coloured by right here: the dataset has one colouring, this
         // sets it. It stays at the bottom, above what is known about the dataset.
         if let Some((ModOwner::Dataset(ds), mid)) = self.selected_mod
@@ -90,6 +76,9 @@ impl App {
         }
         if let Some(id) = scan {
             self.session.start_scan(&ctx, id);
+        }
+        if std::mem::take(&mut act.open_data) {
+            self.pick_files(&ctx);
         }
         self.apply_picks(&mut act);
         let selected_before = self.selected_rows();
@@ -239,6 +228,29 @@ impl App {
                 ModOwner::Group(_) => None,
             };
             ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, ColorNow(now)));
+            // Where it belongs, above its name.
+            let chain = |from: Option<u64>| {
+                let mut names = vec![];
+                let mut at = from;
+                while let Some(g) = at.and_then(|id| self.session.groups.iter().find(|g| g.id == id)) {
+                    names.push(g.name.clone());
+                    at = g.parent;
+                }
+                names.reverse();
+                names
+            };
+            let path = match owner {
+                ModOwner::Group(g) => chain(Some(g)),
+                ModOwner::Dataset(ds) => {
+                    let d = self.session.datasets.iter().find(|d| d.id == ds);
+                    let mut p = chain(d.and_then(|d| d.group));
+                    p.extend(d.map(|d| shown_name(d).to_string()));
+                    p
+                }
+            };
+            let path = if path.is_empty() { String::new() } else { format!("{} \u{203a}", path.join(" \u{203a} ")) };
+            let icon = self.session.modifiers_of(owner).and_then(|ms| ms.iter().find(|m| m.id == mid)).map(|m| kind_icon(&m.kind));
+            ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, ModHeader(icon.map(|i| (path, i)))));
             if let Some(m) = self.session.modifiers_of_mut(owner).and_then(|ms| ms.iter_mut().find(|m| m.id == mid)) {
                 modifier_panel(
                     ui,
@@ -299,7 +311,7 @@ impl App {
     /// How the selected dataset is shown, unless a modifier's properties are. Returns the dataset to scan and
     /// whether a colormap is to be loaded from a file.
     fn display_properties(&mut self, ui: &mut egui::Ui, modifier_shown: bool, act: &mut ListActions) -> (Option<u64>, bool) {
-        let Session { datasets, renderer, copied_display, hidden_colormaps, .. } = &mut self.session;
+        let Session { datasets, groups, renderer, copied_display, hidden_colormaps, .. } = &mut self.session;
         let mut scan = None;
         let mut load_cmap = false;
         let mut shape = (Bounds::EMPTY, false);
@@ -313,49 +325,60 @@ impl App {
             .collect();
         let shown_dataset = if modifier_shown { None } else { self.selected };
         if let Some(d) = datasets.iter_mut().find(|d| Some(d.id) == shown_dataset) {
+            let gpu = d.object.and_then(|o| renderer.object(o)).map(|o| o.gpu_bytes());
+            let bounds = d.object.and_then(|o| renderer.object(o)).map(|o| o.display_bounds());
+            let group_names: Vec<(u64, String)> = groups.iter().map(|g| (g.id, g.name.clone())).collect();
+            let mut path = vec![];
+            let mut at = d.group;
+            while let Some(g) = at.and_then(|id| groups.iter().find(|g| g.id == id)) {
+                path.push(g.name.clone());
+                at = g.parent;
+            }
+            path.reverse();
+            dataset_header(ui, d, &group_names, bounds, &path, act);
             if let Some(o) = d.object.and_then(|o| renderer.object_mut(o)) {
-                ui.horizontal(|ui| {
-                    ui.heading("Display");
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        super::ghost::ghost_menu_button(ui, super::ghost::Ghost::More, |ui| {
-                            if ui
-                                .button("Copy display settings")
-                                .on_hover_text("Take these display settings (coloring, colormap, range, size, look) to paste them on another dataset")
-                                .clicked()
-                            {
-                                copy = Some(d.id);
-                                ui.close();
-                            }
-                            if ui
-                                .add_enabled(can_paste, egui::Button::new("Paste display settings"))
-                                .on_hover_text("Take over the copied display settings. Coloring by data this dataset does not have is left out.")
-                                .on_disabled_hover_text("Copy the display settings of a dataset first")
-                                .clicked()
-                            {
-                                paste = Some(d.id);
-                                ui.close();
-                            }
-                        });
+                shape = (o.bounds, o.is_points);
+                let open = section_head(ui, "display", "Display", true, |ui| {
+                    super::ghost::ghost_menu_button(ui, super::ghost::Ghost::More, |ui| {
+                        if ui
+                            .button("Copy display settings")
+                            .on_hover_text("Take these display settings (coloring, colormap, range, size, look) to paste them on another dataset")
+                            .clicked()
+                        {
+                            copy = Some(d.id);
+                            ui.close();
+                        }
+                        if ui
+                            .add_enabled(can_paste, egui::Button::new("Paste display settings"))
+                            .on_hover_text("Take over the copied display settings. Coloring by data this dataset does not have is left out.")
+                            .on_disabled_hover_text("Copy the display settings of a dataset first")
+                            .clicked()
+                        {
+                            paste = Some(d.id);
+                            ui.close();
+                        }
                     });
                 });
-                section(ui, "Appearance");
-                if o.is_points {
-                    point_style(ui, o, d.shown_count);
-                } else {
-                    mesh_style(ui, o, d.has_cells(), d.volume_note());
+                if open {
+                    section(ui, "Appearance");
+                    if o.is_points {
+                        point_style(ui, o, d.shown_count);
+                    } else {
+                        mesh_style(ui, o, d.has_cells(), d.volume_note());
+                    }
+                    section(ui, "Color");
+                    color_by_picker(ui, d, o);
+                    load_cmap = colormap_settings(ui, d, o, &cmap_choices, hidden_colormaps);
+                    let colors = cmap_choices.iter().find(|c| c.0 == o.style.colormap).map(|c| c.2.clone()).unwrap_or_default();
+                    color_range(ui, d, o, &colors);
+                    // (With the range it settles; it holds the bounds too, so it is there however the data is colored.)
+                    if d.is_animated() {
+                        scan = whole_sequence(ui, d);
+                    }
                 }
-                section(ui, "Color");
-                color_by_picker(ui, d, o);
-                load_cmap = colormap_settings(ui, d, o, &cmap_choices, hidden_colormaps);
-                let colors = cmap_choices.iter().find(|c| c.0 == o.style.colormap).map(|c| c.2.clone()).unwrap_or_default();
-                color_range(ui, d, o, &colors);
-                // (With the range it settles; it holds the bounds too, so it is there however the data is colored.)
-                if d.is_animated() {
-                    scan = whole_sequence(ui, d);
-                }
-                shape = (o.bounds, o.is_points);
             }
             super::load_panel::data_to_load(ui, d, shape, act);
+            details(ui, d, gpu);
         }
         if let Some(ds) = copy {
             self.session.copy_display(ds);
@@ -859,5 +882,62 @@ fn color_range(ui: &mut egui::Ui, d: &mut Dataset, o: &SceneObject, colors: &[[u
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| weak(ui, source.to_string()));
         });
+    }
+}
+
+/// The top of what is shown of a dataset: where it sits, its icon, name and menu, and a line of what it holds.
+fn dataset_header(ui: &mut egui::Ui, d: &mut Dataset, groups: &[(u64, String)], bounds: Option<Bounds>, path: &[String], act: &mut ListActions) {
+    if !path.is_empty() {
+        ui.label(egui::RichText::new(format!("{} \u{203a}", path.join(" \u{203a} "))).color(ui.visuals().weak_text_color()));
+    }
+    ui.horizontal(|ui| {
+        icon(ui, dataset_icon(d));
+        ui.heading(shown_name(d));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let config = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+            ghost_menu_button_with(ui, Ghost::More, config, |ui| dataset_menu(ui, d, groups, bounds, act))
+                .0
+                .on_hover_text("Rename, frame or remove this dataset, or move it to a group");
+        });
+    });
+    let mut parts = vec![];
+    if d.object.is_some() {
+        parts.push(format!("{} {}", group_digits(d.shown_count), if d.is_points() { "points" } else { "vertices" }));
+    }
+    if d.is_animated() {
+        parts.push(format!("{} frames", d.frames.len()));
+    }
+    if !d.modifiers.is_empty() {
+        parts.push(format!("{} modifier{}", d.modifiers.len(), if d.modifiers.len() == 1 { "" } else { "s" }));
+    }
+    if !parts.is_empty() {
+        ui.label(egui::RichText::new(parts.join(" \u{b7} ")).color(ui.visuals().weak_text_color()));
+    }
+    if let Some(e) = &d.load_error {
+        ui.colored_label(egui::Color32::LIGHT_RED, e);
+    }
+}
+
+/// What is known about a dataset: where it is read from, its memory, and for a sequence the frames.
+fn details(ui: &mut egui::Ui, d: &Dataset, gpu: Option<u64>) {
+    let right =
+        if d.object.is_some() { format!("{} {}", group_digits(d.shown_count), if d.is_points() { "points" } else { "vertices" }) } else { String::new() };
+    let open = section_head(ui, "details", "Details", false, |ui| {
+        ui.label(egui::RichText::new(right).color(ui.visuals().weak_text_color()));
+    });
+    if !open {
+        return;
+    }
+    ui.label(&d.info);
+    for line in memory_lines(d, gpu) {
+        ui.label(egui::RichText::new(line).color(ui.visuals().weak_text_color()));
+    }
+    if d.is_animated() {
+        let (a, b) = (d.frames[0].number, d.frames[d.frames.len() - 1].number);
+        ui.label(format!("{} frames ({a} \u{2026} {b}), showing {}", d.frames.len(), d.shown_frame().map_or("-".into(), |i| d.frames[i].number.to_string())));
+        if !d.failed.is_empty() {
+            let (i, e) = d.failed.iter().min_by_key(|(i, _)| **i).unwrap();
+            ui.colored_label(egui::Color32::LIGHT_RED, format!("{} frame(s) failed, e.g. frame {}: {e}", d.failed.len(), d.frames[*i].number));
+        }
     }
 }

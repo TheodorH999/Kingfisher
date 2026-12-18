@@ -260,6 +260,8 @@ pub(crate) struct ListActions {
     pub(crate) frame_group: Option<u64>,
     /// Put a group inside another (`None` = top level): (group, new parent).
     pub(crate) move_group: Option<(u64, Option<u64>)>,
+    /// Open files (the "+" of the list).
+    pub(crate) open_data: bool,
     /// Add a clip plane to this dataset's pipeline.
     pub(crate) add_clip: Option<u64>,
     /// Add a modifier: (dataset or group, the modifier it works on, which kind).
@@ -366,20 +368,25 @@ pub(crate) fn dataset_list(ui: &mut egui::Ui, session: &mut Session, selected: O
     let selected = if selected_mod.is_some() { None } else { selected };
     ui.horizontal(|ui| {
         ui.heading("Datasets");
-        let add = ui.small_button("+ Group").on_hover_text("Create an empty group, or drop a dataset here to start a new one");
-        if add.clicked() {
-            act.new_group = true;
-        }
-        if let Some(p) = add.dnd_release_payload::<DragDataset>() {
-            act.new_group_with = Some(p.0);
-        }
-        if add.dnd_hover_payload::<DragDataset>().is_some() {
-            ui.painter().rect_stroke(add.rect.expand(1.0), 3.0, drop_stroke(ui), egui::StrokeKind::Inside);
-        }
-        #[cfg(test)]
-        {
-            act.new_group_rect = Some(add.rect);
-        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ghost_button(ui, Ghost::Plus, false).on_hover_text("Open files (Cmd+O)").clicked() {
+                act.open_data = true;
+            }
+            let add = ghost_button(ui, Ghost::FolderPlus, false).on_hover_text("Create an empty group, or drop a dataset here to start a new one");
+            if add.clicked() {
+                act.new_group = true;
+            }
+            if let Some(p) = add.dnd_release_payload::<DragDataset>() {
+                act.new_group_with = Some(p.0);
+            }
+            if add.dnd_hover_payload::<DragDataset>().is_some() {
+                ui.painter().rect_stroke(add.rect.expand(1.0), 3.0, drop_stroke(ui), egui::StrokeKind::Inside);
+            }
+            #[cfg(test)]
+            {
+                act.new_group_rect = Some(add.rect);
+            }
+        });
     });
 
     // A cleared name falls back to the file name once the rename menu is closed.

@@ -89,7 +89,11 @@ pub(super) fn data_to_load(ui: &mut egui::Ui, d: &mut Dataset, (bounds, points):
     let part_now = (d.select.subset.region, d.select.subset.thin);
     let id = ui.make_persistent_id(("data to load", d.id));
     let mut open = ui.data_mut(|m| m.get_persisted::<bool>(id)).unwrap_or(false);
-    egui::Frame::new().fill(Color32::from_white_alpha(7)).corner_radius(10.0).inner_margin(12.0).show(ui, |ui| {
+    // (Flat, like the other sections: a rule above it.)
+    ui.add_space(4.0);
+    ui.painter().hline(ui.max_rect().x_range(), ui.cursor().top(), ui.visuals().widgets.noninteractive.bg_stroke);
+    ui.add_space(4.0);
+    egui::Frame::new().show(ui, |ui| {
         ui.set_width(ui.available_width());
         // The head: the chevron, the title, and on the right what is read (folded) or what it takes (open).
         let (head, response) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());

@@ -11,6 +11,10 @@ pub(crate) enum Ghost {
     Wrench,
     More,
     Help,
+    /// A folder with a plus: a new group.
+    FolderPlus,
+    /// A plus: open data.
+    Plus,
 }
 
 /// The points of an SVG arc of a circle of radius `r` from `from` to `to` (the end point included), as the `A`
@@ -66,6 +70,27 @@ pub(crate) fn paint_more(painter: &Painter, rect: Rect, color: Color32) {
     for x in [6.5, 12.0, 17.5] {
         painter.circle_filled(at(rect, vec2(x, 12.0)), 1.6 * rect.height() / 24.0, color);
     }
+}
+
+/// A plus.
+pub(crate) fn paint_plus(painter: &Painter, rect: Rect, color: Color32) {
+    let s = rect.height() / 24.0;
+    let stroke = Stroke::new(1.8 * s, color);
+    painter.line_segment([at(rect, vec2(12.0, 5.0)), at(rect, vec2(12.0, 19.0))], stroke);
+    painter.line_segment([at(rect, vec2(5.0, 12.0)), at(rect, vec2(19.0, 12.0))], stroke);
+}
+
+/// A folder outline with a plus in it.
+pub(crate) fn paint_folder_plus(painter: &Painter, rect: Rect, color: Color32) {
+    let s = rect.height() / 24.0;
+    let stroke = Stroke::new(1.6 * s, color);
+    let outline: Vec<Pos2> = [(3.0, 7.0), (3.0, 18.0), (21.0, 18.0), (21.0, 8.5), (11.5, 8.5), (10.0, 6.0), (3.5, 6.0), (3.0, 7.0)]
+        .iter()
+        .map(|p| at(rect, vec2(p.0, p.1)))
+        .collect();
+    painter.add(Shape::line(outline, stroke));
+    painter.line_segment([at(rect, vec2(12.0, 11.0)), at(rect, vec2(12.0, 16.0))], stroke);
+    painter.line_segment([at(rect, vec2(9.5, 13.5)), at(rect, vec2(14.5, 13.5))], stroke);
 }
 
 /// The circled question mark of help.svg.
@@ -178,6 +203,8 @@ fn paint_ghost(ui: &Ui, response: &Response, icon: Ghost, lit: bool) {
         Ghost::Wrench => paint_wrench(ui.painter(), icon_rect, color),
         Ghost::More => paint_more(ui.painter(), icon_rect, color),
         Ghost::Help => paint_help(ui.painter(), icon_rect, color),
+        Ghost::FolderPlus => paint_folder_plus(ui.painter(), icon_rect, color),
+        Ghost::Plus => paint_plus(ui.painter(), icon_rect, color),
     }
 }
 

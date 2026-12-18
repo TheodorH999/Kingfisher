@@ -33,7 +33,16 @@ pub(crate) fn switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
 /// to the right the on/off switch and the "..." menu (copy, paste, reset, delete: what was asked is left for the caller,
 /// see [`take_menu`]).
 pub(crate) fn enabled_row(ui: &mut egui::Ui, title: &str, enabled: &mut bool, help: &str) {
+    let whose = ui.ctx().data(|d| d.get_temp::<ModHeader>(egui::Id::NULL)).unwrap_or_default().0;
+    if let Some((path, _)) = &whose
+        && !path.is_empty()
+    {
+        ui.label(egui::RichText::new(path).color(ui.visuals().weak_text_color()));
+    }
     ui.horizontal(|ui| {
+        if let Some((_, kind)) = &whose {
+            icon(ui, *kind);
+        }
         ui.heading(title);
         let (rect, response) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
         let colour = if response.hovered() { ui.visuals().strong_text_color() } else { ui.visuals().weak_text_color() };
@@ -346,6 +355,37 @@ pub(crate) const LEVEL_COLORS: [egui::Color32; 4] = [
     egui::Color32::from_rgb(120, 160, 245),
     egui::Color32::from_rgb(235, 110, 150),
 ];
+
+/// Who a modifier panel belongs to: the path above its name ("Group 1 ›") and its icon.
+#[derive(Clone, Default)]
+pub(crate) struct ModHeader(pub Option<(String, Icon)>);
+
+/// The head of a section of the properties: a rule above it, a chevron and the title, and at the right whatever `right`
+/// puts there. Click it to fold or unfold. Returns whether it is open (kept in memory under `key`).
+pub(crate) fn section_head(ui: &mut egui::Ui, key: &str, title: &str, default_open: bool, right: impl FnOnce(&mut egui::Ui)) -> bool {
+    ui.add_space(4.0);
+    let rule_y = ui.cursor().top();
+    ui.painter().hline(ui.max_rect().x_range(), rule_y, ui.visuals().widgets.noninteractive.bg_stroke);
+    ui.add_space(4.0);
+    let id = ui.make_persistent_id(("section-open", key));
+    let mut open = ui.data_mut(|m| m.get_persisted::<bool>(id)).unwrap_or(default_open);
+    let (head, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::click());
+    let chevron = egui::Rect::from_center_size(egui::pos2(head.left() + 8.0, head.center().y), egui::vec2(16.0, 16.0));
+    super::ghost::paint_chevron_dir(ui.painter(), chevron, ui.visuals().text_color(), if open { super::ghost::Dir::Down } else { super::ghost::Dir::Right });
+    ui.painter().text(
+        egui::pos2(head.left() + 26.0, head.center().y),
+        egui::Align2::LEFT_CENTER,
+        title,
+        egui::FontId::proportional(15.0),
+        ui.visuals().strong_text_color(),
+    );
+    if response.clicked() {
+        open = !open;
+        ui.data_mut(|m| m.insert_persisted(id, open));
+    }
+    ui.scope_builder(egui::UiBuilder::new().max_rect(head).layout(egui::Layout::right_to_left(egui::Align::Center)), right);
+    open
+}
 
 pub(crate) const GB: u64 = 1024 * 1024 * 1024;
 
