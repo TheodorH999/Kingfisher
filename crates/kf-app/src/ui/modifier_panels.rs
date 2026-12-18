@@ -481,50 +481,112 @@ pub(crate) fn quality_panel(ui: &mut egui::Ui, enabled: &mut bool, report: Optio
         ui.weak("Nothing measured yet.");
         return;
     };
-    let row = |ui: &mut egui::Ui, name: &str, value: String| {
-        ui.horizontal(|ui| {
-            ui.label(name);
-            ui.strong(value);
-        });
-    };
-    row(ui, "Elements", r.count.to_string());
+    ui.add_space(4.0);
     if r.inverted > 0 {
-        ui.colored_label(egui::Color32::from_rgb(240, 100, 90), format!("{} flat or turned inside out (scaled Jacobian of 0 or less)", r.inverted));
+        notice(
+            ui,
+            Tone::Bad,
+            &format!("{} of {} elements are flat or turned inside out", group_digits(r.inverted), group_digits(r.count)),
+            "Scaled Jacobian of 0 or less",
+        );
     } else {
-        ui.weak("None is flat or turned inside out.");
+        notice(ui, Tone::Good, &format!("All {} elements are valid", group_digits(r.count)), "None is flat or turned inside out.");
     }
-    for (name, stat, hint) in [
-        (EDGE_RATIO, r.edge_ratio, "Longest edge over the shortest: 1 is best. Large values are needles and slivers."),
-        (SCALED_JACOBIAN, r.scaled_jacobian, "How square the corners are, the worst of them: 1 is best, 0 is flat, below 0 is inverted."),
-        (MIN_ANGLE, r.min_angle, "The smallest angle between two edges of a face, in degrees. Small ones are bad."),
-        (MAX_ANGLE, r.max_angle, "The largest angle between two edges of a face, in degrees. Ones near 180 are bad."),
-    ] {
-        if let Some(s) = stat {
-            ui.horizontal(|ui| {
-                ui.label(name).on_hover_text(hint);
-                ui.strong(format!("{} / {} / {}", fmt_value(s.min), fmt_value(s.mean), fmt_value(s.max)));
-            });
+    ui.add_space(6.0);
+    let weak = |ui: &mut egui::Ui, text: &str| ui.label(egui::RichText::new(text).small().color(ui.visuals().weak_text_color()));
+    egui::Grid::new("quality-table").num_columns(5).striped(true).spacing(egui::vec2(14.0, 8.0)).show(ui, |ui| {
+        ui.label("");
+        for h in ["smallest", "average", "largest", "ideal"] {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| weak(ui, h));
         }
+        ui.end_row();
+        type Bad = fn(&kf_core::Stat) -> bool;
+        for (name, stat, hint, ideal, bad) in [
+            (
+                EDGE_RATIO,
+                r.edge_ratio,
+                "Longest edge over the shortest: 1 is best. Large values are needles and slivers.",
+                "1",
+                (|s: &kf_core::Stat| s.max > 10.0) as Bad,
+            ),
+            (
+                SCALED_JACOBIAN,
+                r.scaled_jacobian,
+                "How square the corners are, the worst of them: 1 is best, 0 is flat, below 0 is inverted.",
+                "1",
+                (|s: &kf_core::Stat| s.min <= 0.0) as Bad,
+            ),
+            (
+                MIN_ANGLE,
+                r.min_angle,
+                "The smallest angle between two edges of a face, in degrees. Small ones are bad.",
+                "90\u{b0}",
+                (|s: &kf_core::Stat| s.min < 20.0) as Bad,
+            ),
+            (
+                MAX_ANGLE,
+                r.max_angle,
+                "The largest angle between two edges of a face, in degrees. Ones near 180 are bad.",
+                "90\u{b0}",
+                (|s: &kf_core::Stat| s.max > 160.0) as Bad,
+            ),
+        ] {
+            let Some(s) = stat else { continue };
+            ui.label(name).on_hover_text(hint);
+            let color = if bad(&s) { egui::Color32::from_rgb(235, 180, 70) } else { ui.visuals().text_color() };
+            for v in [s.min, s.mean, s.max] {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(egui::RichText::new(fmt_value(v)).color(color)));
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| weak(ui, ideal));
+            ui.end_row();
+        }
+    });
+    if r.edge_ratio.is_some_and(|s| s.max > 10.0) {
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new("Edge ratio is high: long, thin cells. Fine for layered meshes, but it can hurt accuracy elsewhere.")
+                .small()
+                .color(ui.visuals().weak_text_color()),
+        );
     }
-    ui.weak("smallest / average / largest");
+}
+
+/// `n` with a comma between the thousands: 43200 -> "43,200".
+pub(crate) fn group_digits(n: usize) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 pub(crate) fn axes_panel(ui: &mut egui::Ui, enabled: &mut bool, a: &mut session::Axes, bounds: Option<Bounds>) {
     enabled_row(ui, "Axes", enabled, "A box around the data with numbered ticks. It is part of pictures and videos too.");
-    ui.checkbox(&mut a.box_lines, "Box").on_hover_text("The edges of the box around the data (those behind it are left out)");
-    ui.checkbox(&mut a.ticks, "Ticks and numbers");
-    ui.horizontal(|ui| {
-        ui.label("Unit");
-        ui.add(egui::TextEdit::singleline(&mut a.unit).desired_width(48.0).hint_text("none"))
+    ui.add_space(4.0);
+    form_row(ui, "Show", |ui| {
+        ui.checkbox(&mut a.box_lines, "Box").on_hover_text("The edges of the box around the data (those behind it are left out)");
+        ui.checkbox(&mut a.ticks, "Ticks and labels");
+    });
+    form_row(ui, "Unit", |ui| {
+        ui.add(egui::TextEdit::singleline(&mut a.unit).desired_width(48.0).hint_text("none").margin(egui::Margin::symmetric(8, 6)))
             .on_hover_text("Written after the numbers; the coordinates are not converted. Leave it empty for none.");
     });
-    ui.horizontal(|ui| {
-        ui.add(egui::Slider::new(&mut a.size, 0.5..=4.0).text("size"));
+    form_row(ui, "Label size", |ui| {
+        fill_slider(ui, &mut a.size, 0.5..=4.0, "", 0.0);
+    });
+    form_row(ui, "Color", |ui| {
         ui.color_edit_button_srgb(&mut a.color).on_hover_text("Color of the lines");
+        ui.label(egui::RichText::new(format!("#{:02X}{:02X}{:02X}", a.color[0], a.color[1], a.color[2])).monospace());
     });
     if let Some(b) = bounds {
         let d = b.max - b.min;
-        ui.weak(format!("Extent {} × {} × {}", probe::exact(d.x), probe::exact(d.y), probe::exact(d.z)));
+        ui.label(
+            egui::RichText::new(format!("Extent {} × {} × {}", probe::exact(d.x), probe::exact(d.y), probe::exact(d.z))).color(ui.visuals().weak_text_color()),
+        );
     }
 }
 
@@ -819,27 +881,33 @@ pub(crate) fn displace_panel(ui: &mut egui::Ui, enabled: &mut bool, x: &mut Disp
         ui.label("There is no vector attribute here (three attributes like ux, uy, uz).");
         return;
     }
-    crate::ui::combo_label("vector").selected_text(x.vector.clone().unwrap_or_else(|| "(choose)".to_string())).show_ui(ui, |ui| {
-        for (name, _) in &groups {
-            ui.selectable_value(&mut x.vector, Some(name.clone()), name);
-        }
+    ui.add_space(4.0);
+    form_row(ui, "Vector", |ui| {
+        row_combo(ui, "displace-vector", x.vector.clone().unwrap_or_else(|| "(choose)".to_string())).show_ui(ui, |ui| {
+            for (name, _) in &groups {
+                ui.selectable_value(&mut x.vector, Some(name.clone()), name);
+            }
+        });
     });
+    // The longest vector, from the ranges of its length or else of its components.
+    let longest = x.vector.as_ref().and_then(|v| {
+        let range = |n: &str| attrs.iter().find(|a| a.0 == n).map(|a| a.1.0.abs().max(a.1.1.abs()));
+        range(&kf_core::magnitude_name(v))
+            .or_else(|| groups.iter().find(|g| g.0 == *v).and_then(|g| g.1.iter().filter_map(|&i| range(&names[i])).reduce(f32::max)))
+    });
+    let size = bounds.filter(|b| !b.is_empty()).map(|b| (b.max - b.min).length());
+    let visible = longest.zip(size).filter(|(l, s)| *l > 0.0 && *s > 0.0).map(|(l, s)| round_factor(0.1 * s / l));
     let speed = (x.factor.abs() * 0.01).max(0.01);
-    ui.horizontal(|ui| {
-        ui.add(egui::DragValue::new(&mut x.factor).speed(speed).prefix("factor ").max_decimals(4));
-        if ui.button("True size").on_hover_text("Factor 1: the shape as it really is").clicked() {
+    form_row(ui, "Scale", |ui| {
+        ui.add_sized([80.0, 28.0], egui::DragValue::new(&mut x.factor).speed(speed).prefix("\u{d7}  ").max_decimals(4));
+        if chip(ui, "True size").on_hover_text("Factor 1: the shape as it really is").clicked() {
             x.factor = 1.0;
         }
-        // The longest vector, from the ranges of its length or else of its components.
-        let longest = x.vector.as_ref().and_then(|v| {
-            let range = |n: &str| attrs.iter().find(|a| a.0 == n).map(|a| a.1.0.abs().max(a.1.1.abs()));
-            range(&kf_core::magnitude_name(v))
-                .or_else(|| groups.iter().find(|g| g.0 == *v).and_then(|g| g.1.iter().filter_map(|&i| range(&names[i])).reduce(f32::max)))
-        });
-        let size = bounds.filter(|b| !b.is_empty()).map(|b| (b.max - b.min).length());
-        let visible = longest.zip(size).filter(|(l, s)| *l > 0.0 && *s > 0.0).map(|(l, s)| round_factor(0.1 * s / l));
         if ui
-            .add_enabled(visible.is_some(), egui::Button::new("Exaggerate"))
+            .add_enabled(
+                visible.is_some(),
+                egui::Button::new("Exaggerate").fill(egui::Color32::from_white_alpha(10)).stroke(egui::Stroke::NONE).corner_radius(6.0),
+            )
             .on_hover_text("A factor that makes the largest movement about a tenth of the size of the data")
             .clicked()
             && let Some(f) = visible
@@ -847,6 +915,10 @@ pub(crate) fn displace_panel(ui: &mut egui::Ui, enabled: &mut bool, x: &mut Disp
             x.factor = f;
         }
     });
+    if let Some((l, s)) = longest.zip(size).filter(|(_, s)| *s > 0.0) {
+        let shift = l * x.factor.abs();
+        caption(ui, &format!("Largest shift {} {UNIT}, {}% of the model's size", fmt_value(shift), fmt_value(shift / s * 100.0)));
+    }
 }
 
 /// `f` to two significant digits, as one would type it.
@@ -881,10 +953,9 @@ pub(crate) fn compare_panel(
         ui.label(if animated { "There is no other sequence to compare with." } else { "There is no other single file to compare with." });
         return;
     }
-    ui.horizontal(|ui| {
-        ui.label("Compare with");
-        crate::ui::combo_id(("compare-other", id))
-            .selected_text(chosen.and_then(|id| others.iter().find(|o| o.0 == id)).map_or_else(|| "(choose)".to_string(), |o| o.1.clone()))
+    ui.add_space(4.0);
+    form_row(ui, "Compare with", |ui| {
+        row_combo(ui, ("compare-other", id), chosen.and_then(|id| others.iter().find(|o| o.0 == id)).map_or_else(|| "(choose)".to_string(), |o| o.1.clone()))
             .show_ui(ui, |ui| {
                 for (other, name, file, _) in others {
                     if ui.selectable_label(chosen == Some(*other), name).clicked() {
@@ -901,54 +972,78 @@ pub(crate) fn compare_panel(
     if chosen.is_some() && c.attribute.as_ref().is_none_or(|a| !common.contains(a)) {
         c.attribute = common.iter().find(|n| *n != "id").or(common.first()).cloned();
     }
-    ui.horizontal(|ui| {
-        ui.label("Attribute");
+    form_row(ui, "Attribute", |ui| {
         attribute_picker(ui, &format!("compare-attribute-{id}"), &common, &mut c.attribute);
     });
     if chosen.is_some() && common.is_empty() {
         ui.label("The two have no attribute in common.");
     }
-    ui.horizontal(|ui| {
-        ui.label("Values from");
-        ui.selectable_value(&mut c.method, CompareMethod::Average, "Average")
-            .on_hover_text("Particles: a weighted average of the ones around, the nearer the heavier. A surface: the value on the surface nearest to the place, between its corners. Smooth, and the same wherever the particles or vertices are laid out");
-        ui.selectable_value(&mut c.method, CompareMethod::Nearest, "Nearest")
-            .on_hover_text("The value of the nearest particle, or of the nearest corner of the surface: exact, but as jumpy as they are");
+    form_row(ui, "Values from", |ui| {
+        let now = usize::from(c.method == CompareMethod::Nearest);
+        if let Some(i) = segmented(ui, "compare-method", &["Average", "Nearest"], now, 410.0) {
+            c.method = if i == 0 { CompareMethod::Average } else { CompareMethod::Nearest };
+        }
     });
-    ui.add(egui::DragValue::new(&mut c.reach).range(0.5..=20.0).speed(0.05).prefix("reach ").suffix(" x spacing").max_decimals(2))
-        .on_hover_text("How far a particle or surface of the other sequence counts, in times the usual distance between its particles (or the length of an edge of its surface). Larger smooths more and fills gaps; smaller is truer to the places.");
-    ui.horizontal(|ui| {
-        ui.label("Name");
+    caption(
+        ui,
+        if c.method == CompareMethod::Average {
+            "A weighted average of the ones around, the nearer the heavier: smooth wherever they are laid out."
+        } else {
+            "The value of the nearest one: exact, but as jumpy as they are."
+        },
+    );
+    form_row(ui, "Reach", |ui| {
+        ui.add_sized([80.0, 28.0], egui::DragValue::new(&mut c.reach).range(0.5..=20.0).speed(0.05).max_decimals(2))
+            .on_hover_text("How far a particle or surface of the other sequence counts, in times the usual distance between its particles (or the length of an edge of its surface). Larger smooths more and fills gaps; smaller is truer to the places.");
+        ui.label("\u{d7} cell spacing");
+    });
+    section(ui, "Result");
+    form_row(ui, "Name", |ui| {
         let auto = c.difference_name();
-        ui.add(egui::TextEdit::singleline(&mut c.name).hint_text(auto).desired_width(140.0));
+        ui.add(egui::TextEdit::singleline(&mut c.name).hint_text(auto).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(8, 6)));
     });
-    ui.checkbox(&mut c.keep_other, "Keep the values of the other")
-        .on_hover_text("Also makes an attribute with the values of the other sequence at these places");
-    ui.label("Places with none of the other within reach").on_hover_text("They have no value to compare");
-    ui.horizontal(|ui| {
+    if let (Some(a), Some(other)) = (&c.attribute, chosen.and_then(|id| others.iter().find(|o| o.0 == id))) {
+        caption(ui, &format!("= {a} here \u{2212} {a} in {}", other.1));
+    }
+    indented(ui, |ui| {
+        let what = c.attribute.clone().unwrap_or_default();
+        ui.checkbox(&mut c.keep_other, format!("Also add the other's {what}"))
+            .on_hover_text("Also makes an attribute with the values of the other sequence at these places");
+    });
+    form_row(ui, "Out of reach", |ui| {
         let before = c.uncovered;
-        if ui
-            .selectable_label(before == Uncovered::Hide, "Hidden")
-            .on_hover_text("Left out of the picture and of the numbers, unless a threshold decides")
-            .clicked()
-        {
-            c.uncovered = Uncovered::Hide;
+        let now = match before {
+            Uncovered::Hide => 0,
+            Uncovered::Color(_) => 1,
+            Uncovered::Zero => 2,
+        };
+        if let Some(i) = segmented(ui, "compare-uncovered", &["Hide", "Color", "Zero"], now, 410.0) {
+            c.uncovered = match i {
+                0 => Uncovered::Hide,
+                1 if matches!(before, Uncovered::Color(_)) => before,
+                1 => Uncovered::Color(Uncovered::GREY),
+                _ => Uncovered::Zero,
+            };
         }
-        let colored = matches!(before, Uncovered::Color(_));
-        if ui.selectable_label(colored, "Colored").on_hover_text("Drawn in a color of their own, whatever is colored").clicked() && !colored {
-            c.uncovered = Uncovered::Color(Uncovered::GREY);
-        }
-        if ui.selectable_label(before == Uncovered::Zero, "Zero").on_hover_text("The difference is 0 there").clicked() {
-            c.uncovered = Uncovered::Zero;
-        }
+    });
+    indented(ui, |ui| {
         if let Uncovered::Color(rgb) = &mut c.uncovered {
             ui.color_edit_button_srgb(rgb);
         }
     });
+    caption(
+        ui,
+        match c.uncovered {
+            Uncovered::Hide => "Places with no match nearby are hidden.",
+            Uncovered::Color(_) => "Places with no match nearby get a color of their own, whatever is colored.",
+            Uncovered::Zero => "Places with no match nearby get a difference of 0.",
+        },
+    );
     for (dataset, message) in errors {
         ui.colored_label(egui::Color32::LIGHT_RED, format!("{dataset}: {message}"));
     }
-    ui.weak("Difference: this minus the other. Needs the same frame numbers; a frame waits until the other's is read.");
+    ui.add_space(6.0);
+    notice(ui, Tone::Warn, "Frames are matched by number", "A frame waits until the other's is read.");
 }
 
 /// The fields a gradient can be taken of: the vectors by their group name, then the scalars that are no part of one.
@@ -1200,19 +1295,34 @@ pub(crate) fn glyphs_panel(ui: &mut egui::Ui, enabled: &mut bool, g: &mut Glyphs
         return;
     }
     let shown = |v: &str| if v == session::SURFACE_NORMAL { "Surface normal".to_string() } else { v.to_string() };
-    crate::ui::combo_label("vector").selected_text(g.vector.as_deref().map_or("(choose)".to_string(), shown)).show_ui(ui, |ui| {
-        for (name, _) in &groups {
-            ui.selectable_value(&mut g.vector, Some(name.clone()), name);
-        }
-        if has_mesh {
-            ui.selectable_value(&mut g.vector, Some(session::SURFACE_NORMAL.to_string()), "Surface normal")
-                .on_hover_text("An arrow along the surface normal at every vertex of a mesh");
+    ui.add_space(4.0);
+    form_row(ui, "Vector", |ui| {
+        row_combo(ui, "glyph-vector", g.vector.as_deref().map_or("(choose)".to_string(), shown)).show_ui(ui, |ui| {
+            for (name, _) in &groups {
+                ui.selectable_value(&mut g.vector, Some(name.clone()), name);
+            }
+            if has_mesh {
+                ui.selectable_value(&mut g.vector, Some(session::SURFACE_NORMAL.to_string()), "Surface normal")
+                    .on_hover_text("An arrow along the surface normal at every vertex of a mesh");
+            }
+        });
+    });
+    form_row(ui, "Length", |ui| {
+        if let Some(i) = segmented(ui, "glyph-length", &["By magnitude", "All the same"], usize::from(g.normalize), 320.0) {
+            g.normalize = i == 1;
         }
     });
-    ui.add(egui::Slider::new(&mut g.scale, 0.005..=0.5).logarithmic(true).text("length"));
-    ui.checkbox(&mut g.normalize, "Same length for all").on_hover_text("Ignore the vector's length for the arrow's size; color still shows it");
-    ui.add(egui::DragValue::new(&mut g.max_count).range(100..=500_000).speed(100.0).prefix("at most ").suffix(" arrows"));
-    ui.checkbox(&mut g.show_data, if has_mesh { "Show mesh" } else { "Show particles" }).on_hover_text("Off: only the arrows are drawn");
+    indented(ui, |ui| {
+        ui.spacing_mut().slider_width = (ui.available_width() - 60.0).max(60.0);
+        ui.add(egui::Slider::new(&mut g.scale, 0.005..=0.5).logarithmic(true).trailing_fill(true).custom_formatter(|v, _| format!("{v:.3}")))
+            .on_hover_text("The length of the arrows, as a share of the size of the data. \"All the same\" ignores the vector's length; color still shows it.");
+    });
+    form_row(ui, "Max arrows", |ui| {
+        ui.add_sized([120.0, 28.0], egui::DragValue::new(&mut g.max_count).range(100..=500_000).speed(100.0).custom_formatter(|v, _| group_digits(v as usize)));
+    });
+    indented(ui, |ui| {
+        ui.checkbox(&mut g.show_data, if has_mesh { "Show the mesh too" } else { "Show the particles too" }).on_hover_text("Off: only the arrows are drawn");
+    });
 }
 
 /// Put a new modifier on the selection: on the selected modifier if there is one (so it works on that

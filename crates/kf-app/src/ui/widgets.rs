@@ -190,6 +190,58 @@ pub(crate) fn crosshair_button(ui: &mut egui::Ui) -> egui::Response {
     response
 }
 
+/// How a [`notice`] reads.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Tone {
+    Good,
+    Warn,
+    Bad,
+}
+
+/// A tinted box with a mark, a title and a line under it.
+pub(crate) fn notice(ui: &mut egui::Ui, tone: Tone, title: &str, body: &str) {
+    let (color, fill) = match tone {
+        Tone::Good => (egui::Color32::from_rgb(110, 210, 140), egui::Color32::from_rgba_unmultiplied(60, 160, 90, 30)),
+        Tone::Warn => (egui::Color32::from_rgb(235, 180, 70), egui::Color32::from_rgba_unmultiplied(200, 140, 40, 36)),
+        Tone::Bad => (egui::Color32::from_rgb(240, 110, 100), egui::Color32::from_rgba_unmultiplied(200, 60, 60, 36)),
+    };
+    egui::Frame::new().fill(fill).corner_radius(6.0).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+            let (c, stroke) = (rect.center(), egui::Stroke::new(1.3, color));
+            ui.painter().circle_stroke(c, 7.5, stroke);
+            if tone == Tone::Good {
+                ui.painter().add(egui::Shape::line(
+                    vec![c + egui::vec2(-3.5, 0.5), c + egui::vec2(-1.0, 3.0), c + egui::vec2(3.5, -2.5)],
+                    egui::Stroke::new(1.5, color),
+                ));
+            } else {
+                ui.painter().line_segment([c + egui::vec2(0.0, -3.5), c + egui::vec2(0.0, 1.0)], egui::Stroke::new(1.5, color));
+                ui.painter().circle_filled(c + egui::vec2(0.0, 4.0), 0.9, color);
+            }
+            ui.vertical(|ui| {
+                ui.label(egui::RichText::new(title).color(color));
+                if !body.is_empty() {
+                    ui.label(egui::RichText::new(body).small().color(ui.visuals().weak_text_color()));
+                }
+            });
+        });
+    });
+}
+
+/// A drop-down for a row of a panel, as wide as the row.
+pub(crate) fn row_combo(ui: &mut egui::Ui, salt: impl egui::AsIdSalt, text: impl Into<egui::WidgetText>) -> egui::ComboBox<'static> {
+    crate::ui::combo_id(salt).width(ui.available_width() - 24.0).selected_text(text)
+}
+
+/// A small caption under a control, in the column of the controls.
+pub(crate) fn caption(ui: &mut egui::Ui, text: &str) {
+    indented(ui, |ui| {
+        ui.label(egui::RichText::new(text).small().color(ui.visuals().weak_text_color()));
+    });
+}
+
 pub(crate) const GB: u64 = 1024 * 1024 * 1024;
 
 /// What the cache holds against its budget, both in GB: "1.52 / 2.0 GB".

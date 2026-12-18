@@ -378,3 +378,8 @@ fn a_percentile_range_leaves_out_the_extremes() {
     assert!((lo - 20.0).abs() <= 1.0 && (hi - 980.0).abs() <= 11.0, "{lo} {hi}");
     assert!(crate::ui::percentile_range(&[f32::NAN], 2.0, 98.0).is_none());
 }
+
+#[test]
+fn thousands_are_grouped_with_commas() {
+    assert_eq!([0, 999, 1000, 43200, 1234567].map(group_digits), ["0", "999", "1,000", "43,200", "1,234,567"]);
+}
