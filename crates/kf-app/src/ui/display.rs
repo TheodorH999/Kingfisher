@@ -230,6 +230,15 @@ impl App {
                     }),
                 ModOwner::Group(_) => None,
             };
+            // What the dataset is colored by, for the chips that color it.
+            let now = match owner {
+                ModOwner::Dataset(ds) => self.session.datasets.iter().find(|d| d.id == ds).and_then(|d| match &d.color_by {
+                    ColorBy::Attribute(n) => Some(n.clone()),
+                    _ => None,
+                }),
+                ModOwner::Group(_) => None,
+            };
+            ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, ColorNow(now)));
             if let Some(m) = self.session.modifiers_of_mut(owner).and_then(|ms| ms.iter_mut().find(|m| m.id == mid)) {
                 modifier_panel(
                     ui,
@@ -237,6 +246,12 @@ impl App {
                     PanelEnv { bounds, view_dir, attrs, hist, calc_errors, has_mesh, size, quality, meshes, animated, others, made, integral, has_volume },
                 );
                 modifier_shown = true;
+            }
+            if let Some(name) = take_color_ask(&ctx)
+                && let ModOwner::Dataset(ds) = owner
+                && let Some(d) = self.session.datasets.iter_mut().find(|d| d.id == ds)
+            {
+                d.color_by = ColorBy::Attribute(name);
             }
             match take_menu(&ctx) {
                 Some(ModMenu::Copy) => act.copy_modifier = Some((owner, mid)),

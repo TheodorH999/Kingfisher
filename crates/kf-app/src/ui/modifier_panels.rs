@@ -409,7 +409,46 @@ pub(crate) fn calculator_panel(
 
 /// Properties of a face orientation modifier.
 /// What a size modifier found: totals and the sizes of single elements, of the data as it is shown (transformed).
-pub(crate) fn size_panel(ui: &mut egui::Ui, enabled: &mut bool, size: Option<std::sync::Arc<kf_core::SizeReport>>) {
+/// A panel's request to color the dataset by an attribute it made (kept for the caller, see [`take_color_ask`]).
+#[derive(Clone, Default)]
+pub(crate) struct ColorAsk(pub String);
+
+/// The attribute the dataset is colored by now (put there for the panels, to mark the chip of it).
+#[derive(Clone, Default)]
+pub(crate) struct ColorNow(pub Option<String>);
+
+/// What a panel asked to color by, if anything.
+pub(crate) fn take_color_ask(ctx: &egui::Context) -> Option<String> {
+    ctx.data_mut(|d| d.remove_temp::<ColorAsk>(egui::Id::NULL)).map(|a| a.0)
+}
+
+/// Rounded chips that color the dataset by what the modifier made: (the text, the attribute). Only those the data has are
+/// offered.
+pub(crate) fn color_chips(ui: &mut egui::Ui, chips: &[(String, String)], attrs: &[(String, (f32, f32))]) {
+    let chips: Vec<&(String, String)> = chips.iter().filter(|c| attrs.iter().any(|a| a.0 == c.1)).collect();
+    if chips.is_empty() {
+        return;
+    }
+    let now = ui.ctx().data(|d| d.get_temp::<ColorNow>(egui::Id::NULL)).unwrap_or_default().0;
+    form_row(ui, "Color by", |ui| {
+        ui.horizontal_wrapped(|ui| {
+            for (text, attribute) in chips {
+                let on = now.as_deref() == Some(attribute.as_str());
+                let fill = if on { ui.visuals().selection.bg_fill } else { egui::Color32::TRANSPARENT };
+                let stroke = egui::Stroke::new(1.0, if on { ui.visuals().selection.bg_fill } else { egui::Color32::from_gray(80) });
+                if ui
+                    .add(egui::Button::new(text.as_str()).fill(fill).stroke(stroke).corner_radius(14.0))
+                    .on_hover_text(format!("Color the dataset by {attribute}"))
+                    .clicked()
+                {
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::NULL, ColorAsk(attribute.clone())));
+                }
+            }
+        });
+    });
+}
+
+pub(crate) fn size_panel(ui: &mut egui::Ui, enabled: &mut bool, size: Option<std::sync::Arc<kf_core::SizeReport>>, attrs: &[(String, (f32, f32))]) {
     use kf_core::SizeKind;
     enabled_row(
         ui,
@@ -488,19 +527,17 @@ pub(crate) fn size_panel(ui: &mut egui::Ui, enabled: &mut bool, size: Option<std
         }
     }
     if r.kind == SizeKind::Cells {
-        ui.add_space(4.0);
-        ui.label(
-            egui::RichText::new("Per cell: \"cell volume\", \"cell min edge\" and \"cell max edge\" are in the color list and the threshold.")
-                .small()
-                .color(ui.visuals().weak_text_color()),
-        );
+        ui.add_space(6.0);
+        let chips = [kf_core::size::CELL_VOLUME, kf_core::size::CELL_MIN_EDGE, kf_core::size::CELL_MAX_EDGE].map(|n| (n.to_string(), n.to_string()));
+        color_chips(ui, &chips, attrs);
+        caption(ui, "Also available in Threshold.");
     }
     if !text.is_empty() {
         ui.ctx().copy_text(text);
     }
 }
 
-pub(crate) fn quality_panel(ui: &mut egui::Ui, enabled: &mut bool, report: Option<std::sync::Arc<kf_core::QualityReport>>) {
+pub(crate) fn quality_panel(ui: &mut egui::Ui, enabled: &mut bool, report: Option<std::sync::Arc<kf_core::QualityReport>>, attrs: &[(String, (f32, f32))]) {
     use kf_core::{EDGE_RATIO, MAX_ANGLE, MIN_ANGLE, SCALED_JACOBIAN};
     enabled_row(
         ui,
@@ -580,6 +617,9 @@ pub(crate) fn quality_panel(ui: &mut egui::Ui, enabled: &mut bool, report: Optio
                 .color(ui.visuals().weak_text_color()),
         );
     }
+    ui.add_space(6.0);
+    let chips = kf_core::QUALITY_NAMES.map(|n| (format!("Color by {n}"), n.to_string()));
+    color_chips(ui, &chips, attrs);
 }
 
 /// `n` with a comma between the thousands: 43200 -> "43,200".
@@ -1166,18 +1206,41 @@ pub(crate) fn gradient_panel(ui: &mut egui::Ui, enabled: &mut bool, g: &mut sess
             "lambda2".into(),
             "The middle eigenvalue of S\u{b2} + \u{3a9}\u{b2}: where it is negative, there is a vortex core (iso-surfaces at a small negative value)",
         );
-        line(ui, &mut g.outputs.divergence, "Divergence", format!("div_{field}"), "How much the vector spreads out: about 0 for an incompressible flow");
+        line(
+            ui,
+            &mut g.outputs.divergence,
+            "Divergence",
+            kf_core::gradient::DIVERGENCE.into(),
+            "How much the vector spreads out: about 0 for an incompressible flow",
+        );
         line(
             ui,
             &mut g.outputs.tensor,
             "Gradient tensor",
-            format!("grad_{field} 9\u{d7}"),
+            format!("grad_{field}_xx \u{2026} zz"),
             "All nine derivatives as grad_<name>_xx ... zz, which the calculator's tensor functions read",
         );
     } else if g.attribute.is_some() {
         ui.add_space(4.0);
         ui.weak(format!("The gradient of a scalar is a vector: grad_{field}_x, _y, _z and its magnitude."));
     }
+    ui.add_space(6.0);
+    let mut chips: Vec<(String, String)> = vec![];
+    if is_vector {
+        for (on, text, name) in [
+            (g.outputs.q, "Q criterion".to_string(), kf_core::gradient::Q_CRITERION.to_string()),
+            (g.outputs.vorticity, "vorticity".to_string(), kf_core::magnitude_name("vorticity")),
+            (g.outputs.lambda2, "lambda2".to_string(), kf_core::gradient::LAMBDA2.to_string()),
+            (g.outputs.divergence, "divergence".to_string(), kf_core::gradient::DIVERGENCE.to_string()),
+        ] {
+            if on {
+                chips.push((text, name));
+            }
+        }
+    } else if g.attribute.is_some() {
+        chips.push((format!("grad_{field}"), kf_core::magnitude_name(&format!("grad_{field}"))));
+    }
+    color_chips(ui, &chips, attrs);
     ui.add_space(6.0);
     notice(ui, Tone::Warn, "Uses the cells as in the file", "Before Transform. Zero gradient at the boundary.");
 }
@@ -1519,8 +1582,8 @@ pub(crate) fn modifier_panel(ui: &mut egui::Ui, m: &mut Modifier, env: PanelEnv)
         ModifierKind::Glyphs(g) => return glyphs_panel(ui, &mut m.enabled, g, attrs, has_mesh),
         ModifierKind::Calculator(c) => return calculator_panel(ui, m.id, &mut m.enabled, c, attrs, calc_errors),
         ModifierKind::FaceOrientation => return face_orientation_panel(ui, &mut m.enabled),
-        ModifierKind::Size => return size_panel(ui, &mut m.enabled, size),
-        ModifierKind::Quality => return quality_panel(ui, &mut m.enabled, quality),
+        ModifierKind::Size => return size_panel(ui, &mut m.enabled, size, attrs),
+        ModifierKind::Quality => return quality_panel(ui, &mut m.enabled, quality, attrs),
         ModifierKind::Pathlines(p) => return pathlines_panel(ui, &mut m.enabled, p, animated),
         ModifierKind::Displace(x) => return displace_panel(ui, &mut m.enabled, x, bounds, attrs),
         ModifierKind::Streaklines(s) => return streaklines_panel(ui, &mut m.enabled, s, bounds, animated),
