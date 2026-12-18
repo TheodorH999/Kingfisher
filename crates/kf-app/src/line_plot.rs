@@ -244,17 +244,23 @@ impl LinePlot {
         before.enumerate().map(|(i, p)| (p, 0.75 * (keep - i) as f32 / (keep + 1) as f32)).collect()
     }
 
-    /// The times kept that are nearest to the current one, before it and after it, the oldest first, with how strongly
-    /// they are drawn (the further from now the fainter): what the 3D view shows once the frames have been sampled.
+    /// The times kept that the 3D view shows, the oldest first, with how strongly each is drawn (1 is the current one,
+    /// which the caller adds): the `keep` before the current time, fading quickly with their age so that only the ones
+    /// just behind it stand out, and the `keep` after it, only faintly.
     pub fn around(&self) -> Vec<(&Past, f32)> {
         let now = self.time.unwrap_or(0);
         let keep = self.keep.clamp(1, MAX_KEPT);
-        let mut near: Vec<&Past> = self.history.iter().collect();
-        near.sort_by_key(|p| (p.time - now).abs());
-        near.truncate(keep);
-        let mut ranked: Vec<(&Past, f32)> = near.into_iter().enumerate().map(|(i, p)| (p, 0.75 * (keep - i) as f32 / (keep + 1) as f32)).collect();
-        ranked.sort_by_key(|(p, _)| p.time);
-        ranked
+        let before = self.history.iter().rev().filter(|p| p.time < now).take(keep);
+        let mut shown: Vec<(&Past, f32)> = before
+            .enumerate()
+            .map(|(i, p)| {
+                let left = (keep - i) as f32 / (keep + 1) as f32;
+                (p, 0.8 * left * left * left)
+            })
+            .collect();
+        shown.extend(self.history.iter().filter(|p| p.time > now).take(keep).map(|p| (p, 0.1)));
+        shown.sort_by_key(|(p, _)| p.time);
+        shown
     }
 
     pub fn new(ruler: u64, spec: Spec) -> Self {
@@ -462,7 +468,8 @@ pub fn draw_waterfall(ui: &mut egui::Ui, plot: &mut LinePlot, datasets: usize, n
         let (x, y, z) = (x - w / 2.0, y - h / 2.0, z - depth / 2.0);
         let (x, z) = (x * cy + z * sy, -x * sy + z * cy);
         let (y, z) = (y * cp - z * sp, y * sp + z * cp);
-        (x, y, z)
+        // (Turned so that a bigger z is further from the eye.)
+        (x, y, -z)
     };
     let project = |x: f32, y: f32, z: f32| -> Pos2 {
         let (x, y, z) = turned(x, y, z);
@@ -523,7 +530,12 @@ pub fn draw_waterfall(ui: &mut egui::Ui, plot: &mut LinePlot, datasets: usize, n
         }
     }
     // The oldest (furthest) first, so that the nearer curves are drawn over them.
-    for (t, samples, strength) in &slices {
+    // (Seen from the other side, the oldest are the nearest and go last.)
+    let mut order: Vec<usize> = (0..slices.len()).collect();
+    if turned(0.0, 0.0, depth).2 < turned(0.0, 0.0, 0.0).2 {
+        order.reverse();
+    }
+    for (t, samples, strength) in order.into_iter().map(|i| &slices[i]) {
         let z = depth_of(*t);
         for (i, c) in samples.curves.iter().enumerate() {
             let color = COLORS[i % COLORS.len()].gamma_multiply(*strength);
@@ -639,6 +651,23 @@ mod tests {
         assert!(plot.history.iter().any(|p| p.time == 1299) || plot.history.iter().any(|p| p.time == 2));
         assert_eq!(TimeView::from_code(TimeView::Waterfall.code()), TimeView::Waterfall);
         assert_eq!(TimeView::from_code(99), TimeView::Now);
+    }
+
+    #[test]
+    fn the_3d_view_shows_the_times_behind_the_current_one_fading_fast_and_the_ones_ahead_faintly() {
+        let mut plot = LinePlot::new(1, Spec::default());
+        plot.keep = 4;
+        for t in 1..=10 {
+            plot.remember(t, at(t));
+        }
+        plot.time = Some(5);
+        let shown = plot.around();
+        assert_eq!(shown.iter().map(|(p, _)| p.time).collect::<Vec<_>>(), vec![1, 2, 3, 4, 6, 7, 8, 9]);
+        let strength = |t: i64| shown.iter().find(|(p, _)| p.time == t).unwrap().1;
+        assert!(strength(4) > strength(3) && strength(3) > strength(2) && strength(2) > strength(1));
+        // Quickly: the second one back has less than half of the first.
+        assert!(strength(3) < strength(4) * 0.6);
+        assert!(strength(6) < 0.15 && strength(9) == strength(6));
     }
 
     #[test]
