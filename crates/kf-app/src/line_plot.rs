@@ -484,8 +484,13 @@ pub fn draw(ui: &mut egui::Ui, plot: &LinePlot, past: &[(&Past, f32)], bands: &[
     // The envelope of the times: the smallest and the largest dashed, the mean dotted, in the colour of their curve.
     for (i, b) in bands.iter().enumerate() {
         let color = COLORS[i % COLORS.len()].gamma_multiply(0.85);
-        for (values, style) in [(&b.min, Line::Dashed), (&b.max, Line::Dashed), (&b.mean, Line::Dotted)] {
+        // (One series: min, mean and max have their colors, as in the plot over time. Several: the color tells the series.)
+        let single = bands.len() == 1;
+        for (values, style, part) in
+            [(&b.min, Line::Dashed, crate::plot::MIN), (&b.max, Line::Dashed, crate::plot::MAX), (&b.mean, Line::Dotted, crate::plot::MEAN)]
+        {
             if !values.is_empty() {
+                let color = if single { crate::ui::plot_color(part) } else { color };
                 draw_line(&s.distance, values, color, style);
             }
         }

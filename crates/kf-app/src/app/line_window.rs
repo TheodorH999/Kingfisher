@@ -273,10 +273,10 @@ impl App {
                             });
                         }
                         ui.horizontal(|ui| {
-                            let grey = egui::Color32::from_gray(170);
-                            crate::ui::stat_chip(ui, &mut plot.envelope.min, grey, "min", "At each point of the line, the smallest value of all the times so far (dashed)");
-                            crate::ui::stat_chip(ui, &mut plot.envelope.mean, grey, "mean", "At each point of the line, the mean of all the times so far (dotted)");
-                            crate::ui::stat_chip(ui, &mut plot.envelope.max, grey, "max", "At each point of the line, the largest value of all the times so far (dashed)");
+                            let (min, mean, max) = (crate::ui::plot_color(crate::plot::MIN), crate::ui::plot_color(crate::plot::MEAN), crate::ui::plot_color(crate::plot::MAX));
+                            crate::ui::stat_chip(ui, &mut plot.envelope.max, max, "max", "At each point of the line, the largest value of all the times so far (dashed)");
+                            crate::ui::stat_chip(ui, &mut plot.envelope.mean, mean, "mean", "At each point of the line, the mean of all the times so far (dotted)");
+                            crate::ui::stat_chip(ui, &mut plot.envelope.min, min, "min", "At each point of the line, the smallest value of all the times so far (dashed)");
                         });
                         ui.label(egui::RichText::new("Envelope over the frames played").small().color(weak));
                     });
