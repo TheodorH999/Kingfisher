@@ -399,12 +399,6 @@ pub(crate) fn dataset_list(ui: &mut egui::Ui, session: &mut Session, selected: O
 
     let ungrouped = ui
         .scope(|ui| {
-            if !env.group_names.is_empty() {
-                ui.horizontal(|ui| {
-                    ui.add_space(CHECK_W + 8.0);
-                    ui.weak("No group");
-                });
-            }
             let look = RowLook { depth: 0, hidden_by_group: false };
             let selected_ruler = act.selected_ruler;
             ruler_rows(ui, env.rulers, &env.places, (None, Place::Top), look, selected_ruler, act);
@@ -437,7 +431,10 @@ pub(crate) fn dataset_entry(
     let block = ui.scope(|ui| {
         let row = dataset_row(ui, d, renderer, groups, selected, look, act);
         let dim = !d.object.and_then(|o| renderer.object(o)).is_some_and(|o| o.wanted());
-        modifier_rows(ui, ModOwner::Dataset(d.id), &mut d.modifiers, selected_mod, depth, None, dim, act);
+        let folded = ui.data(|x| x.get_temp::<bool>(fold_key(d.id))).unwrap_or(false);
+        if !folded {
+            modifier_rows(ui, ModOwner::Dataset(d.id), &mut d.modifiers, selected_mod, depth, None, dim, act);
+        }
         row
     });
     let (row, rect) = (block.inner, block.response.rect);
@@ -566,9 +563,6 @@ pub(crate) fn group_block(
         ui.painter().line_segment([egui::pos2(x, folder.bottom() + 1.0), egui::pos2(x, *last)], stroke);
         #[cfg(test)]
         act.hier_lines.push(("data", egui::pos2(x, folder.bottom() + 1.0), egui::pos2(x, *last)));
-        for y in &ticks {
-            ui.painter().line_segment([egui::pos2(x, *y), egui::pos2(x + GUTTER * 0.5, *y)], stroke);
-        }
     }
     // What acts on everything in the group comes last, outside the data's tree: its own hierarchy line
     // hangs from the fold button and runs down alongside all of the group's contents.
@@ -724,6 +718,70 @@ pub(crate) fn apply_list_actions(session: &mut Session, selected: &mut Option<u6
 /// Width of the left column that holds every row's visibility checkbox.
 pub(crate) const CHECK_W: f32 = 22.0;
 
+/// What is painted behind a row once it is known how it looks: reserved first so that it lies under the row.
+pub(crate) struct RowBack {
+    slot: egui::layers::ShapeIdx,
+    top: f32,
+    hovered: bool,
+}
+
+/// Start a row (call it first thing inside the row's `horizontal`): notes where it is, whether the pointer is on it,
+/// and lets the ghost buttons show only for a hovered or selected row.
+pub(crate) fn row_back(ui: &mut egui::Ui, selected: bool) -> RowBack {
+    let top = ui.cursor().top();
+    let spacing = ui.spacing().item_spacing.y;
+    let band = egui::Rect::from_min_max(
+        egui::pos2(ui.max_rect().left(), top - spacing * 0.5),
+        egui::pos2(ui.max_rect().right(), top + ui.spacing().interact_size.y + spacing * 0.5),
+    );
+    let hovered = ui.rect_contains_pointer(band);
+    ghosts_hidden(ui.ctx(), !(hovered || selected));
+    RowBack { slot: ui.painter().add(egui::Shape::Noop), top, hovered }
+}
+
+/// Paint the row's background: the whole width lit with a thin bar at the left when selected, a faint tint when the
+/// pointer is on it.
+pub(crate) fn paint_row_back(ui: &mut egui::Ui, back: RowBack, selected: bool) {
+    let spacing = ui.spacing().item_spacing.y;
+    let rect = egui::Rect::from_min_max(
+        egui::pos2(ui.max_rect().left() - 2.0, back.top - spacing * 0.5),
+        egui::pos2(ui.max_rect().right(), back.top + ui.spacing().interact_size.y + spacing * 0.5),
+    );
+    let accent = ui.visuals().selection.bg_fill;
+    let mut shapes = vec![];
+    if selected {
+        shapes.push(egui::Shape::rect_filled(rect, 6.0, accent.gamma_multiply(0.45)));
+        shapes.push(egui::Shape::rect_filled(
+            egui::Rect::from_min_size(rect.left_top() + egui::vec2(0.0, 3.0), egui::vec2(3.0, rect.height() - 6.0)),
+            1.5,
+            accent.lerp_to_gamma(egui::Color32::WHITE, 0.25),
+        ));
+    } else if back.hovered {
+        shapes.push(egui::Shape::rect_filled(rect, 6.0, egui::Color32::from_white_alpha(10)));
+    }
+    ui.painter().set(back.slot, egui::Shape::Vec(shapes));
+    ghosts_hidden(ui.ctx(), false);
+}
+
+/// A name in a row: no frame (the row itself shows the selection), dimmed when what it names is hidden.
+pub(crate) fn row_name(text: impl Into<String>, selected: bool, dim: bool, strong: bool) -> egui::Button<'static> {
+    let mut t = egui::RichText::new(text);
+    if strong {
+        t = t.strong();
+    }
+    if selected {
+        t = t.color(egui::Color32::WHITE);
+    } else if dim {
+        t = t.weak();
+    }
+    egui::Button::new(t).frame(false).frame_when_inactive(false)
+}
+
+/// The key under which the fold state of a dataset's modifiers is kept (in memory only).
+pub(crate) fn fold_key(id: u64) -> egui::Id {
+    egui::Id::NULL.with(("dataset-folded", id))
+}
+
 /// Width of the tree column (fold button / hierarchy line) that follows it.
 pub(crate) const GUTTER: f32 = 20.0;
 
@@ -782,6 +840,9 @@ pub(crate) fn dataset_row(
     act.order.push(ListRow::Dataset(d.id));
     let row = ui.scope(|ui| {
         ui.horizontal(|ui| {
+            let is_selected = selected == Some(d.id) || act.marked.contains(&ListRow::Dataset(d.id));
+            let back = row_back(ui, is_selected);
+            let hidden = hidden_by_group || d.object.and_then(|o| renderer.object(o)).is_some_and(|o| !o.style.visible);
             left_column(ui, |ui| match d.object.and_then(|o| renderer.object_mut(o)) {
                 Some(o) => {
                     let _eye = eye_toggle(ui, &mut o.style.visible, hidden_by_group);
@@ -795,11 +856,19 @@ pub(crate) fn dataset_row(
                     ui.spinner();
                 }
             });
-            // In a group the tree column leaves room for the group's fold button; out of one there is none.
-            if depth > 0 {
-                gutter(ui);
-            }
+            // A chevron folds the modifiers away (the tree column is there for it, also out of a group).
             member_indent(ui, depth);
+            let folded = ui.data(|x| x.get_temp::<bool>(fold_key(d.id))).unwrap_or(false);
+            if d.modifiers.is_empty() {
+                gutter(ui);
+            } else {
+                let (rect, chevron) = ui.allocate_exact_size(egui::vec2(GUTTER, ui.spacing().interact_size.y), egui::Sense::click());
+                let color = if chevron.hovered() { ui.visuals().strong_text_color() } else { ui.visuals().weak_text_color() };
+                paint_chevron_dir(ui.painter(), rect, color, if folded { Dir::Right } else { Dir::Down });
+                if chevron.on_hover_text(if folded { "Show the modifiers" } else { "Fold the modifiers away" }).clicked() {
+                    ui.data_mut(|x| x.insert_temp(fold_key(d.id), !folded));
+                }
+            }
             let kind = dataset_icon(d);
             icon(ui, kind).on_hover_text(match kind {
                 Icon::Points => "Point cloud",
@@ -840,10 +909,7 @@ pub(crate) fn dataset_row(
             // The name is both clickable and draggable (egui tells them apart by movement), so the
             // checkbox and the x button beside it are never covered by a drag overlay.
             let label = ui
-                .add(
-                    egui::Button::selectable(selected == Some(d.id) || act.marked.contains(&ListRow::Dataset(d.id)), shown_name(d))
-                        .sense(egui::Sense::click_and_drag()),
-                )
+                .add(row_name(shown_name(d), is_selected, hidden, false).sense(egui::Sense::click_and_drag()))
                 .on_hover_text("Drag above or below another dataset to reorder, or onto a group to move it there. Double-click to frame in the view.");
             label.dnd_set_drag_payload(DragDataset(d.id));
             if label.dragged() {
@@ -863,6 +929,9 @@ pub(crate) fn dataset_row(
             }
             #[cfg(test)]
             act.name_rects.push((d.id, label.rect));
+            if folded && !d.modifiers.is_empty() {
+                ui.label(egui::RichText::new(format!("{} modifier{}", d.modifiers.len(), if d.modifiers.len() == 1 { "" } else { "s" })).small().weak());
+            }
             // "+" adds a modifier to the dataset's pipeline. Before the data has loaded there is nothing to
             // modify, so a plain greyed-out button stands in (a menu inside a disabled section is flaky).
             if d.object.is_some() {
@@ -1007,6 +1076,7 @@ pub(crate) fn dataset_row(
             let _menu = menu.on_hover_text("Rename, frame or remove this dataset, or move it to a group");
             #[cfg(test)]
             act.dataset_menus.push((d.id, _menu.rect));
+            paint_row_back(ui, back, is_selected);
         });
     });
     #[cfg(test)]
@@ -1109,6 +1179,8 @@ pub(crate) fn modifier_row(
     let ModifierLook { depth, continuing, sibling_follows, group_depth, anchor_x, dimmed } = look;
     act.order.push(ListRow::Modifier(owner, m.id));
     ui.horizontal(|ui| {
+        let is_selected = selected_mod == Some((owner, m.id));
+        let back = row_back(ui, is_selected);
         let top = ui.cursor().top() - ui.spacing().item_spacing.y;
         let bottom = ui.cursor().top() + ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
         left_column(ui, |ui| {
@@ -1121,10 +1193,8 @@ pub(crate) fn modifier_row(
         let (x0, push) = match anchor_x {
             Some(ax) => (ax, (ax - ICON * 0.5 - ui.cursor().left()).max(0.0)),
             None => {
-                if group_depth > 0 {
-                    gutter(ui);
-                }
                 member_indent(ui, group_depth);
+                gutter(ui);
                 (ui.cursor().left() + ICON * 0.5, 0.0)
             }
         };
@@ -1140,7 +1210,6 @@ pub(crate) fn modifier_row(
         if own_line {
             painter.line_segment([egui::pos2(x, top), egui::pos2(x, y)], stroke);
         }
-        painter.line_segment([egui::pos2(x, y), egui::pos2(x + MODIFIER_INDENT - 2.0, y)], stroke);
         #[cfg(test)]
         act.hier_lines.push(("elbow", egui::pos2(x, y), egui::pos2(x + MODIFIER_INDENT - 2.0, y)));
         if sibling_follows && own_line {
@@ -1152,7 +1221,7 @@ pub(crate) fn modifier_row(
                 painter.line_segment([egui::pos2(lx, top), egui::pos2(lx, bottom)], stroke);
             }
         }
-        let name = ui.selectable_label(selected_mod == Some((owner, m.id)), m.kind.name());
+        let name = ui.add(row_name(m.kind.name(), is_selected, dimmed || !m.enabled, false));
         if name.clicked() {
             act.select_modifier = Some((owner, m.id));
         }
@@ -1169,6 +1238,9 @@ pub(crate) fn modifier_row(
         });
         #[cfg(test)]
         act.modifier_names.push((m.id, name.rect));
+        if matches!(owner, ModOwner::Group(_)) {
+            ui.label(egui::RichText::new("applies to the whole group").small().weak());
+        }
         // Modifiers do not work on each other (a clip next to a clip cuts the same as one inside the other), so
         // only the dataset has the wrench. The one exception is a slice, which can be sliced again.
         if matches!(m.kind, ModifierKind::Slice(_)) {
@@ -1180,6 +1252,7 @@ pub(crate) fn modifier_row(
             });
             add.on_hover_text("Slice this slice again: the faces give a line, the line gives points");
         }
+        paint_row_back(ui, back, is_selected);
         (top, y)
     })
     .inner
@@ -1289,6 +1362,7 @@ pub(crate) fn group_header(
 ) -> (egui::Response, egui::Rect) {
     act.order.push(ListRow::Group(g.id));
     ui.horizontal(|ui| {
+        let back = row_back(ui, selected);
         left_column(ui, |ui| {
             let _eye = eye_toggle(ui, &mut g.visible, false);
             #[cfg(test)]
@@ -1296,15 +1370,21 @@ pub(crate) fn group_header(
         });
         ui.allocate_exact_size(egui::vec2(depth as f32 * (GUTTER + MEMBER_INDENT + folder_shift(ui)), 1.0), egui::Sense::hover());
         let size = egui::vec2(GUTTER, ui.spacing().interact_size.y);
-        let fold = ui
-            .add_sized(size, egui::Button::new(if g.collapsed { "+" } else { "-" }))
-            .on_hover_text(if g.collapsed { "Unfold the group" } else { "Fold the group" });
-        if fold.clicked() { g.collapsed = !g.collapsed; }
+        let (fold_rect, fold) = ui.allocate_exact_size(size, egui::Sense::click());
+        let fold = fold.on_hover_text(if g.collapsed { "Unfold the group" } else { "Fold the group" });
+        let color = if fold.hovered() { ui.visuals().strong_text_color() } else { ui.visuals().weak_text_color() };
+        paint_chevron_dir(ui.painter(), fold_rect, color, if g.collapsed { Dir::Right } else { Dir::Down });
+        if fold.clicked() {
+            g.collapsed = !g.collapsed;
+        }
         let folder = icon(ui, Icon::Folder).on_hover_text("Group").rect;
-        let title = egui::RichText::new(format!("{} ({members})", g.name)).strong();
         let label = ui
-            .add(egui::Button::selectable(selected, title).sense(egui::Sense::click_and_drag()))
+            .add(row_name(g.name.clone(), selected, !g.visible, true).sense(egui::Sense::click_and_drag()))
             .on_hover_text("Click to select it (X removes the group, its contents stay). Double-click to frame the group. Drop datasets or groups here to add them; drag it onto another group to nest it.");
+        // The number of what is inside, in a small badge.
+        egui::Frame::new().fill(egui::Color32::from_white_alpha(14)).corner_radius(10.0).inner_margin(egui::Margin::symmetric(7, 1)).show(ui, |ui| {
+            ui.label(egui::RichText::new(members.to_string()).small().weak());
+        });
         label.dnd_set_drag_payload(DragGroup(g.id));
         if label.dragged() { drag_ghost(ui.ctx(), &g.name); }
         if label.clicked() { act.select_group = Some(g.id); }
@@ -1357,6 +1437,7 @@ pub(crate) fn group_header(
         }
         #[cfg(not(test))]
         let _ = menu;
+        paint_row_back(ui, back, selected);
         (fold, folder)
     })
     .inner

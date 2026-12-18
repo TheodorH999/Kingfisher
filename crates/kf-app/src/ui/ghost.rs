@@ -152,8 +152,21 @@ fn ghost_colors(response: &Response, lit: bool) -> (Color32, Color32) {
     }
 }
 
+/// Set while the buttons of a row are not to be seen (the row is neither hovered nor selected). They are still there
+/// to be clicked, and show as soon as the pointer is on the row.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct GhostHidden(pub bool);
+
+/// Show or hide the ghost buttons that are drawn from now on.
+pub(crate) fn ghosts_hidden(ctx: &egui::Context, hidden: bool) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, GhostHidden(hidden)));
+}
+
 fn paint_ghost(ui: &Ui, response: &Response, icon: Ghost, lit: bool) {
     if !ui.is_rect_visible(response.rect) {
+        return;
+    }
+    if !lit && !response.hovered() && ui.ctx().data(|d| d.get_temp::<GhostHidden>(egui::Id::NULL)).unwrap_or_default().0 {
         return;
     }
     let (bg, color) = ghost_colors(response, lit);
