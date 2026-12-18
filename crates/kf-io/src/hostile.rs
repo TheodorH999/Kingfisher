@@ -173,3 +173,9 @@ fn a_ply_with_two_vertex_elements_is_an_error_not_points_without_values() {
     assert!(load(&path).is_err());
     assert!(load_select(&path, &part).is_err());
 }
+
+#[test]
+fn a_piece_with_a_count_of_points_beyond_counting_is_an_error() {
+    let xml = "<VTKFile type=\"UnstructuredGrid\" version=\"0.1\" byte_order=\"LittleEndian\"><UnstructuredGrid><Piece NumberOfPoints=\"18446744073709551615\" NumberOfCells=\"0\"><Points><DataArray type=\"Float32\" NumberOfComponents=\"3\" format=\"ascii\">0 0 0</DataArray></Points></Piece></UnstructuredGrid></VTKFile>";
+    assert!(load(&write("huge-count.vtu", xml.as_bytes())).is_err());
+}

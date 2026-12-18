@@ -337,7 +337,7 @@ fn piece(fmt: &Format, grid: &Node, piece: &Node, kind: Kind, select: &crate::Se
         npts = piece.number("NumberOfPoints")?;
         let Some(coords) = piece.child("Points").and_then(|p| p.child("DataArray")) else { return err("a piece has no points") };
         let c = fmt.array(coords, |v| v as f32)?;
-        if c.len() != npts * 3 {
+        if npts.checked_mul(3) != Some(c.len()) {
             return err(format!("{} coordinates for {npts} points", c.len()));
         }
         points = c.as_chunks::<3>().0.iter().map(|c| Vec3::new(c[0], c[1], c[2])).collect();
@@ -379,7 +379,7 @@ fn piece(fmt: &Format, grid: &Node, piece: &Node, kind: Kind, select: &crate::Se
             _ => {
                 let Some(coords) = piece.child("Points").and_then(|p| p.child("DataArray")) else { return err("a piece has no points") };
                 let c = fmt.array(coords, |v| v as f32)?;
-                if c.len() != npts * 3 {
+                if npts.checked_mul(3) != Some(c.len()) {
                     return err(format!("{} coordinates for {npts} points", c.len()));
                 }
                 c.as_chunks::<3>().0.iter().map(|c| Vec3::new(c[0], c[1], c[2])).collect()
